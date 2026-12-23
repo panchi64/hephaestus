@@ -14,7 +14,7 @@ import {
 import { compactCount } from "~/lib/format";
 import { useAgentDirectory } from "../agentDirectory";
 import { subagentName } from "../data";
-import { isLiveStatus, type ToolInvocation } from "../model";
+import { isLiveStatus, type ContentPart, type ToolInvocation } from "../model";
 import { preparingPhrase, toolEntry } from "../toolPresentation";
 import { Branch } from "./Branch";
 import { CommandBoundary, FenceNote } from "./CommandBoundary";
@@ -29,6 +29,30 @@ const iconTone: Record<ToolInvocation["status"], string> = {
   ok: "text-mark",
   error: "text-alert",
 };
+
+/** A call's typed parts in order: plain text inline, wrapped text as its own row. */
+function ResultParts(props: { parts: ContentPart[] | undefined }): JSX.Element {
+  return (
+    <For each={props.parts}>
+      {(part) => (
+        <Show
+          when={part.kind !== "text"}
+          fallback={
+            <Text
+              variant="micro"
+              tone="dim"
+              class="whitespace-pre-wrap break-words"
+            >
+              {part.text}
+            </Text>
+          }
+        >
+          <EnvelopeRow variant="part" part={part} scope="tool" />
+        </Show>
+      )}
+    </For>
+  );
+}
 
 /** One tool call: `glyph · Label · what it was about · what came back`, with the registry
  *  name and every argument in the open card. Only a failure gets a word.
@@ -259,24 +283,7 @@ export function ToolCallCard(props: {
                   </Show>
                 }
               >
-                <For each={props.tool.resultParts}>
-                  {(part) => (
-                    <Show
-                      when={part.kind !== "text"}
-                      fallback={
-                        <Text
-                          variant="micro"
-                          tone="dim"
-                          class="whitespace-pre-wrap break-words"
-                        >
-                          {part.text}
-                        </Text>
-                      }
-                    >
-                      <EnvelopeRow variant="part" part={part} scope="tool" />
-                    </Show>
-                  )}
-                </For>
+                <ResultParts parts={props.tool.resultParts} />
               </Show>
             }
           >
@@ -288,6 +295,7 @@ export function ToolCallCard(props: {
               {props.tool.error}
             </Text>
           </Show>
+          <ResultParts parts={props.tool.operatorParts} />
           <Show
             when={
               props.tool.status === "error" &&

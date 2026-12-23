@@ -63,6 +63,7 @@ from services.answers import (
 from services.chassis_tail import operator_content
 from services.commands.spec import Invocation
 from services.notices import notice_body
+from services.operator_blocks import operator_blocks
 from services.shapes import as_dict, as_list
 from services.subagents.report import (
     direction_body,
@@ -136,6 +137,8 @@ class ToolView:
     # `result` split into text and envelope parts (`core/envelopes.py`), or None when it
     # carries no envelope.
     result_parts: list[ContentPart] | None = None
+    # What an MCP server returned for the operator alone; its images are in `images`.
+    operator_parts: list[ContentPart] | None = None
     error: str | None = None
     images: list[ToolImageView] = field(default_factory=list)
     # `ask_user_question` only: the questions asked and the operator's reply to each, parsed
@@ -208,6 +211,7 @@ def _script_calls(part: ToolReturnPart) -> list[ToolView]:
             view.status = "ok"
             view.result = jsonable(_field(returned, "content"))
             view.result_parts = result_parts(view.result)
+            _attach_operator_blocks(view, _field(returned, "metadata"))
         views.append(view)
     return views
 
@@ -586,6 +590,13 @@ def _attach_tool_images(
             tool.images.extend(images)
 
 
+def _attach_operator_blocks(tool: ToolView, metadata: object) -> None:
+    """Put what a call returned for the operator alone on its row, as the live frame does."""
+    found = operator_blocks(metadata)
+    tool.operator_parts = found.parts
+    tool.images.extend(tool_images(found.images))
+
+
 def _attach_answers(tool: ToolView) -> None:
     """Put a settled ``ask_user_question`` call's answers back on its row, as structure.
 
@@ -880,6 +891,7 @@ def project_tree(
                         tool.result = jsonable(part.content)
                         tool.result_parts = result_parts(tool.result)
                         tool.diff = file_diff(part)
+                        _attach_operator_blocks(tool, _field(part, "metadata"))
                         _attach_answers(tool)
                         # A script's calls follow it on the turn, each naming it as parent.
                         turn, nested = owner[part.tool_call_id], _script_calls(part)

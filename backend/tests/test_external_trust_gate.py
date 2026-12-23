@@ -9,7 +9,6 @@ sibling on the same server parked, and revoking it puts the tool straight back t
 from __future__ import annotations
 
 import json
-import sys
 import tempfile
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -29,28 +28,12 @@ from core.db import init_db, make_engine
 from core.vault import Vault
 from runs import Run, RunStream
 from services.external_tools import ExternalTools, build_external_tools
-from services.mcp.registry import STATUS_CONNECTED, McpServerView
 from tools import RunDeps, build_agent_toolsets
 from tools.external import external_toolset
 
-OWNER = "operator"
+from ._external_tools import OWNER, wired_external
+
 CONV = "conv-1"
-SAMPLE_SERVER = str(Path(__file__).with_name("mcp_sample_server.py"))
-
-
-async def _wired() -> tuple[ExternalTools, McpServerView]:
-    """The external capability with the sample MCP server registered and connected —
-    built exactly as the app builds it, so what these tests drive is the real handle."""
-    engine = make_engine("sqlite:///:memory:")
-    init_db(engine)
-    vault = Vault(Path(tempfile.mkdtemp()) / "keyfile.json")
-    await vault.setup("pw")
-    external = build_external_tools(engine, vault)
-    view = await external.mcp.register(
-        OWNER, name="Sample", transport="stdio", command=sys.executable, args=[SAMPLE_SERVER]
-    )
-    assert view.status == STATUS_CONNECTED, view.last_error
-    return external, view
 
 
 def _agent(stream_fn: StreamFunctionDef) -> Agent[RunDeps, DeferredToolRequests | str]:
@@ -122,7 +105,7 @@ def _types(run: Run) -> list[str]:
 
 
 async def test_a_discovered_tool_is_offered_under_its_servers_namespace():
-    external, view = await _wired()
+    external, view = await wired_external()
 
     names = set(await _offered_tools(external))
 
@@ -133,7 +116,7 @@ async def test_a_discovered_tool_is_offered_under_its_servers_namespace():
 
 
 async def test_an_untrusted_external_tool_parks_for_approval():
-    external, view = await _wired()
+    external, view = await wired_external()
 
     out, run = await _drive(external, f"external_{view.slug}_echo", {"text": "hi"})
 
@@ -144,7 +127,7 @@ async def test_an_untrusted_external_tool_parks_for_approval():
 
 
 async def test_a_trusted_external_tool_runs_without_asking():
-    external, view = await _wired()
+    external, view = await wired_external()
     _ = await external.mcp.set_tool_policy(OWNER, view.id, "echo", trusted=True)
 
     out, run = await _drive(external, f"external_{view.slug}_echo", {"text": "hi"})
@@ -155,7 +138,7 @@ async def test_a_trusted_external_tool_runs_without_asking():
 
 async def test_trust_is_per_tool_so_a_sibling_on_the_same_server_still_parks():
     """Registering or enabling a server must never blanket-trust what it exposes."""
-    external, view = await _wired()
+    external, view = await wired_external()
     _ = await external.mcp.set_tool_policy(OWNER, view.id, "echo", trusted=True)
 
     out, run = await _drive(external, f"external_{view.slug}_add", {"a": 1, "b": 2})
@@ -166,7 +149,7 @@ async def test_trust_is_per_tool_so_a_sibling_on_the_same_server_still_parks():
 
 
 async def test_revoking_trust_returns_the_tool_to_parking():
-    external, view = await _wired()
+    external, view = await wired_external()
     _ = await external.mcp.set_tool_policy(OWNER, view.id, "echo", trusted=True)
     out, _run = await _drive(external, f"external_{view.slug}_echo", {"text": "hi"})
     assert not isinstance(out, DeferredToolRequests)
@@ -182,7 +165,7 @@ async def test_revoking_trust_returns_the_tool_to_parking():
 async def test_a_disabled_tool_is_not_offered_at_all():
     """`MCP-1`/`AE-3.3` — disabled is a stronger statement than untrusted: the tool is
     never put in front of the model, so there is nothing to approve."""
-    external, view = await _wired()
+    external, view = await wired_external()
     _ = await external.mcp.set_tool_policy(OWNER, view.id, "echo", enabled=False)
 
     names = set(await _offered_tools(external))
@@ -210,7 +193,7 @@ async def test_with_nothing_registered_the_category_is_empty():
 async def test_a_connector_action_rides_the_same_gate():
     """`INTEG-2` — an agent call to a configured integration is the same kind of unknown
     as an MCP tool, so it gates identically and is trusted the same way."""
-    external, _view = await _wired()
+    external, _view = await wired_external()
     connector = await external.integrations.configure(OWNER, "github", credentials={"token": "t"})
 
     out, run = await _drive(

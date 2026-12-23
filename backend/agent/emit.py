@@ -104,11 +104,13 @@ class NestedToolFinished(CapabilityEvent, namespace=NAMESPACE):
     ``error`` when it failed or was refused, with ``denied`` set when that error is a
     denial. ``tool_call_id`` and ``tool_name`` (the library's own fields) name the nested
     call; ``user_content`` is what a ``ToolReturn`` handed back *for the model* beside its
-    result, the pixels a direct call's ``FunctionToolResultEvent`` carries as ``content``."""
+    result, the pixels a direct call's ``FunctionToolResultEvent`` carries as ``content``;
+    ``metadata`` is the ``ToolReturn``'s own, which the model never gets."""
 
     parent_tool_call_id: str
     content: object = None
     user_content: object = None
+    metadata: object = None
     error: str | None = None
     denied: bool = False
 

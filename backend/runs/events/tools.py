@@ -57,6 +57,9 @@ class ToolCompleted(Body):
     result: object = None
     #: ``result`` split into text and envelope parts, or None when it carries no envelope.
     result_parts: list[ContentPart] | None = None
+    #: What an MCP server returned for the operator alone; the model never gets it. Its
+    #: images are in ``images``. Additive to v1.
+    operator_parts: list[ContentPart] | None = None
     images: list[ToolImage] = Field(default_factory=list)
     parent_tool_call_id: str | None = None
     #: A file write's unified diff, for the work log. Additive to v1.

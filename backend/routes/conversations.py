@@ -121,6 +121,8 @@ class ToolCallOut(BaseModel):
     status: str
     result: object = None
     result_parts: list[ContentPart] | None = None
+    # Same as `tool.completed`'s: what an MCP server returned for the operator alone.
+    operator_parts: list[ContentPart] | None = None
     error: str | None = None
     images: list[ToolCallImageOut] = Field(default_factory=list)
     answers: list[ToolCallAnswerOut] = Field(default_factory=list)
@@ -430,6 +432,7 @@ def message_out(view: MessageView, by_id: dict[str, SnapshotView]) -> MessageOut
                 status=t.status,
                 result=t.result,
                 result_parts=t.result_parts,
+                operator_parts=t.operator_parts,
                 error=t.error,
                 images=[ToolCallImageOut(media_type=i.media_type, data=i.data) for i in t.images],
                 answers=[

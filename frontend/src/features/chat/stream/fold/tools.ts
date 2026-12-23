@@ -129,7 +129,10 @@ export function foldTools(ev: RunEvent, c: FoldContext): boolean {
         const t = findTool(m, ev.tool_call_id);
         if (t) {
           t.status = "ok";
-          Object.assign(t, toolOutcome(ev.name, ev.result, ev.result_parts));
+          Object.assign(
+            t,
+            toolOutcome(ev.name, ev.result, ev.result_parts, ev.operator_parts),
+          );
           t.diff = ev.diff ?? undefined;
           t.agent = ev.agent ?? undefined;
           t.images = toolImages(ev.images);

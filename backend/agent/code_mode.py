@@ -539,7 +539,12 @@ class CodeModeCapability(CodeMode[RunDeps]):
         if isinstance(outcome, ToolReturn):
             returned = cast(ToolReturn[object], outcome)
             await self._finished(
-                ctx, parent, call, content=returned.return_value, user_content=returned.content
+                ctx,
+                parent,
+                call,
+                content=returned.return_value,
+                user_content=returned.content,
+                metadata=cast(object, returned.metadata),
             )
         else:
             await self._finished(ctx, parent, call, content=result)
@@ -600,6 +605,7 @@ class CodeModeCapability(CodeMode[RunDeps]):
         *,
         content: object = None,
         user_content: object = None,
+        metadata: object = None,
         error: str | None = None,
         raised: Exception | None = None,
         denied: bool = False,
@@ -627,6 +633,7 @@ class CodeModeCapability(CodeMode[RunDeps]):
                 parent_tool_call_id=parent,
                 content=content,
                 user_content=user_content,
+                metadata=metadata,
                 error=error,
                 denied=denied,
                 tool_call_id=call.tool_call_id,

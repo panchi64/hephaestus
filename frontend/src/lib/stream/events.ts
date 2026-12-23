@@ -208,6 +208,8 @@ export interface ToolCompleted extends Base, Nestable {
   result: unknown;
   /** The result split into typed parts; `result` stays the raw payload. */
   result_parts?: ContentPartWire[] | null;
+  /** What an MCP server returned for the operator alone; the model never got it. */
+  operator_parts?: ContentPartWire[] | null;
   diff?: string | null;
   /** Base64 without the data-URI scheme. */
   images?: ToolImage[];

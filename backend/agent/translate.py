@@ -47,6 +47,7 @@ from runs import (
     ToolStarted,
 )
 from services.conversation_view import file_diff, tool_images
+from services.operator_blocks import operator_blocks
 from services.subagents.links import agent_of
 from tools.emit import RunEventEmitted
 from tools.narration import strip_narration
@@ -107,6 +108,7 @@ def on_chassis_event(event: object, run: Run) -> bool:
                 name,
                 event.content,
                 event.user_content,
+                metadata=event.metadata,
                 parent=event.parent_tool_call_id,
             )
         return True
@@ -130,21 +132,24 @@ def _emit_result(
     content: object,
     user_content: object,
     *,
+    metadata: object,
     parent: str | None = None,
     diff: str | None = None,
 ) -> None:
     """``tool.completed`` then its sources. ``user_content`` (pixels) rides the same frame
     so images pair with calls; the cold projection pairs them by position."""
     result = jsonable(content)
+    for_operator = operator_blocks(metadata)
     _ = run.emit(
         ToolCompleted(
             tool_call_id=tool_call_id,
             name=name,
             result=result,
             result_parts=result_parts(result),
+            operator_parts=for_operator.parts,
             images=[
                 ToolImage(media_type=image.media_type, data=image.data)
-                for image in tool_images(user_content)
+                for image in (*tool_images(for_operator.images), *tool_images(user_content))
             ],
             parent_tool_call_id=parent,
             diff=diff,
@@ -282,6 +287,7 @@ def on_tool_event(
                 part.tool_name,
                 part.content,
                 getattr(event, "content", None),
+                metadata=getattr(part, "metadata", None),
                 diff=file_diff(part),
             )
 

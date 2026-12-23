@@ -121,12 +121,17 @@ export function toolOutcome(
   name: string,
   result: unknown,
   parts?: ContentPartDTO[] | null,
-): Pick<ToolInvocation, "result" | "resultParts" | "outcome"> {
+  operatorParts?: ContentPartDTO[] | null,
+): Pick<
+  ToolInvocation,
+  "result" | "resultParts" | "operatorParts" | "outcome"
+> {
   const answered = isAskTool(name) ? answeredText(result) : undefined;
   if (answered !== undefined) return { result: answered };
   return {
     result: stringifyResult(result),
     resultParts: toContentParts(parts),
+    operatorParts: toContentParts(operatorParts),
     outcome: describeToolResult(name, result),
   };
 }
@@ -136,6 +141,7 @@ export function toTool(dto: ToolCallDTO): ToolInvocation {
     dto.name,
     dto.result,
     dto.result_parts,
+    dto.operator_parts,
   );
   return {
     ...startedTool(dto.id, dto.name, dto.args),

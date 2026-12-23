@@ -829,6 +829,7 @@ Text that arrives wrapped, which nobody in the thread wrote, is its own row (`En
 - **Anatomy** is the context-injection row's: `ProcessRow`, glyph in a dashed diamond, no hover fill, closed at rest, body in dim `micro` mono capped at `max-h-64`.
 - **The label is a word in the machine voice**, never only a glyph (§12): `External · <source>`, `Attachment text · <file>`, `Previous run`, `Project instructions · <path>`, `Reminder · N tasks open`, or `Notice · <kind>`.
 - **Untrusted bodies** sit behind a hairline under an attribution line ("Quoted from …, not this workspace's own words"), the block a compaction checkpoint uses for tool-derived text (`QuotedBlock`).
+- **What an MCP server marks for the user only** follows the call's result as an `External` row whose source says so (`MCP server, for you only`): the model never read it, so the operator is the only one who can act on it.
 - A **notice** (`role: "notice"`) is the same row as a thread turn: no bubble, no actions.
 
 ### 10.20 The first-run walkthrough

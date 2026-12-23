@@ -27,8 +27,8 @@ from tools import RunDeps, build_agent_toolsets
 from tools.external import external_toolset
 from tools.plugins import plugins_toolset
 
+from ._external_tools import OWNER, wired_external
 from ._plugin_helpers import make_plugin_stores
-from .test_external_trust_gate import OWNER, _wired  # pyright: ignore[reportPrivateUsage]
 from .test_plugins_tools import _drafted, _Runtime  # pyright: ignore[reportPrivateUsage]
 
 
@@ -103,7 +103,7 @@ async def _overlap(
 async def test_an_ending_run_leaves_an_overlapping_runs_external_tools_and_connections(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    external, view = await _wired()
+    external, view = await wired_external()
     _ = await external.mcp.set_tool_policy(OWNER, view.id, "echo", trusted=True)
     opened: list[MCPToolset[object]] = []
     live = external.mcp.live_toolsets

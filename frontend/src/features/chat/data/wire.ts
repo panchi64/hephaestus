@@ -86,6 +86,8 @@ export interface ToolCallDTO {
   result?: unknown;
   /** The result split into typed parts; `result` stays the raw payload. */
   result_parts?: ContentPartDTO[] | null;
+  /** What an MCP server returned for the operator alone; the model never got it. */
+  operator_parts?: ContentPartDTO[] | null;
   diff?: string | null;
   error?: string | null;
   images?: ToolImageDTO[];

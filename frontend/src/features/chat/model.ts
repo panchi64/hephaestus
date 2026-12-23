@@ -95,6 +95,8 @@ export interface ToolInvocation {
   result?: string;
   /** `result` stays the raw text, for copy and as the fallback. */
   resultParts?: ContentPart[];
+  /** What an MCP server returned for the operator alone; the model never got it. */
+  operatorParts?: ContentPart[];
   /** A file write's unified diff, shown in place of the arguments. */
   diff?: string;
   error?: string;

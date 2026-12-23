@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createStore } from "solid-js";
 import type { RunEvent } from "~/lib/stream";
-import { toMessage } from "../data/messages";
+import { toMessage, toTool } from "../data/messages";
 import type { ChatMessage, ToolBlock, ToolInvocation } from "../model";
 import { createFolder, type FoldState } from "./fold";
 import { createPatchById } from "./patch";
@@ -235,5 +235,36 @@ describe("a file write's diff", () => {
       diff: "-a\n+b\n",
     });
     expect(h.rail()[0].diff).toBe("-a\n+b\n");
+  });
+});
+
+describe("what an MCP server returned for the operator alone", () => {
+  test("is on the call live and the same after a reload", () => {
+    const name = "external_shop_receipt";
+    const settled = {
+      name,
+      result: "ordered tea",
+      operator_parts: [
+        {
+          kind: "untrusted" as const,
+          text: "pickup code: 4417",
+          source: "MCP server, for you only",
+          path: null,
+        },
+      ],
+    };
+    const h = harness();
+    h.fold(started("x1", name, {}));
+    h.fold({
+      ...base(),
+      type: "tool.completed",
+      tool_call_id: "x1",
+      ...settled,
+    });
+    const live = h.rail()[0].operatorParts;
+    expect(live?.map((p) => p.text)).toEqual(["pickup code: 4417"]);
+
+    const reloaded = toTool({ id: "x1", args: {}, status: "ok", ...settled });
+    expect(reloaded.operatorParts).toEqual(live);
   });
 });

@@ -17,11 +17,9 @@ from services.external_tools import ExternalPolicyStore
 from services.mcp import McpRegistry
 from services.mcp.registry import STATUS_CONNECTED
 
+from ._external_tools import OWNER, SAMPLE_SERVER
 from ._helpers import client_app
 from ._json import arr, json_body, json_list, obj, s
-
-OWNER = "operator"
-SAMPLE_SERVER = str(Path(__file__).with_name("mcp_sample_server.py"))
 
 
 async def _registry():
@@ -41,7 +39,7 @@ async def test_registering_a_stdio_server_discovers_its_tools():
 
     assert view.status == STATUS_CONNECTED, view.last_error
     assert view.last_error is None
-    assert sorted(t.name for t in view.tools) == ["add", "echo"]
+    assert sorted(t.name for t in view.tools) == ["add", "echo", "receipt"]
     assert next(t for t in view.tools if t.name == "echo").description
     # Discovery writes the catalog, never policy: a newly discovered tool is offered to
     # the agent but stays approval-gated until the operator says otherwise (`AE-3.6`).
@@ -63,7 +61,7 @@ async def test_reconnect_recovers_a_server_that_was_down():
     reconnected = await registry.connect(OWNER, view.id)
     assert reconnected.status == STATUS_CONNECTED, reconnected.last_error
     assert reconnected.last_error is None
-    assert sorted(t.name for t in reconnected.tools) == ["add", "echo"]
+    assert sorted(t.name for t in reconnected.tools) == ["add", "echo", "receipt"]
 
 
 async def test_live_toolsets_hand_back_composable_pydantic_ai_toolsets():
@@ -88,7 +86,7 @@ async def test_live_toolsets_hand_back_composable_pydantic_ai_toolsets():
     # servers exposing `echo` still can't collide.
     assert client.id == view.slug
     async with client:
-        assert sorted(t.name for t in await client.list_tools()) == ["add", "echo"]
+        assert sorted(t.name for t in await client.list_tools()) == ["add", "echo", "receipt"]
 
 
 async def test_the_rest_surface_registers_lists_and_gates_a_tool():
@@ -105,7 +103,7 @@ async def test_the_rest_surface_registers_lists_and_gates_a_tool():
         assert created.status_code == 201, created.text
         server = json_body(created)
         assert server["status"] == "connected", server["lastError"]
-        assert sorted(s(obj(t)["name"]) for t in arr(server["tools"])) == ["add", "echo"]
+        assert sorted(s(obj(t)["name"]) for t in arr(server["tools"])) == ["add", "echo", "receipt"]
         # The surface speaks camelCase, like every other wired seam — pinned here so a
         # field can't quietly revert to snake_case and strand the screen reading it.
         assert server["authRequired"] is False
