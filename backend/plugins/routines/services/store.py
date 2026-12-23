@@ -248,25 +248,25 @@ class RoutineStore:
             .over(partition_by=col(TaskRun.task_id), order_by=col(TaskRun.started_at).desc())
             .label("nth")
         )
-        ranked = select(TaskRun.task_id, TaskRun.started_at, TaskRun.outcome, nth).where(
-            col(TaskRun.task_id).in_(routine_ids)
-        )
+        visible = select(TaskRun.id, nth).where(col(TaskRun.task_id).in_(routine_ids))
         if hidden:
-            ranked = ranked.where(
+            visible = visible.where(
                 or_(
                     col(TaskRun.conversation_id).is_(None),
                     col(TaskRun.conversation_id).not_in(hidden),
                 )
             )
-        rows = ranked.subquery()
+        ranked = visible.subquery()
 
         def work(session: Session) -> list[tuple[str, datetime, str | None]]:
-            found = session.exec(
-                select(rows.c.task_id, rows.c.started_at, rows.c.outcome)
-                .where(rows.c.nth <= limit)
-                .order_by(rows.c.task_id, rows.c.nth)
-            ).all()
-            return [(task_id, started_at, outcome) for task_id, started_at, outcome in found]
+            return list(
+                session.exec(
+                    select(TaskRun.task_id, TaskRun.started_at, TaskRun.outcome)
+                    .join(ranked, col(TaskRun.id) == ranked.c.id)
+                    .where(ranked.c.nth <= limit)
+                    .order_by(col(TaskRun.task_id), ranked.c.nth)
+                ).all()
+            )
 
         recent: dict[str, list[RecentRun]] = {}
         for task_id, started_at, outcome in await in_session(self._engine, work):

@@ -177,6 +177,11 @@ async def test_progress_never_falls_whatever_the_count_got_wrong():
     assert all(before <= after for before, after in _pairs(shares))
 
 
+async def test_rows_an_embedder_that_stopped_left_are_never_counted_as_done():
+    seen = await _progress(_Memory(), _Convos(1000, reports=(64,)), _Chunks(200))
+    assert seen == [(0, 1200), (0, 1200), (64, 1200), (64, 1200), (64, 1200)]
+
+
 async def test_blank_rows_alone_leave_nothing_to_do():
     assert (await _progress(_Memory(), _Convos(0, stale=20), _Chunks()))[-1] == (0, 0)
 

@@ -33,6 +33,8 @@ import { LockCell, railCollapsed, railNarrow, railWidth } from "./sidebar";
 
 /** Faults named in full before the rest become a count. */
 const NAMED_FAULTS = 2;
+/** A rail this wide or less leaves the lock key its glyph alone. */
+const LOCK_WORD_WIDTH = 230;
 /** The clock changes within this of the minute turning. */
 const CLOCK_MS = 5_000;
 
@@ -88,8 +90,9 @@ function Keys(): JSX.Element {
   return (
     <div
       class="flex shrink-0 items-stretch"
-      // The resize handle's hairline is 3px past the rail's own edge.
-      style={wide() ? { width: `${railWidth() + 4}px` } : undefined}
+      // As wide as the rail, whose resize hairline is 3px past its edge. Keys that need more
+      // room take it, since one cut short can hide the unread count.
+      style={wide() ? { "min-width": `${railWidth() + 4}px` } : undefined}
     >
       <Tooltip
         delay={1000}
@@ -110,7 +113,7 @@ function Keys(): JSX.Element {
       <PluginLauncher />
       <NotificationBell />
       <div class="ml-auto flex">
-        <LockCell label={wide()} />
+        <LockCell label={wide() && railWidth() > LOCK_WORD_WIDTH} />
       </div>
     </div>
   );

@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { createSettled } from "~/lib/settled";
 import { usePoll } from "~/lib/usePoll";
@@ -18,6 +18,7 @@ import {
   publishRoutineDraft,
   refreshRoutineDrafts,
   refreshRoutineTemplates,
+  refreshTaskRuns,
   refreshTasks,
   taskErrorMessage,
   useRoutineDrafts,
@@ -54,6 +55,12 @@ export function TasksScreen(): JSX.Element {
     ),
   );
   usePoll(refreshTasks, 5_000, { while: running, visibleOnly: true });
+
+  // The open row's history is a read of its own, so it follows the marks above it.
+  const marks = createMemo(() =>
+    JSON.stringify(loaded()?.map((task) => task.recentRuns)),
+  );
+  createEffect(marks, () => refreshTaskRuns(), { defer: true });
 
   const [expandedId, setExpandedId] = createSignal<string | null>(null);
   const [formOpen, setFormOpen] = createSignal(false);

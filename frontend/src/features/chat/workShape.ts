@@ -1,5 +1,4 @@
-/** What a folded run of work amounts to: the last thing it did, since that has a noun in
- *  it where a count of steps doesn't, and how many steps it holds. */
+/** What a folded run of work amounts to: its last step and how many it holds. */
 
 import { plural } from "~/lib/format";
 import type { IconName, Tick } from "~/ui";
@@ -96,9 +95,8 @@ function lastOf<T>(
   return undefined;
 }
 
-/** The run's most recent reason, which the collapsed header leads with. Asked of the whole
- *  run, where the shape is asked of the fold, and past steps that gave none, so the header
- *  doesn't blank while the model thinks. */
+/** Asked of the whole run, where the shape is asked of the fold, and past steps that gave no
+ *  reason, so the header doesn't blank while the model thinks. */
 export function latestReason(groups: BlockGroup[]): string | undefined {
   return lastOf(groups, reasonOf)?.value;
 }
@@ -112,33 +110,53 @@ function isUnfinished(block: AssistantBlock): boolean {
   );
 }
 
-/** Every step of a run as a mark. Injected context is no step the model took, and is gone
- *  once the turn settles. A failure stands only where the run ended on it: one it went on
- *  from is routine. */
-export function workTicks(groups: BlockGroup[]): Tick[] {
+export interface WorkTick extends Tick {
+  /** Something in the step ended in an error, whether or not the run got past it. */
+  failed?: true;
+}
+
+const stepName = ({ label, agent, detail }: WorkStep): string => {
+  const what = agent ?? detail;
+  return what ? `${label} · ${what}` : label;
+};
+
+/** Every step of a run as a mark. A failure stands only where the run ended on it, and a call
+ *  cut off with its turn (`live` false) is not still going. */
+export function workTicks(groups: BlockGroup[], live: boolean): WorkTick[] {
   const steps = groups.flatMap(({ kind, blocks }) => {
+    // Injected context is no step the model took, and is gone once the turn settles.
     if (kind === "context") return [];
-    const found = blocks.flatMap((block) => stepOf(block) ?? []);
-    return found.length > 0 ? [{ blocks, step: found[found.length - 1] }] : [];
+    const found = blocks.flatMap((block) => {
+      const step = stepOf(block);
+      return step ? [{ step, unfinished: isUnfinished(block) }] : [];
+    });
+    return found.length > 0 ? [found] : [];
   });
-  return steps.map(({ blocks, step }, i) => {
-    const what = step.agent ?? step.detail;
-    const label = what ? `${step.label} · ${what}` : step.label;
-    if (blocks.some(isUnfinished)) return { state: "live", label };
-    if (!blocks.some((block) => stepOf(block)?.failed))
-      return { state: "done", label };
+  return steps.map((found, i): WorkTick => {
+    const last = found[found.length - 1].step;
+    const unfinished = found.find((each) => each.unfinished)?.step;
+    const broken = found.findLast(({ step }) => step.failed)?.step;
+    const failure = broken ? { failed: true as const } : {};
+    if (unfinished)
+      return live
+        ? { state: "live", label: stepName(unfinished), ...failure }
+        : {
+            state: "passed",
+            label: `${stepName(unfinished)} · stopped`,
+            ...failure,
+          };
+    if (!broken) return { state: "done", label: stepName(last) };
     return {
-      state: i === steps.length - 1 ? "failed" : "passed",
-      label: `${label} · failed`,
+      state: last.failed && i === steps.length - 1 ? "failed" : "passed",
+      label: `${stepName(broken)} · failed`,
+      ...failure,
     };
   });
 }
 
 /** What `workTicks` shows, in words. */
-export function workTicksLabel(ticks: Tick[]): string {
-  const failed = ticks.filter(
-    ({ state }) => state === "failed" || state === "passed",
-  ).length;
+export function workTicksLabel(ticks: WorkTick[]): string {
+  const failed = ticks.filter((tick) => tick.failed).length;
   const steps = plural(ticks.length, "step");
   return failed > 0 ? `${steps}, ${failed} failed` : steps;
 }

@@ -30,14 +30,18 @@ function think(id: string): AssistantBlock {
   return { kind: "thinking", id, text: "considering" };
 }
 
-function host(id: string, phase: HostCommandPhase): AssistantBlock {
+function host(
+  id: string,
+  phase: HostCommandPhase,
+  command = "ls -la",
+): AssistantBlock {
   return {
     kind: "host_command",
     id,
     command: {
       toolCallId: id,
       name: "shell_run_command",
-      command: "ls -la",
+      command,
       phase,
     },
   };
@@ -55,8 +59,6 @@ function reason(blocks: AssistantBlock[]) {
 
 describe("workShape reports the run's last step", () => {
   test("the latest call wins, not the first or the most frequent", () => {
-    // Three reads then one search: a tally would have led with "Read ×3", which
-    // is exactly the reading this replaced.
     const s = shape([
       tool("a", "files_read_file", "src/a.ts"),
       tool("b", "files_read_file", "src/b.ts"),
@@ -71,9 +73,6 @@ describe("workShape reports the run's last step", () => {
   });
 
   test("the step keeps the tool's own glyph and label, not its family's", () => {
-    // `files_grep` and `files_read_file` share the `files` category but are
-    // different acts — the registry table exists so the header says "Search
-    // files" rather than bucketing both as "File".
     expect(shape([tool("a", "files_grep")]).latest).toMatchObject({
       icon: "search",
       label: "Search files",
@@ -85,8 +84,6 @@ describe("workShape reports the run's last step", () => {
   });
 
   test("a call with no salient argument still names its kind", () => {
-    // `detail` is undefined whenever `toolSummary` found nothing worth lifting.
-    // The header must degrade to the bare verb rather than to nothing.
     const s = shape([tool("a", "memory_recall")]);
     expect(s.latest?.label).toBe("Recall");
     expect(s.latest?.detail).toBeUndefined();
@@ -143,11 +140,7 @@ describe("workShape reports the run's last step", () => {
   });
 
   test("a kind with no step of its own is scanned past, not led with", () => {
-    // A View chip is the live case: it stopped folding when the run floor dropped to
-    // one (`isCollapsible`), so it has no arm in `stepOf` any more. The scan must
-    // walk back to the last step that *is* work rather than summarizing as nothing —
-    // which is the whole reason the `default` arm returns undefined instead of a
-    // placeholder.
+    // A View chip has no arm in `stepOf`, so the scan walks back past it.
     const s = shape([
       tool("a", "files_read_file", "agent.py"),
       { kind: "view_version", id: "v", snapshotId: "s1", title: "Chart" },
@@ -162,9 +155,7 @@ describe("workShape reports the run's last step", () => {
 
 describe("a fold made only of injected context still names itself", () => {
   test("the header says which block, and that it was put there", () => {
-    // A turn whose whole preamble folds must not summarize as nothing — and the word
-    // "injected" is what keeps the fold's own header from reading like work the model
-    // chose to do.
+    // "injected" keeps the block from reading as work the model chose to do.
     const s = shape([
       {
         kind: "context",
@@ -188,8 +179,6 @@ describe("a fold made only of injected context still names itself", () => {
 
 describe("the header's reason and the row beneath it", () => {
   test("it is the latest narration, and the step keeps its argument", () => {
-    // The header leads with the reason; the indented row under it names the act.
-    // Repeating the narration in the row would say the same sentence twice.
     const blocks = [
       narrated("a", "Checking the old loop", "old.py"),
       narrated("b", "Finding where cancel is handled", "engine.py"),
@@ -203,8 +192,6 @@ describe("the header's reason and the row beneath it", () => {
   });
 
   test("a trailing step with no reason keeps the last stated one", () => {
-    // Thinking between calls must not blank the header: the intent the model last
-    // stated is still the one it is acting on.
     const blocks = [
       narrated("a", "Checking the old loop", "old.py"),
       think("b"),
@@ -233,7 +220,7 @@ describe("the header's reason and the row beneath it", () => {
 
 describe("workTicks marks every step of a run", () => {
   const states = (blocks: AssistantBlock[]) =>
-    workTicks(groupBlocks(blocks)).map(({ state }) => state);
+    workTicks(groupBlocks(blocks), true).map(({ state }) => state);
 
   test("a failure the run got past is hollow, and one it ended on is red", () => {
     const failed = tool("a", "mail_send", "to Dana", "error");
@@ -278,6 +265,38 @@ describe("workTicks marks every step of a run", () => {
     ).toEqual(["live", "done", "live"]);
   });
 
+  test("a call cut off with its turn is hollow, and is no failure", () => {
+    const ticks = workTicks(
+      groupBlocks([think("t"), tool("a", "web_search", "q", "running")]),
+      false,
+    );
+    expect(ticks[1]).toEqual({
+      state: "passed",
+      label: "Web search · q · stopped",
+    });
+    expect(workTicksLabel(ticks)).toBe("2 steps");
+  });
+
+  test("commands decided together name the one that failed, red only if it was the last", () => {
+    const batch = (...phases: [HostCommandPhase, HostCommandPhase]) =>
+      workTicks(
+        groupBlocks([
+          host("a", phases[0], "npm test"),
+          host("b", phases[1], "ls"),
+        ]),
+        true,
+      );
+    expect(batch("error", "ok")).toEqual([
+      { state: "passed", label: "Shell · npm test · failed", failed: true },
+    ]);
+    expect(batch("ok", "error")).toEqual([
+      { state: "failed", label: "Shell · ls · failed", failed: true },
+    ]);
+    expect(batch("running", "ok")).toEqual([
+      { state: "live", label: "Shell · npm test" },
+    ]);
+  });
+
   test("a mark names its step, and the strip says how many failed", () => {
     const ticks = workTicks(
       groupBlocks([
@@ -285,6 +304,7 @@ describe("workTicks marks every step of a run", () => {
         think("b"),
         { kind: "view_version", id: "v", snapshotId: "s1", title: "Chart" },
       ]),
+      true,
     );
     expect(ticks.map(({ label }) => label)).toEqual([
       "Read · a.ts · failed",

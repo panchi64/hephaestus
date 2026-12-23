@@ -185,7 +185,7 @@ class EmbeddingReindexer:
             messages=messages,
             chunks=chunks,
             completed_at=datetime.now(UTC),
-            done=self._status.total,
+            done=self._status.done,
             total=self._status.total,
         )
         logger.info(
@@ -200,19 +200,19 @@ class EmbeddingReindexer:
 
 
 class _Progress:
-    """One running total over a reindex's stages. Each starts from its count of stale rows
-    and puts it right once it knows how many of them are blank. A count is only ever put
-    down, never up, so the share that is done never falls."""
+    """One running total over a reindex's stages, whose share done never falls."""
 
     def __init__(self, show: ProgressReport, *counted: int) -> None:
         self._show: ProgressReport = show
         self._due: list[int] = list(counted)
+        self._done: list[int] = [0] * len(counted)
         show(0, sum(counted))
 
     def stage(self, index: int) -> ProgressReport:
         def report(embedded: int, due: int) -> None:
+            # The count included blank rows, so it is only ever put down.
             self._due[index] = min(due, self._due[index])
-            before = sum(self._due[:index])
-            self._show(before + min(embedded, self._due[index]), sum(self._due))
+            self._done[index] = min(embedded, self._due[index])
+            self._show(sum(self._done), sum(self._due))
 
         return report
