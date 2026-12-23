@@ -29,7 +29,7 @@ const WAITING_LINE = {
 
 export interface LiveLine {
   words: string;
-  /** The kind of work, for its pattern. Absent when it is waiting, or nothing says. */
+  /** The kind of work, for its pattern. Absent while it waits or retries. */
   work?: WorkKind;
 }
 
@@ -66,12 +66,13 @@ export function liveLine(
     case "host_command":
       return last.command.phase === "running"
         ? { words: "Running a command", work: "run" }
-        : { words: "Working" };
+        : { words: "Working", work: "think" };
     case "view_version":
       return { words: "Updating view", work: "write" };
     case "view_live":
       return { words: "Starting live view", work: "run" };
     default:
-      return { words: "Working" };
+      // The step is over, and the model has its result.
+      return { words: "Working", work: "think" };
   }
 }

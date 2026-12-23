@@ -112,10 +112,12 @@ function isUnfinished(block: AssistantBlock): boolean {
   );
 }
 
-/** Every step of a run as a mark, one per row of the log. A failure stands only where the
- *  run ended on it: one it went on from is routine. */
+/** Every step of a run as a mark. Injected context is no step the model took, and is gone
+ *  once the turn settles. A failure stands only where the run ended on it: one it went on
+ *  from is routine. */
 export function workTicks(groups: BlockGroup[]): Tick[] {
-  const steps = groups.flatMap(({ blocks }) => {
+  const steps = groups.flatMap(({ kind, blocks }) => {
+    if (kind === "context") return [];
     const found = blocks.flatMap((block) => stepOf(block) ?? []);
     return found.length > 0 ? [{ blocks, step: found[found.length - 1] }] : [];
   });

@@ -22,7 +22,7 @@ import { isLive } from "../data";
 import { mainChat } from "../mainChat";
 import { countLabel, rosterCounts } from "../subagentRoster";
 import { flattenGroups, groupTasks } from "../taskGroups";
-import { tasksAt, taskSummary, taskTicks } from "../taskItems";
+import { MARKED_TASKS, tasksAt, taskSummary, taskTicks } from "../taskItems";
 import type { ChatViewport } from "../useChatViewport";
 import { failedCount } from "./commandItems";
 import type { SurfaceId } from "./surfaces";
@@ -99,9 +99,6 @@ export interface SurfaceCount {
   ticks?: Tick[];
 }
 
-/** The most marks a tab holds before its figure says it better. */
-const TAB_TICKS = 8;
-
 const count = (n: number, noun: string): SurfaceCount | null =>
   n > 0 ? { text: String(n), spoken: plural(n, noun) } : null;
 
@@ -125,7 +122,7 @@ export const SURFACE_COUNT: Record<
       ? {
           text: `${done}/${total}`,
           spoken: `${done} of ${total} done`,
-          ticks: total <= TAB_TICKS ? taskTicks(items) : undefined,
+          ticks: total <= MARKED_TASKS ? taskTicks(items) : undefined,
         }
       : null;
   },

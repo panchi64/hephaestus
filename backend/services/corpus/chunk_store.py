@@ -20,7 +20,7 @@ search and every hit on the shared text is cited to the other's path.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Collection, Hashable, Mapping
+from collections.abc import Collection, Hashable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import batched
@@ -38,6 +38,7 @@ from services.chunking import Chunk
 from services.corpus.adapter import CorpusHit
 from services.embeddings import (
     Embedder,
+    ProgressReport,
     decode_vector,
     embed_and_seal_rows,
     needs_embedding,
@@ -306,7 +307,8 @@ class CorpusChunkStore:
     async def count_stale(
         self, owner_id: str, *, current_model: str | None = None, include_private: bool = True
     ) -> int:
-        """How many chunks the global :meth:`reembed` would report embedding."""
+        """The most chunks the global :meth:`reembed` would report embedding: it skips the
+        blank ones, which can't be told apart without opening them."""
 
         def work(session: Session) -> int:
             query = (
@@ -331,7 +333,7 @@ class CorpusChunkStore:
         current_model: str | None = None,
         batch_size: int = 64,
         include_private: bool = True,
-        on_progress: Callable[[int], None] | None = None,
+        on_progress: ProgressReport | None = None,
     ) -> int:
         """Embed chunks whose vector is missing, or was produced by a model other than
         ``current_model`` (the EMB-2 heal path after an embedding-model change). Scoped

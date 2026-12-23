@@ -19,7 +19,7 @@ model change degrades recall rather than corrupting it.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Hashable
+from collections.abc import Hashable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import batched
@@ -35,6 +35,7 @@ from core.vault import Vault, VaultLocked
 from models.memory import Memory
 from services.embeddings import (
     Embedder,
+    ProgressReport,
     decode_vector,
     embed_and_seal_rows,
     embed_query,
@@ -470,7 +471,8 @@ class MemoryStore:
         return await in_session(self._engine, work)
 
     async def count_stale(self, owner_id: str, *, current_model: str | None = None) -> int:
-        """How many memories :meth:`reembed` would embed."""
+        """The most memories :meth:`reembed` would embed: it skips the blank ones, which
+        can't be told apart without opening them."""
         await self.sync(owner_id)
 
         def work(session: Session) -> int:
@@ -488,7 +490,7 @@ class MemoryStore:
         *,
         current_model: str | None = None,
         batch_size: int = 64,
-        on_progress: Callable[[int], None] | None = None,
+        on_progress: ProgressReport | None = None,
     ) -> int:
         """Re-embed memories whose vector is missing, or was produced by a model
         other than ``current_model`` — the heal path after the operator changes the

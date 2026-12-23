@@ -38,6 +38,9 @@ _VECTOR = TypeAdapter(list[float])
 #: sealed JSON vector starts with it.
 PACKED_PREFIX = "f4:"
 
+#: Told how many rows an indexing pass has embedded, of how many it has to.
+ProgressReport = Callable[[int, int], None]
+
 
 class EmbeddedRow(Protocol):
     """A table row that carries a sealed embedding."""
@@ -179,7 +182,7 @@ async def embed_and_seal_rows(
     pending: list[tuple[str, str]],
     batch_size: int = 64,
     uncounted: list[tuple[str, str]] | None = None,
-    on_progress: Callable[[int], None] | None = None,
+    on_progress: ProgressReport | None = None,
 ) -> int:
     """Embed ``(row_id, text)`` pairs in batches and seal each vector back onto its
     row's ``embedding_enc``/``embedding_model``/``embedding_dim`` columns. ``model_cls``
@@ -189,8 +192,10 @@ async def embed_and_seal_rows(
     embed→seal→write step lives once. Best-effort: a degraded or failing embedder
     stops the run and leaves the rest for next time. Returns how many rows of ``pending``
     were sealed. ``uncounted`` rows are sealed too but never show in that number, which is
-    what keeps a caller from learning that private rows exist. ``on_progress`` hears the
-    same number grow, after each batch."""
+    what keeps a caller from learning that private rows exist. ``on_progress`` hears that
+    number and ``pending``'s length, at the start and after each batch."""
+    if on_progress is not None:
+        on_progress(0, len(pending))
     if uncounted:
         _ = await embed_and_seal_rows(
             engine=engine,
@@ -228,7 +233,7 @@ async def embed_and_seal_rows(
         await in_session(engine, write)
         embedded += len(chunk)
         if on_progress is not None:
-            on_progress(embedded)
+            on_progress(embedded, len(pending))
     return embedded
 
 

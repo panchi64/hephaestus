@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterator
 from typing import override
 
 from core.exceptions import DegradedCapabilityError, NotFoundError
-from services.embeddings import EmbeddingSpecSource
+from services.embeddings import EmbeddingSpecSource, ProgressReport
 from services.endpoint_spec import EndpointSpec
 from services.reindex import (
     ChunkReembedder,
@@ -34,22 +34,22 @@ class _Registry(EmbeddingSpecSource):
 
 
 class _Stage:
-    """What one store finds to do, and the running totals it reports on the way."""
+    """What one store embeds, and the running totals it reports on the way. ``stale`` is
+    what it counts first, blank rows included."""
 
-    def __init__(self, n: int = 0, *, due: int | None = None, reports: tuple[int, ...] = ()):
+    def __init__(self, n: int = 0, *, stale: int | None = None, reports: tuple[int, ...] = ()):
         self.n: int = n
-        self.due: int = n if due is None else due
+        self.stale: int = n if stale is None else stale
         self.reports: tuple[int, ...] = reports
         self.seen_model: str | None = None
         #: Called after each report, to read the status as it stood.
         self.watch: Callable[[], None] = lambda: None
 
-    def run(self, model: str | None, on_progress: Callable[[int], None] | None) -> int:
+    def run(self, model: str | None, on_progress: ProgressReport | None) -> int:
         self.seen_model = model
-        self.watch()
-        for embedded in self.reports:
-            assert on_progress is not None
-            on_progress(embedded)
+        assert on_progress is not None
+        for embedded in (0, *self.reports):
+            on_progress(embedded, self.n)
             self.watch()
         return self.n
 
@@ -57,7 +57,7 @@ class _Stage:
 class _Memory(_Stage, MemoryReembedder):
     @override
     async def count_stale(self, owner_id: str, *, current_model: str | None = None) -> int:
-        return self.due
+        return self.stale
 
     @override
     async def reembed(
@@ -66,7 +66,7 @@ class _Memory(_Stage, MemoryReembedder):
         *,
         current_model: str | None = None,
         batch_size: int = 64,
-        on_progress: Callable[[int], None] | None = None,
+        on_progress: ProgressReport | None = None,
     ) -> int:
         return self.run(current_model, on_progress)
 
@@ -77,7 +77,7 @@ class _Convos(_Stage, MessageReindexer):
         self, owner_id: str, *, current_model: str | None = None, include_private: bool = True
     ) -> int:
         assert not include_private
-        return self.due
+        return self.stale
 
     @override
     async def reindex_embeddings(
@@ -87,7 +87,7 @@ class _Convos(_Stage, MessageReindexer):
         current_model: str | None = None,
         batch_size: int = 64,
         include_private: bool = True,
-        on_progress: Callable[[int], None] | None = None,
+        on_progress: ProgressReport | None = None,
     ) -> int:
         return self.run(current_model, on_progress)
 
@@ -98,7 +98,7 @@ class _Chunks(_Stage, ChunkReembedder):
         self, owner_id: str, *, current_model: str | None = None, include_private: bool = True
     ) -> int:
         assert not include_private
-        return self.due
+        return self.stale
 
     @override
     async def reembed(
@@ -110,7 +110,7 @@ class _Chunks(_Stage, ChunkReembedder):
         current_model: str | None = None,
         batch_size: int = 64,
         include_private: bool = True,
-        on_progress: Callable[[int], None] | None = None,
+        on_progress: ProgressReport | None = None,
     ) -> int:
         return self.run(current_model, on_progress)
 
@@ -147,7 +147,7 @@ async def _progress(*stages: _Stage) -> list[tuple[int, int]]:
     return [*seen, (status.done, status.total)]
 
 
-def _pairs(items: list[int]) -> Iterator[tuple[int, int]]:
+def _pairs(items: list[float]) -> Iterator[tuple[float, float]]:
     return zip(items, items[1:], strict=False)
 
 
@@ -167,16 +167,18 @@ async def test_progress_runs_through_the_stages_to_the_total():
     ]
 
 
-async def test_progress_never_falls_or_passes_the_total():
-    # Memories skipped as blank report fewer than were counted; messages written since the
-    # count report more.
+async def test_progress_never_falls_whatever_the_count_got_wrong():
+    # Three of the memories counted are blank; three messages were written since the count.
     seen = await _progress(
-        _Memory(1, due=4, reports=(1,)), _Convos(9, due=6, reports=(5, 9)), _Chunks()
+        _Memory(1, stale=4, reports=(1,)), _Convos(9, stale=6, reports=(5, 9)), _Chunks()
     )
-    done = [each for each, _total in seen]
-    assert all(before <= after for before, after in _pairs(done))
-    assert {total for _done, total in seen} == {10}
-    assert max(done) == done[-1] == 10
+    assert seen == [(0, 7), (1, 7), (1, 7), (6, 7), (7, 7), (7, 7), (7, 7)]
+    shares = [done / total for done, total in seen]
+    assert all(before <= after for before, after in _pairs(shares))
+
+
+async def test_blank_rows_alone_leave_nothing_to_do():
+    assert (await _progress(_Memory(), _Convos(0, stale=20), _Chunks()))[-1] == (0, 0)
 
 
 async def test_a_reindex_with_nothing_to_do_is_done_at_nothing():

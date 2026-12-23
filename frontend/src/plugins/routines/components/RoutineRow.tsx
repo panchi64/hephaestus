@@ -33,7 +33,8 @@ export function RoutineRow(props: {
   const schedule = () => humanizeSchedule(props.task.schedule);
   const next = (): string | undefined => {
     if (isDraft(props.task)) return undefined;
-    if (!props.task.enabled) return "Off";
+    // In capitals, like the times it stands among.
+    if (!props.task.enabled) return "OFF";
     const [at] = props.task.upcoming;
     return at && relativeTime(at);
   };
@@ -120,14 +121,17 @@ export function RoutineRow(props: {
           {schedule()}
         </Text>
         <Runs class="hidden w-26 shrink-0 @3xl:block" />
-        <Text variant="micro" tone="dim" class="w-20 shrink-0 text-right">
+        <Text variant="micro" tone="dim" class="shrink-0 text-right @3xl:w-20">
           {next()}
         </Text>
         <div
           class="flex shrink-0 items-center gap-2"
           onClick={(e) => e.stopPropagation()}
         >
-          <span title={props.task.enabled ? "Turn off" : "Turn on"}>
+          <span
+            title={props.task.enabled ? "Turn off" : "Turn on"}
+            class="flex"
+          >
             <Toggle
               aria-label={`${props.task.title} is on`}
               checked={props.task.enabled}

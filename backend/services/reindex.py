@@ -17,14 +17,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Protocol
 
 from core.exceptions import DegradedCapabilityError, NotFoundError
 from core.tasks import STOP_TIMEOUT_S, cancel_and_wait
-from services.embeddings import EmbeddingSpecSource
+from services.embeddings import EmbeddingSpecSource, ProgressReport
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +54,7 @@ class MemoryReembedder(Protocol):
         *,
         current_model: str | None = None,
         batch_size: int = 64,
-        on_progress: Callable[[int], None] | None = None,
+        on_progress: ProgressReport | None = None,
     ) -> int: ...
 
 
@@ -73,7 +72,7 @@ class MessageReindexer(Protocol):
         current_model: str | None = None,
         batch_size: int = 64,
         include_private: bool = True,
-        on_progress: Callable[[int], None] | None = None,
+        on_progress: ProgressReport | None = None,
     ) -> int: ...
 
 
@@ -93,7 +92,7 @@ class ChunkReembedder(Protocol):
         current_model: str | None = None,
         batch_size: int = 64,
         include_private: bool = True,
-        on_progress: Callable[[int], None] | None = None,
+        on_progress: ProgressReport | None = None,
     ) -> int: ...
 
 
@@ -147,31 +146,30 @@ class EmbeddingReindexer:
         try:
             # The status is read whether or not the Private area is open, so its counts
             # never include private rows.
-            memories_due = await self._memory.count_stale(owner_id, current_model=model)
-            messages_due = await self._conversations.count_stale(
-                owner_id, current_model=model, include_private=False
+            progress = _Progress(
+                self._show,
+                await self._memory.count_stale(owner_id, current_model=model),
+                await self._conversations.count_stale(
+                    owner_id, current_model=model, include_private=False
+                ),
+                await self._chunks.count_stale(
+                    owner_id, current_model=model, include_private=False
+                ),
             )
-            chunks_due = await self._chunks.count_stale(
-                owner_id, current_model=model, include_private=False
-            )
-            self._status = replace(self._status, total=memories_due + messages_due + chunks_due)
-
             memories = await self._memory.reembed(
-                owner_id, current_model=model, on_progress=self._stage(0, memories_due)
+                owner_id, current_model=model, on_progress=progress.stage(0)
             )
-            before = memories_due
             messages = await self._conversations.reindex_embeddings(
                 owner_id,
                 current_model=model,
                 include_private=False,
-                on_progress=self._stage(before, messages_due),
+                on_progress=progress.stage(1),
             )
-            before += messages_due
             chunks = await self._chunks.reembed(
                 owner_id,
                 current_model=model,
                 include_private=False,
-                on_progress=self._stage(before, chunks_due),
+                on_progress=progress.stage(2),
             )
         except asyncio.CancelledError:
             raise
@@ -197,12 +195,24 @@ class EmbeddingReindexer:
             chunks,
         )
 
-    def _stage(self, before: int, due: int) -> Callable[[int], None]:
-        """Where a stage reports its progress. ``before`` rows belong to the stages already
-        over, whatever they skipped, and rows added since the count don't pass ``due``."""
-        self._status = replace(self._status, done=before)
+    def _show(self, done: int, total: int) -> None:
+        self._status = replace(self._status, done=done, total=total)
 
-        def report(embedded: int) -> None:
-            self._status = replace(self._status, done=before + min(embedded, due))
+
+class _Progress:
+    """One running total over a reindex's stages. Each starts from its count of stale rows
+    and puts it right once it knows how many of them are blank. A count is only ever put
+    down, never up, so the share that is done never falls."""
+
+    def __init__(self, show: ProgressReport, *counted: int) -> None:
+        self._show: ProgressReport = show
+        self._due: list[int] = list(counted)
+        show(0, sum(counted))
+
+    def stage(self, index: int) -> ProgressReport:
+        def report(embedded: int, due: int) -> None:
+            self._due[index] = min(due, self._due[index])
+            before = sum(self._due[:index])
+            self._show(before + min(embedded, self._due[index]), sum(self._due))
 
         return report

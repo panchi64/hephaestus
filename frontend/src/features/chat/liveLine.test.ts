@@ -23,7 +23,10 @@ describe("the live line", () => {
     expect(liveLine([ask, question(false)])).toEqual({
       words: "Waiting for your answer",
     });
-    expect(liveLine([question(true)])).toEqual({ words: "Working" });
+    expect(liveLine([question(true)])).toEqual({
+      words: "Working",
+      work: "think",
+    });
   });
 
   test("a parked approval is waited for too", () => {

@@ -23,6 +23,9 @@ const TASK_TICK: Record<TaskItem["status"], TickState> = {
   cancelled: "passed",
 };
 
+/** The most tasks drawn as marks. Past it, `done/total` says it better. */
+export const MARKED_TASKS = 8;
+
 /** One mark per task that `taskSummary` counts. */
 export function taskTicks(items: TaskItem[]): Tick[] {
   return items

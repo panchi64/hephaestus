@@ -246,6 +246,21 @@ describe("workTicks marks every step of a run", () => {
     ]);
   });
 
+  test("context put there is no step, so the strip doesn't shrink when it goes", () => {
+    const injected: AssistantBlock = {
+      kind: "context",
+      id: "c1",
+      injection: {
+        contributor: "skill_catalog",
+        placement: "instructions",
+        tokens: 900,
+        text: "…",
+        truncated: false,
+      },
+    };
+    expect(states([injected, think("a")])).toEqual(["done"]);
+  });
+
   test("the operator's own refusal is not a failure", () => {
     const refused = tool("a", "mail_send", "to Dana", "error");
     if (refused.kind === "tool") refused.tool.denied = true;

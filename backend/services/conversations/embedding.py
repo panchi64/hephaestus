@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from typing import override
 
 from sqlmodel import Session, col, func, select
 
 from core.db import in_session
 from models.conversation import Conversation, Message
-from services.embeddings import embed_and_seal_rows, needs_embedding
+from services.embeddings import ProgressReport, embed_and_seal_rows, needs_embedding
 
 from .core import StoreCore
 from .rows import EmbedJob
@@ -43,7 +42,8 @@ class EmbeddingMixin(StoreCore):
     async def count_stale(
         self, owner_id: str, *, current_model: str | None = None, include_private: bool = True
     ) -> int:
-        """How many messages :meth:`reindex_embeddings` would report embedding."""
+        """The most messages :meth:`reindex_embeddings` would report embedding: it skips the
+        blank ones, which can't be told apart without opening them."""
 
         def work(session: Session) -> int:
             query = (
@@ -65,7 +65,7 @@ class EmbeddingMixin(StoreCore):
         current_model: str | None = None,
         batch_size: int = 64,
         include_private: bool = True,
-        on_progress: Callable[[int], None] | None = None,
+        on_progress: ProgressReport | None = None,
     ) -> int:
         """Best-effort: (re-)embed content-bearing messages whose vector is missing,
         or — when ``current_model`` is given — was produced by a different model than

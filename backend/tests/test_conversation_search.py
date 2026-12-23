@@ -287,15 +287,15 @@ async def test_a_reindex_says_nothing_of_private_messages_unless_asked():
 
     assert await store.count_stale(OWNER, current_model="model-b") == 4
     assert await store.count_stale(OWNER, current_model="model-b", include_private=False) == 2
-    heard: list[int] = []
+    heard: list[tuple[int, int]] = []
     _ = await store.reindex_embeddings(
         OWNER,
         current_model="model-b",
         batch_size=1,
         include_private=False,
-        on_progress=heard.append,
+        on_progress=lambda done, due: heard.append((done, due)),
     )
-    assert heard == [1, 2]
+    assert heard == [(0, 2), (1, 2), (2, 2)]
     assert await store.count_stale(OWNER, current_model="model-b") == 0  # embedded all the same
     await store.stop()
 
@@ -312,12 +312,8 @@ async def test_reindex_heals_a_model_change():
     assert all(h.matched_by != "semantic" for h in before)  # segregated
 
     due = await store.count_stale(OWNER, current_model="model-b")
-    heard: list[int] = []
-    count = await store.reindex_embeddings(
-        OWNER, current_model="model-b", batch_size=1, on_progress=heard.append
-    )
+    count = await store.reindex_embeddings(OWNER, current_model="model-b")
     assert count == due == 2  # both content-bearing turns were on the stale model
-    assert heard == [1, 2]
     assert await store.count_stale(OWNER, current_model="model-b") == 0
     after = await search.search(OWNER, "feline", limit=5)
     assert after and after[0].conversation_id == cid

@@ -878,7 +878,7 @@ Small graphics that stand in for a number or a phrase. Three rules hold for all 
 
 **Diff bar** (`DiffBar`). Lines added against removed, as a green and a red run. Under the pointer the numbers take the bar's place, with no tip. They also show while the control around it has keyboard focus, and always where nothing can hover. The bar is exactly as wide as its numbers, so the swap moves nothing. A side with no lines is left out.
 
-**Tick strip** (`TickStrip`). One mark per item, oldest first: bars for the steps of a run, squares for a list of tasks or a routine's last runs. Done is grey, live blinks in `info`, still to do is an outline, and failed is red. A failure that later work got past is hollow, because it no longer needs anyone. Past 24 marks the earlier ones become `+17`. Pointing at a mark names it.
+**Tick strip** (`TickStrip`). One mark per item, oldest first: bars for the steps of a run, squares for a list of tasks or a routine's last runs. Done is grey, live blinks in `info`, still to do is an outline, and failed is red. A failure that later work got past is hollow, because it no longer needs anyone. Past 24 marks the earlier ones become `+17`, and past 8 tasks the figure `3/12` says it better. Context the chassis put into a run is not a step and has no mark. Pointing at a mark names it.
 
 **Work patterns** (`WorkPattern`). What a live turn is doing, as a moving picture six dots wide and four high:
 
