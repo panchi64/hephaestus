@@ -1,28 +1,21 @@
 """The calendar capability (`CAL-1`) — calendars, events, and the expanded read.
 
-CRUD over an at-rest-sealed store, plus the one read that matters: **what is on the
-calendar between two instants**. That read is where recurrence lives — a stored ``RRULE``
-is expanded on the way out (`occurrences.py`), never on the way in, so a series is one row
-and an open-ended rule is bounded by the window the caller asked for.
+A stored ``RRULE`` is expanded when it is read (`occurrences.py`), so a series is one row and an
+open-ended rule is bounded by the window the caller asked for.
 
 The invariants the store keeps:
 
 - **An event is normalized before it is stored.** An all-day event is floored to UTC
   midnights with an exclusive end, a timed event's zone is validated, and a recurrence rule
-  is parsed once at write time — so a rule that can never expand is rejected at the point
-  the operator can fix it, not on some later read.
+  that can never expand is rejected.
 - **A single occurrence is cancelled, never deleted.** Removing one instance of a series
-  appends an ``EXDATE``; the rule itself is untouched, which is what keeps "delete this
-  one" and "delete the series" genuinely different operations.
+  appends an ``EXDATE`` and leaves the rule as it is.
 - **A date changed on its own stays in its series** (`overrides.py`), and an edit of the series
   that has no place for it is refused rather than losing it silently.
-- **Content comes back decrypted; structure never needed decrypting.** Listing a window
-  ranges over clear ``starts_at``/``ends_at`` columns and only opens the vault for the
-  events that survive the range — so a year-wide calendar costs no decryption for the
-  eleven months nobody asked about.
+- **Only what is asked for is decrypted.** A window is searched on the clear
+  ``starts_at``/``ends_at`` columns, and the vault opens only the events in it.
 
-Raises domain errors (`NotFoundError`) and :class:`ValueError` for malformed input only —
-the route maps both to HTTP.
+Raises `NotFoundError`, and :class:`ValueError` for a change that can't be stored.
 """
 
 from __future__ import annotations
@@ -71,9 +64,7 @@ from services.calendar.views import (
 )
 
 if TYPE_CHECKING:
-    # Only ever an annotation here — the store never parses anything, it just carries the
-    # parser for its callers (see `CalendarService.nl`), so importing it lazily keeps the
-    # store's import free of the model layer.
+    # Keeps the store's import free of the model layer.
     from services.calendar.nl import CalendarNaturalLanguage
 
 logger = logging.getLogger(__name__)
@@ -93,11 +84,8 @@ class CalendarService:
         self._engine: Engine = engine
         self._vault: Vault = vault
         self._overrides: OverrideRows = OverrideRows(vault)
-        # Natural-language event entry (`CAL-3`). It hangs off the service rather than
-        # standing beside it because the calendar reaches its callers as ONE capability
-        # handle — a tool that has the calendar has everything the calendar can do. The
-        # service itself never calls it: parsing needs a model resolver, storing doesn't.
-        # None ⇒ no utility model was wired, and the parse entry points say so.
+        #: Natural-language entry (`CAL-3`), carried for the callers, who get the calendar as one
+        #: capability. ``None`` when no utility model was wired.
         self.nl: CalendarNaturalLanguage | None = nl
         #: Held here because each request builds its own `CalDavSync`.
         self.writes: ExclusiveWrites = ExclusiveWrites()
@@ -150,12 +138,8 @@ class CalendarService:
         return await in_session(self._engine, work)
 
     async def has_calendars(self, owner_id: str) -> bool:
-        """Whether a calendar has been added at all — one id, and nothing opened.
-
-        Asked on every turn to decide whether the calendar tools are worth offering,
-        which is a yes/no about existence and must be answerable while the vault is
-        locked. ``list_calendars`` builds views, and a view decrypts the name.
-        """
+        """Whether a calendar has been added at all. Asked on every turn, and also while the vault
+        is locked, when ``list_calendars`` can't decrypt the names."""
 
         def work(session: Session) -> bool:
             query = select(Calendar.id).where(Calendar.owner_id == owner_id).limit(1)
@@ -165,6 +149,14 @@ class CalendarService:
 
     async def get_calendar(self, owner_id: str, calendar_id: str) -> CalendarView:
         return self._calendar_view(await self._require_calendar(owner_id, calendar_id))
+
+    async def writable_calendar(self, owner_id: str, calendar_id: str) -> CalendarView:
+        """A calendar that events can be added to. Raises :class:`ValueError` for a read-only one:
+        a sync wouldn't upload them, and couldn't tell that they aren't on the server."""
+        calendar = await self.get_calendar(owner_id, calendar_id)
+        if calendar.read_only:
+            raise ValueError("that calendar is read-only, so nothing can be added to it")
+        return calendar
 
     async def update_calendar(
         self,
@@ -232,8 +224,7 @@ class CalendarService:
         self, owner_id: str, calendar_id: str
     ) -> tuple[str, str | None, str | None]:
         """The calendar's server URL and decrypted credentials. Raises
-        :class:`ValueError` when the calendar isn't bound to a server at all — the sync
-        capability's precondition, checked here so it needn't reach into the row itself."""
+        :class:`ValueError` when the calendar isn't bound to a server."""
         calendar = await self._require_calendar(owner_id, calendar_id)
         if not calendar.caldav_url:
             raise ValueError("calendar is not bound to a remote server")
@@ -244,8 +235,7 @@ class CalendarService:
         )
 
     async def mark_synced(self, owner_id: str, calendar_id: str) -> None:
-        """Stamp the calendar as synced *now* — called by the sync capability once a run
-        settles, so the surface can show when the remote was last reconciled."""
+        """Stamp the calendar as synced now."""
 
         def work(session: Session) -> None:
             calendar = session.get(Calendar, calendar_id)
@@ -277,8 +267,11 @@ class CalendarService:
         remote_etag: str | None = None,
     ) -> EventView:
         """Store a new event. One with a ``remote_href`` came from the calendar's server, and so
-        did its ``exdates``."""
-        _ = await self._require_calendar(owner_id, calendar_id)
+        did its ``exdates``. Any other needs a `writable_calendar`."""
+        if remote_href is None:
+            _ = await self.writable_calendar(owner_id, calendar_id)
+        else:
+            _ = await self._require_calendar(owner_id, calendar_id)
         start, end, zone_name, rule = new_schedule(starts_at, ends_at, timezone, all_day, rrule)
         if not title.strip():
             raise ValueError("event title must not be empty")
@@ -444,8 +437,7 @@ class CalendarService:
             overrides = self._overrides.of(session, event_id)
             require_another_date(self._event_view(row, overrides), moment)
             if stamp not in row.exdates:
-                # Reassigned, not appended in place — SQLAlchemy only tracks a JSON
-                # column's mutation when the attribute itself is set.
+                # SQLAlchemy doesn't notice an append to a JSON column.
                 row.exdates = [*row.exdates, stamp]
             if server is not None:
                 known = row.remote_exdates

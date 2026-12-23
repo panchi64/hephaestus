@@ -33,8 +33,6 @@ from .deps import RunDeps
 from .failures import failed, unavailable
 
 _UNAVAILABLE = "the calendar is unavailable in this run"
-# How far ahead `agenda` looks when the caller names no end — a fortnight answers "what's
-# coming up" without expanding a decade of a daily rule.
 _DEFAULT_AGENDA_DAYS = 14
 _MAX_AGENDA_DAYS = 366
 
@@ -431,7 +429,9 @@ async def _addition(
     target = calendar_id or await _default_calendar(ctx)
     calendars = await service.list_calendars(ctx.deps.owner_id)
     calendar = next((row for row in calendars if row.id == target), None)
-    if title is None or not title.strip() or start is None or calendar is None:
+    if title is None or not title.strip() or start is None:
+        return None
+    if calendar is None or calendar.read_only:
         return None
     try:
         begins, ends, zone, rule = new_schedule(
@@ -462,9 +462,7 @@ def _date_named(event: EventView, occurrence_start: str) -> cards.NamedDate:
 
 
 async def _default_calendar(ctx: RunContext[RunDeps]) -> str | None:
-    """The calendar a new event lands on when the model named none — the operator's first
-    writable one. Chosen here rather than in the service: "where does this go by default"
-    is a convenience for the *agent*, not a rule of the capability."""
+    """The calendar for a new event when the model named none: the operator's first writable one."""
     service = ctx.deps.caps.get_optional(CalendarService)
     assert service is not None
     calendars = await service.list_calendars(ctx.deps.owner_id)
@@ -473,8 +471,7 @@ async def _default_calendar(ctx: RunContext[RunDeps]) -> str | None:
 
 
 def _moment(raw: str) -> datetime:
-    """Parse an ISO-8601 timestamp the model produced. A bad one is a ``ModelRetry`` — the
-    model can fix its own formatting, which is exactly what that signal is for."""
+    """Parse an ISO 8601 timestamp the model wrote. Raises `ModelRetry` for a bad one."""
     try:
         parsed = datetime.fromisoformat(raw)
         _ = calendar_instant(parsed)

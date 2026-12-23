@@ -128,9 +128,7 @@ class EventChanges:
         async def work(event: EventView) -> EventView:
             target = None
             if calendar_id is not None and calendar_id != event.calendar_id:
-                target = await self._calendars.get_calendar(owner_id, calendar_id)
-                if target.read_only:
-                    raise ValueError("that calendar is read-only, so the event can't go there")
+                target = await self._calendars.writable_calendar(owner_id, calendar_id)
             edited = await self._edit(owner_id, event, edit)
             return edited if target is None else await self._move(owner_id, event, edited, target)
 
