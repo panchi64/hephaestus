@@ -3,7 +3,7 @@ import type { JSX } from "@solidjs/web";
 import { Collapse, cx } from "~/ui";
 import { createArrivalTracker } from "../arrivals";
 import type { WorkLogEntry } from "../blocks";
-import { latestReason, workShape } from "../workShape";
+import { latestReason, workShape, workTicks } from "../workShape";
 import {
   BlockRow,
   fullWidthTop,
@@ -51,16 +51,11 @@ export function WorkLog(
     onTrace?: () => void;
   } & RowHandlers,
 ): JSX.Element {
-  /* Two readings of the run, over two different sets.
-     The reason is read over *everything*: a live call is pinned, and its
-     narration is the freshest account of what the run is doing right now.
-     The latest step and the count are read over the *fold* only: a pinned row is
-     already on screen, so repeating it as the indented row would show it twice,
-     and counting it among what "opening this would reveal" overstates the fold —
-     the operator reads `5 steps`, opens it, and two rows appear. */
-  const summary = createMemo(() =>
-    latestReason(props.entries.map((e) => e.group)),
-  );
+  /* The reason and the marks read the whole run, a pinned live call included. The latest
+     step reads the fold only: a pinned row is on screen already, and would show twice. */
+  const groups = createMemo(() => props.entries.map((e) => e.group));
+  const summary = createMemo(() => latestReason(groups()));
+  const ticks = createMemo(() => workTicks(groups()));
   const folded = createMemo(() =>
     workShape(props.entries.filter((e) => !e.pinned).map((e) => e.group)),
   );
@@ -147,7 +142,7 @@ export function WorkLog(
       </Show>
       <WorkLogHeader
         summary={summary()}
-        steps={folded().steps}
+        ticks={ticks()}
         open={props.open}
         foldable={foldable()}
         onToggle={() => props.onToggle()}

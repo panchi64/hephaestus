@@ -7,7 +7,7 @@
 
 import { createMemo, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { StatusFlag, Text } from "~/ui";
+import { StatusFlag, Text, type Tick } from "~/ui";
 import { plural } from "~/lib/format";
 import { BrowserSurface } from "../components/BrowserSurface";
 import { ChangesSurface } from "../components/ChangesSurface";
@@ -18,10 +18,11 @@ import { SourcesSurface } from "../components/SourcesSurface";
 import { SubagentsSurface } from "../components/SubagentsSurface";
 import { TasksSurface } from "../components/TasksSurface";
 import { ViewportPanel } from "../components/ViewportPanel";
+import { isLive } from "../data";
 import { mainChat } from "../mainChat";
 import { countLabel, rosterCounts } from "../subagentRoster";
 import { flattenGroups, groupTasks } from "../taskGroups";
-import { taskSummary } from "../taskItems";
+import { tasksAt, taskSummary, taskTicks } from "../taskItems";
 import type { ChatViewport } from "../useChatViewport";
 import { failedCount } from "./commandItems";
 import type { SurfaceId } from "./surfaces";
@@ -94,7 +95,12 @@ export interface SurfaceCount {
   /** Said in full for a screen reader, where the figure alone is ambiguous. */
   spoken: string;
   failed?: boolean;
+  /** Drawn in place of `text` where the tab has room. */
+  ticks?: Tick[];
 }
+
+/** The most marks a tab holds before its figure says it better. */
+const TAB_TICKS = 8;
 
 const count = (n: number, noun: string): SurfaceCount | null =>
   n > 0 ? { text: String(n), spoken: plural(n, noun) } : null;
@@ -105,11 +111,22 @@ export const SURFACE_COUNT: Record<
   (viewport: ChatViewport) => SurfaceCount | null
 > = {
   tasks: (vp) => {
-    const { done, total } = taskSummary(
-      flattenGroups(groupTasks(vp.tasks(), vp.subagents())),
+    const items = flattenGroups(
+      groupTasks(
+        tasksAt(vp.tasks(), vp.sending()),
+        vp.subagents().map((agent) => ({
+          ...agent,
+          tasks: tasksAt(agent.tasks, isLive(agent)),
+        })),
+      ),
     );
+    const { done, total } = taskSummary(items);
     return total > 0
-      ? { text: `${done}/${total}`, spoken: `${done} of ${total} done` }
+      ? {
+          text: `${done}/${total}`,
+          spoken: `${done} of ${total} done`,
+          ticks: total <= TAB_TICKS ? taskTicks(items) : undefined,
+        }
       : null;
   },
   plan: () => null,

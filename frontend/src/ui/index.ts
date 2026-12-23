@@ -249,6 +249,12 @@ export {
   type LightboxItem,
 } from "./components/Lightbox";
 export { Tooltip, type TooltipProps } from "./components/Tooltip";
+export {
+  TickStrip,
+  type Tick,
+  type TickState,
+  type TickStripProps,
+} from "./components/TickStrip";
 export { InfoHint, type InfoHintProps } from "./components/InfoHint";
 export {
   ExpandableText,

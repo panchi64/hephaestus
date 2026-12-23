@@ -1,6 +1,7 @@
 import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Text } from "~/ui";
+import { Text, TickStrip, type Tick } from "~/ui";
+import { workTicksLabel } from "../workShape";
 import { ProcessRow } from "./ProcessRow";
 
 /** The node between the header's name and its summary — a 4px hard-cornered
@@ -28,20 +29,14 @@ function NodeSep(): JSX.Element {
  *  machine register (§8). No throbber sits here: `TurnProgressRail` is where the
  *  live phase is spoken, once.
  *
- *  The step count is the run's size, dim and pinned right where a card puts its
- *  elapsed figure — metadata, not the headline. "Is opening this worth it" is
- *  the one question a bare magnitude does answer honestly. */
+ *  One mark per step sits at the right, where a card puts its elapsed figure: how
+ *  long the run was, and where a step failed. */
 export function WorkLogHeader(props: {
   /** The run's most recent reason; absent when nothing in it gave one, and the
    *  header then reads as its name alone rather than inventing a sentence. */
   summary?: string;
-  /** How many rows are actually behind the fold.
-   *
-   *  Not the size of the whole run. A pinned row — a failure, a live call, a
-   *  screenshot — sits inside the log rather than beside it, so the run and the
-   *  fold are not the same set, and counting the run would promise rows that are
-   *  already on screen. */
-  steps: number;
+  /** Every step of the run, the rows that stay on screen included. */
+  ticks: Tick[];
   open: boolean;
   /** False when every row is pinned: there is nothing to open onto, so the header
    *  keeps its summary and drops the chevron rather than offering an empty fold. */
@@ -59,15 +54,14 @@ export function WorkLogHeader(props: {
       /* The summary is the segment that truncates, and it is the one worth
          reading — so the whole sentence is a hover away. */
       title={props.summary}
-      /* From two steps up. A one-step fold's latest row already *is* its only
-         row, so a count beside it would say the same thing twice — and "1 steps"
-         is the shape that gives a generated readout away. */
+      /* From two steps up: a lone step is the row right below. */
       trailing={
         <>
-          <Show when={props.steps > 1}>
-            <Text variant="micro" tone="dim" class="tabular-nums">
-              {`${props.steps} steps`}
-            </Text>
+          <Show when={props.ticks.length > 1}>
+            <TickStrip
+              ticks={props.ticks}
+              aria-label={workTicksLabel(props.ticks)}
+            />
           </Show>
           <Show when={props.onTrace}>
             {(open) => (

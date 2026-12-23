@@ -1,4 +1,5 @@
 import type { TaskItem } from "~/lib/stream";
+import type { Tick, TickState } from "~/ui";
 
 /** The task list's headline numbers. Cancelled tasks leave the denominator: the question
  *  the count answers is "how much is left to do", and a cancelled task is not. */
@@ -12,6 +13,21 @@ export function taskSummary(items: TaskItem[]): {
     total: items.filter((i) => i.status !== "cancelled").length,
     active: items.find((i) => i.status === "in_progress"),
   };
+}
+
+const TASK_TICK: Record<TaskItem["status"], TickState> = {
+  completed: "done",
+  in_progress: "live",
+  pending: "todo",
+  blocked: "failed",
+  cancelled: "passed",
+};
+
+/** One mark per task that `taskSummary` counts. */
+export function taskTicks(items: TaskItem[]): Tick[] {
+  return items
+    .filter((item) => item.status !== "cancelled")
+    .map((item) => ({ state: TASK_TICK[item.status], label: taskLabel(item) }));
 }
 
 /** The list as it stands once nothing is working through it: a task its agent left marked as

@@ -8,6 +8,7 @@ import {
   Icon,
   Tabs,
   Text,
+  TickStrip,
   Tooltip,
   type MenuItem,
   type TabItem,
@@ -22,6 +23,8 @@ export const surfacePanelId = (id: SurfaceId): string => `viewport-${id}`;
 /** What a labelled tab needs on average, and what the strip's own controls take. */
 const LABELLED_TAB = 104;
 const CONTROLS = 80;
+/** What a full strip of marks takes beyond the figure it replaces. */
+const MARKS = 60;
 
 /**
  * The side panel's views, named. A tab carries its view's figure and a square when
@@ -43,9 +46,11 @@ export function ViewportTabs(props: { viewport: ChatViewport }): JSX.Element {
     observer.observe(strip);
     return () => observer.disconnect();
   });
-  const labelled = createMemo(
-    () => width() >= vp().tabs().length * LABELLED_TAB + CONTROLS,
+  const spare = createMemo(
+    () => width() - vp().tabs().length * LABELLED_TAB - CONTROLS,
   );
+  const labelled = createMemo(() => spare() >= 0);
+  const roomForMarks = createMemo(() => spare() >= MARKS);
   const selected = (): SurfaceId | null => vp().visible()?.tab ?? null;
 
   const items = createMemo<TabItem[]>(() =>
@@ -58,6 +63,7 @@ export function ViewportTabs(props: { viewport: ChatViewport }): JSX.Element {
             id={id}
             viewport={props.viewport}
             named={labelled() || selected() === id}
+            marked={roomForMarks()}
           />
         ),
         name: accessibleName(vp(), id),
@@ -166,6 +172,8 @@ function TabLabel(props: {
   id: SurfaceId;
   viewport: ChatViewport;
   named: boolean;
+  /** There is room for one mark per item in place of the figure. */
+  marked: boolean;
 }): JSX.Element {
   const spec = () => surfaceSpec(props.id);
   const count = createMemo(() => SURFACE_COUNT[props.id](props.viewport));
@@ -175,13 +183,26 @@ function TabLabel(props: {
       <Show when={props.named}>{spec().label}</Show>
       <Show when={count()}>
         {(figure) => (
-          <Text
-            variant="micro"
-            tone={figure().failed ? "alert" : "dim"}
-            class="tabular-nums"
+          <Show
+            when={props.marked ? figure().ticks : undefined}
+            fallback={
+              <Text
+                variant="micro"
+                tone={figure().failed ? "alert" : "dim"}
+                class="tabular-nums"
+              >
+                {figure().text}
+              </Text>
+            }
           >
-            {figure().text}
-          </Text>
+            {(ticks) => (
+              <TickStrip
+                shape="square"
+                ticks={ticks()}
+                aria-label={figure().spoken}
+              />
+            )}
+          </Show>
         )}
       </Show>
       <Show

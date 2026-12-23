@@ -1,10 +1,11 @@
 /** What a folded run of work amounts to: the last thing it did, since that has a noun in
  *  it where a count of steps doesn't, and how many steps it holds. */
 
-import type { IconName } from "~/ui";
+import { plural } from "~/lib/format";
+import type { IconName, Tick } from "~/ui";
 import { INJECTION_ICON, segmentLabel } from "./contextLabels";
 import { toolEntry } from "./toolPresentation";
-import type { AssistantBlock } from "./model";
+import { isLiveStatus, type AssistantBlock } from "./model";
 import type { BlockGroup } from "./blocks";
 
 /** The glyph for reasoning, which no tool category uses. */
@@ -102,8 +103,46 @@ export function latestReason(groups: BlockGroup[]): string | undefined {
   return lastOf(groups, reasonOf)?.value;
 }
 
-/** The latest step and the fold's size. No failure count: a failure the run went on from is
- *  routine, and the fold keeps it quiet. One it ended on is marked, or it reads as done. */
+/** A step still going, or parked on the operator. */
+function isUnfinished(block: AssistantBlock): boolean {
+  if (block.kind === "tool") return isLiveStatus(block.tool.status);
+  return (
+    block.kind === "host_command" &&
+    (block.command.phase === "running" || block.command.phase === "pending")
+  );
+}
+
+/** Every step of a run as a mark, one per row of the log. A failure stands only where the
+ *  run ended on it: one it went on from is routine. */
+export function workTicks(groups: BlockGroup[]): Tick[] {
+  const steps = groups.flatMap(({ blocks }) => {
+    const found = blocks.flatMap((block) => stepOf(block) ?? []);
+    return found.length > 0 ? [{ blocks, step: found[found.length - 1] }] : [];
+  });
+  return steps.map(({ blocks, step }, i) => {
+    const what = step.agent ?? step.detail;
+    const label = what ? `${step.label} · ${what}` : step.label;
+    if (blocks.some(isUnfinished)) return { state: "live", label };
+    if (!blocks.some((block) => stepOf(block)?.failed))
+      return { state: "done", label };
+    return {
+      state: i === steps.length - 1 ? "failed" : "passed",
+      label: `${label} · failed`,
+    };
+  });
+}
+
+/** What `workTicks` shows, in words. */
+export function workTicksLabel(ticks: Tick[]): string {
+  const failed = ticks.filter(
+    ({ state }) => state === "failed" || state === "passed",
+  ).length;
+  const steps = plural(ticks.length, "step");
+  return failed > 0 ? `${steps}, ${failed} failed` : steps;
+}
+
+/** The latest step and the fold's size. A failure the run went on from is routine, so the
+ *  fold's one row keeps quiet about it. One it ended on is marked, or it reads as done. */
 export function workShape(groups: BlockGroup[]): WorkShape {
   const last = lastOf(groups, stepOf);
   return last

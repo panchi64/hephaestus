@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { latestReason, workShape } from "./workShape";
+import {
+  latestReason,
+  workShape,
+  workTicks,
+  workTicksLabel,
+} from "./workShape";
 import { groupBlocks } from "./blocks";
 import type { AssistantBlock, HostCommandPhase, ToolStatus } from "./model";
 
@@ -223,6 +228,55 @@ describe("the header's reason and the row beneath it", () => {
     expect(
       shape([tool("a", "web_search"), tool("b", "web_search")]).latestId,
     ).toBe("b");
+  });
+});
+
+describe("workTicks marks every step of a run", () => {
+  const states = (blocks: AssistantBlock[]) =>
+    workTicks(groupBlocks(blocks)).map(({ state }) => state);
+
+  test("a failure the run got past is hollow, and one it ended on is red", () => {
+    const failed = tool("a", "mail_send", "to Dana", "error");
+    const read = tool("b", "files_read_file", "a.ts");
+    expect(states([read, failed])).toEqual(["done", "failed"]);
+    expect(states([failed, read])).toEqual(["passed", "done"]);
+    expect(states([host("a", "error"), think("b")])).toEqual([
+      "passed",
+      "done",
+    ]);
+  });
+
+  test("the operator's own refusal is not a failure", () => {
+    const refused = tool("a", "mail_send", "to Dana", "error");
+    if (refused.kind === "tool") refused.tool.denied = true;
+    expect(states([refused])).toEqual(["done"]);
+    expect(states([host("a", "denied")])).toEqual(["done"]);
+  });
+
+  test("a call still going is live, and so is one waiting on the operator", () => {
+    expect(
+      states([
+        tool("a", "web_search", "q", "running"),
+        think("t"),
+        host("b", "pending"),
+      ]),
+    ).toEqual(["live", "done", "live"]);
+  });
+
+  test("a mark names its step, and the strip says how many failed", () => {
+    const ticks = workTicks(
+      groupBlocks([
+        tool("a", "files_read_file", "a.ts", "error"),
+        think("b"),
+        { kind: "view_version", id: "v", snapshotId: "s1", title: "Chart" },
+      ]),
+    );
+    expect(ticks.map(({ label }) => label)).toEqual([
+      "Read · a.ts · failed",
+      "Reasoning",
+    ]);
+    expect(workTicksLabel(ticks)).toBe("2 steps, 1 failed");
+    expect(workTicksLabel(ticks.slice(1))).toBe("1 step");
   });
 });
 
