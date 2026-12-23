@@ -142,6 +142,24 @@ async def test_a_regenerate_states_the_value_as_it_is_now(tmp_path: Path):
     await thread.store.stop()
 
 
+async def test_emptying_the_task_list_withdraws_it_once(tmp_path: Path):
+    thread = await _thread(tmp_path)
+    await thread.set_task("write it")
+    _ = await thread.turn("one")
+    # A statement stored without a placement loads with the library's default.
+    for state in (await thread.opening_states())[0].values():
+        state.placement = "before_prompt"
+    assert await thread.tasks.replace(OWNER, thread.conversation_id, [])
+    _ = await thread.turn("two")
+    _ = await thread.turn("three")
+
+    _, two, three = await thread.opening_states()
+    assert set(two) == {"tasks"}
+    assert two["tasks"].withdrawn
+    assert three == {}
+    await thread.store.stop()
+
+
 async def test_a_fold_states_the_value_again_in_full(tmp_path: Path):
     thread = await _thread(tmp_path)
     await thread.set_task("write it")

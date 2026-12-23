@@ -53,8 +53,11 @@ class TurnState(AbstractCapability[RunDeps]):
         at = (ctx.deps.run.id, _latest_summary(ctx.messages))
         if self._read is None or self._read.at != at:
             self._read = _Read(at, await _blocks(ctx.deps))
+        # `split_recorded_opening` stores a request from its prompt on, so state goes after it.
+        # The library's own withdrawal would copy the placement of the part it withdraws.
         return {
-            key: StatePart(content=unforgeable(text)) for key, text in self._read.blocks.items()
+            key: StatePart(content=unforgeable(text), withdrawn=not text, placement="append")
+            for key, text in self._read.blocks.items()
         }
 
     @override
@@ -66,6 +69,8 @@ class TurnState(AbstractCapability[RunDeps]):
             return request_context
         read.announced = True
         for key, text in read.blocks.items():
+            if not text:
+                continue
             body = injection_body(contributor_id(_PROVIDERS[key]), text, "prompt")
             if new_to_thread(ctx.deps.conversation_id, body):
                 _ = await ctx.emit(ChassisEvent(body=body))
@@ -73,7 +78,7 @@ class TurnState(AbstractCapability[RunDeps]):
 
 
 async def _blocks(deps: RunDeps) -> dict[str, str]:
-    """Each provider's block that has something to say; a key left out is withdrawn."""
+    """Each provider's block, empty when it has nothing to say, which withdraws its key."""
     request = PromptContextRequest(
         caps=deps.caps,
         owner_id=deps.owner_id,
@@ -82,8 +87,7 @@ async def _blocks(deps: RunDeps) -> dict[str, str]:
         worktree=deps.worktree,
         workspace_key=deps.workspace_key,
     )
-    blocks = {key: await provider(request) for key, provider in _PROVIDERS.items()}
-    return {key: text for key, text in blocks.items() if text}
+    return {key: await provider(request) for key, provider in _PROVIDERS.items()}
 
 
 def _latest_summary(messages: list[ModelMessage]) -> str:
