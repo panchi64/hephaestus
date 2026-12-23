@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from core.exceptions import NotFoundError
-from core.tasks import wait_all
+from core.tasks import TaskSet
 from services.home.within import folder_within, read_within
 from services.sandbox.base import SandboxError, contained_path
 
@@ -138,20 +138,22 @@ class LibraryWriter:
         self._what: str = what
         self._write: Callable[[str], Awaitable[object]] = write
         self._lock: asyncio.Lock = asyncio.Lock()
-        self._tasks: set[asyncio.Task[None]] = set()
+        self._tasks: TaskSet = TaskSet(f"published {what}")
 
     async def refresh(self, owner_id: str) -> None:
         async with self._lock:
             _ = await self._write(owner_id)
 
     def changed(self, owner_id: str) -> None:
-        task = asyncio.get_running_loop().create_task(self._refresh_logged(owner_id))
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        _ = self._tasks.spawn(self._refresh_logged(owner_id))
 
     async def settle(self) -> None:
-        """Wait for every rewrite in flight."""
-        await wait_all(self._tasks)
+        """Wait for every rewrite in flight.
+
+        Unbounded at shutdown too: a rewrite runs in a thread that can't be cancelled, and
+        it must not still be writing when the data volume closes.
+        """
+        _ = await self._tasks.wait()
 
     async def _refresh_logged(self, owner_id: str) -> None:
         try:

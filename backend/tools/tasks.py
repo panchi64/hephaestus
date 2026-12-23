@@ -24,7 +24,6 @@ name in ``get_tools`` and back in ``call_tool``.
 
 from __future__ import annotations
 
-from collections import OrderedDict
 from dataclasses import replace
 from typing import cast, override
 
@@ -32,6 +31,7 @@ from pydantic_ai import AbstractToolset, ModelRetry, RunContext, Tool, ToolsetTo
 from pydantic_ai_harness.planning import InMemoryPlanStore, Planning
 from pydantic_ai_harness.planning import PlanStore as TaskStoreProtocol
 
+from core.bounded import BoundedDict
 from core.diagnostics import render_tool_error
 from services.task_list import ConversationTasks, ConversationTaskStore, render_tasks
 
@@ -132,8 +132,8 @@ class ConversationTaskToolset(AbstractToolset[RunDeps]):
 
     def __init__(self, template: AbstractToolset[RunDeps]) -> None:
         self._template: AbstractToolset[RunDeps] = template
-        self._bound: OrderedDict[str, tuple[AbstractToolset[RunDeps], TaskStoreProtocol]] = (
-            OrderedDict()
+        self._bound: BoundedDict[str, tuple[AbstractToolset[RunDeps], TaskStoreProtocol]] = (
+            BoundedDict(_MAX_BOUND, refresh_on_read=True)
         )
 
     @property
@@ -200,13 +200,10 @@ class ConversationTaskToolset(AbstractToolset[RunDeps]):
         # Keyed by conversation where there is one, else by run: a conversation's tasks
         # outlive its turns, a one-off run's do not.
         key = ctx.deps.conversation_id or f"run:{ctx.deps.run.id}"
-        entry = self._bound.pop(key, None)
+        entry = self._bound.get(key)
         if entry is None:
             store = _store_for(ctx)
-            entry = (_planning_toolset(store), store)
-            if len(self._bound) >= _MAX_BOUND:
-                _ = self._bound.popitem(last=False)
-        self._bound[key] = entry
+            entry = self._bound[key] = (_planning_toolset(store), store)
         return entry
 
 

@@ -1,12 +1,8 @@
 """The attention surface's substrate — an in-memory index + ring-buffered live stream,
 backed by a lock-aware write-behind drainer for durability.
 
-Mirrors two existing disciplines rather than inventing a third:
-
-- **`runs/stream.py`'s live-fan-out discipline**, for the stream half: `_emit` is
-  synchronous and `subscribe` registers-then-snapshots with no `await` between, so a
-  subscriber can never observe a gap or a duplicate. Unlike a `RunStream` (buffered for
-  one run's lifetime, then closed), this stream is process-lifetime and its buffer is a
+- **The stream half** fans out through `core/broadcast.py`. Unlike a `RunStream` (buffered
+  for one run's lifetime, then closed), this stream is process-lifetime and its buffer is a
   true ring — bounded, oldest evicted — since it isn't scoped to one short-lived run.
 - **`services/conversations.py`'s memory-fast/DB-durable split**, for the record half:
   an in-memory index is the authoritative read path (what `list_notifications`,
@@ -35,7 +31,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import deque
-from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Literal
@@ -43,9 +39,9 @@ from typing import Literal
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
+from core.broadcast import SUBSCRIBER_QUEUE_MAX, Broadcast
 from core.db import in_session
 from core.serde import as_utc
-from core.shutdown import STOPPED, get_unless_shutdown
 from core.tasks import STOP_TIMEOUT_S, cancel_and_wait
 from core.vault import Vault
 from core.worker import WriteBehindWorker
@@ -60,10 +56,6 @@ from services.notification_channels import (
 from services.notification_view import NotificationView
 
 logger = logging.getLogger(__name__)
-
-# Per-subscriber backlog cap before a stalled consumer is dropped (mirrors
-# `runs/stream.py`'s `SUBSCRIBER_QUEUE_MAX`).
-SUBSCRIBER_QUEUE_MAX = 1024
 
 # The stream's ring-buffer depth. Unlike a per-run `RunStream` (buffered for the run's
 # whole lifetime), this surface lives as long as the process — a true ring keeps replay
@@ -165,7 +157,7 @@ class NotificationService:
         self._pending_deletes: set[str] = set()
         self._buffer: deque[NotificationEvent] = deque(maxlen=ring_buffer_max)
         self._seq: int = 0
-        self._subscribers: set[asyncio.Queue[NotificationEvent | None]] = set()
+        self._live: Broadcast[NotificationEvent] = Broadcast(queue_max=SUBSCRIBER_QUEUE_MAX)
         self._worker: WriteBehindWorker[_Job] = WriteBehindWorker(
             self._persist,
             name="notifications-drainer",
@@ -187,6 +179,7 @@ class NotificationService:
     def _forget(self) -> None:
         self._cache.clear()
         self._buffer.clear()
+        self._live.disconnect()
 
     async def start(self) -> None:
         # On lock rather than in `stop`, which leaves the record readable.
@@ -251,7 +244,7 @@ class NotificationService:
     @property
     def subscriber_count(self) -> int:
         """How many live subscribers are attached right now."""
-        return len(self._subscribers)
+        return self._live.subscriber_count
 
     @property
     def rehydrate_task(self) -> asyncio.Task[None] | None:
@@ -439,28 +432,12 @@ class NotificationService:
         read_at = None if unread else max(v.read_at for v in waiting if v.read_at is not None)
         return private_waiting_row(owner_id, min(v.created_at for v in unread or waiting), read_at)
 
-    async def subscribe(self, after_seq: int = 0) -> AsyncIterator[NotificationEvent]:
-        """Replay ring-buffered events after ``after_seq`` then stream live ones. Never
-        ends on its own — this surface is process-lifetime, not tied to one run's
-        terminal state — so iteration only stops when the caller does (a client
-        disconnect cancelling the pump task, in the SSE route) or the app begins shutting down."""
-        queue: asyncio.Queue[NotificationEvent | None] = asyncio.Queue(maxsize=SUBSCRIBER_QUEUE_MAX)
-        # --- atomic: register before snapshot, no await between ---
-        self._subscribers.add(queue)
-        backlog = (
-            [e for e in self._buffer if e.seq > after_seq] if after_seq > 0 else list(self._buffer)
-        )
-        # ------------------------------------------------------------
-        try:
-            for event in backlog:
-                yield event
-            while True:
-                event = await get_unless_shutdown(queue)
-                if event is None or event is STOPPED:  # evicted as slow, or the app is stopping
-                    return
-                yield event
-        finally:
-            self._subscribers.discard(queue)
+    def subscribe(self, after_seq: int = 0) -> AsyncGenerator[NotificationEvent]:
+        """Replay ring-buffered events after ``after_seq`` then stream live ones. This
+        surface is process-lifetime, not tied to one run's terminal state, so iteration stops
+        only when the caller does (a client disconnect cancelling the pump task, in the SSE
+        route), falls too far behind, the vault locks, or the app begins shutting down."""
+        return self._live.subscribe(lambda: [e for e in self._buffer if e.seq > after_seq])
 
     # --- internals --------------------------------------------------------
 
@@ -514,24 +491,12 @@ class NotificationService:
     ) -> NotificationEvent:
         """Stamp, ring-buffer, and fan out. Synchronous and atomic — no `await` between
         a mutation landing in the cache and this fan-out, so `subscribe` can never
-        observe a state between the two (mirrors `RunStream.emit`)."""
+        observe a state between the two."""
         self._seq += 1
         event = NotificationEvent(seq=self._seq, ts=utcnow(), kind=kind, notification=view)
         self._buffer.append(event)  # a bounded deque evicts the oldest on overflow
-        for queue in list(self._subscribers):
-            try:
-                queue.put_nowait(event)
-            except asyncio.QueueFull:
-                self._drop_slow(queue)
+        self._live.publish(event)
         return event
-
-    def _drop_slow(self, queue: asyncio.Queue[NotificationEvent | None]) -> None:
-        """Evict a subscriber that isn't keeping up — it can reconnect and replay from
-        the ring buffer (mirrors `RunStream._drop_slow`)."""
-        self._subscribers.discard(queue)
-        while not queue.empty():
-            _ = queue.get_nowait()
-        queue.put_nowait(None)
 
     def _queue_update(self, view: NotificationView) -> None:
         self._worker.submit(

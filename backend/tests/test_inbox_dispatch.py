@@ -16,6 +16,7 @@ from pydantic_ai import ModelMessage, ModelRequest
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from agent.prelude import TurnSetup, record_prompt
+from harness.manifests._inbox_dispatch import InboxDispatcher
 from harness.manifests._subagent_wake import SubagentWake
 from routes.chat.submit import thread_models
 from routes.chat.turn import TurnModels
@@ -433,6 +434,45 @@ async def test_settle_names_the_run_a_dispatch_started(monkeypatch: pytest.Monke
         assert settled["messages"] == []
         gate.set()
         await settle(app)
+
+
+async def test_a_burst_of_other_threads_lets_no_second_dispatch_into_a_busy_one(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    gate = asyncio.Event()
+    entered = 0
+    inside = 0
+    most = 0
+
+    async def slow(_self: InboxDispatcher, _owner_id: str, conversation_id: str) -> None:
+        nonlocal entered, inside, most
+        if conversation_id != "busy":
+            return
+        entered += 1
+        inside += 1
+        most = max(most, inside)
+        if entered == 1:
+            _ = await gate.wait()
+        else:
+            await asyncio.sleep(0.01)
+        inside -= 1
+
+    async with client_app() as (_client, app):
+        dispatcher = cast(object, app.state.inbox_dispatcher)
+        assert isinstance(dispatcher, InboxDispatcher)
+        monkeypatch.setattr(InboxDispatcher, "_dispatch_locked", slow)
+
+        first = asyncio.create_task(dispatcher.dispatch(OPERATOR_ID, "busy"))
+        second = asyncio.create_task(dispatcher.dispatch(OPERATOR_ID, "busy"))
+        await asyncio.sleep(0)
+        # The rest run between the first letting go of the lock and the second waking to it.
+        gate.set()
+        others = [
+            asyncio.create_task(dispatcher.dispatch(OPERATOR_ID, f"other-{n}")) for n in range(100)
+        ]
+        third = asyncio.create_task(dispatcher.dispatch(OPERATOR_ID, "busy"))
+        _ = await asyncio.gather(first, second, third, *others)
+    assert (entered, most) == (3, 1)
 
 
 async def test_a_stop_notice_outlives_a_turn_that_failed_before_it_began(

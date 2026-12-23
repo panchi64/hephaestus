@@ -555,7 +555,7 @@ async def test_a_shutdown_lets_a_report_on_its_way_arrive():
         delivered.append("wrote it")
 
     dispatcher = RunTerminalDispatcher()
-    dispatcher.tasks.add(asyncio.create_task(deliver()))
+    dispatcher.tasks.adopt(asyncio.create_task(deliver()))
     await dispatcher.drain()
     assert delivered == ["wrote it"]
 

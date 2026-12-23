@@ -17,7 +17,6 @@ a message its parent did not send.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections import OrderedDict
 from collections.abc import Sequence
@@ -25,11 +24,12 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
-from weakref import WeakValueDictionary
 
+from core.bounded import BoundedDict
 from core.diagnostics import plain_error
 from core.exceptions import NotFoundError
 from core.fork import MergeReport
+from core.keyed_locks import KeyedLocks
 from core.untrusted import elide_middle_fenced
 from harness.manifest import HarnessContext
 from harness.manifests._inbox_dispatch import WAKE_CHAIN_LIMIT, WAKE_KIND, InboxDispatcher
@@ -134,14 +134,14 @@ class SubagentWake:
         self._runs: RunRegistry = ctx.services.get(RunRegistry)
         # Reports filed by runs still going, by run id. In memory like the runs themselves,
         # which a restart ends anyway.
-        self._filed: OrderedDict[str, FiledReport] = OrderedDict()
+        self._filed: BoundedDict[str, FiledReport] = BoundedDict(_FILED_CACHED)
         self._stops: OrderedDict[str, StopCause] = OrderedDict()
         # The outcome a limit left, by agent thread, while that agent takes its report turn.
         self._graced: dict[str, _Outcome] = {}
         self._settling: Settling = dispatcher.settling
         # One hand-back at a time per parent, so each names the others truthfully and the
         # last one in names nobody.
-        self._handing_back: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+        self._handing_back: KeyedLocks[str] = KeyedLocks()
 
     def note_stop(self, conversation_id: str, cause: StopCause) -> None:
         """Remember who stopped the agent in this thread, for a refusal to name."""
@@ -157,9 +157,6 @@ class SubagentWake:
     def file(self, run_id: str, report: FiledReport) -> None:
         """Hold a spawned agent's report until its run ends. A second one replaces it."""
         self._filed[run_id] = report
-        self._filed.move_to_end(run_id)
-        while len(self._filed) > _FILED_CACHED:
-            _ = self._filed.popitem(last=False)
 
     def remember_root(self, conversation_id: str, root: str) -> None:
         """Note which tree a spawned agent's thread belongs to."""
@@ -405,8 +402,7 @@ class SubagentWake:
             # Spawned from a run with no thread of its own.
             await self._settle(row, outcome, parked, run)
             return
-        lock = self._handing_back.setdefault(row.parent_conversation_id, asyncio.Lock())
-        async with lock:
+        async with self._handing_back.holding(row.parent_conversation_id):
             others = await self.working_children(row.owner_id, row.parent_conversation_id)
             handle = row.handle or row.spec_name
             # Queued first: a process that dies in between tells the parent twice, not never.

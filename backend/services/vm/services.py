@@ -13,11 +13,14 @@ import ipaddress
 import logging
 import posixpath
 import shlex
-from collections.abc import Callable, Coroutine, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from contextlib import suppress
 from functools import cache
 
 import smol
+
+from core.callbacks import AsyncCallbacks
+from core.tasks import TaskSet
 
 from .errors import VMError
 from .platform import Platform
@@ -76,12 +79,12 @@ class ServicesMachine:
         self._task: asyncio.Task[None] | None = None
         self._lock: asyncio.Lock = asyncio.Lock()
         self._ports: dict[int, int] = {}
-        self._hooks: list[ReadyHook] = []
-        self._hook_tasks: set[asyncio.Task[None]] = set()
+        self._hooks: AsyncCallbacks[()] = AsyncCallbacks("vm ready hooks")
+        self._hook_tasks: TaskSet = TaskSet("vm ready hooks")
 
     def on_ready(self, hook: ReadyHook) -> None:
         """Run ``hook`` after every boot, so a service a reset ended starts again."""
-        self._hooks.append(hook)
+        self._hooks.add(hook)
 
     @property
     def available(self) -> bool:
@@ -236,9 +239,7 @@ class ServicesMachine:
             self._ready.set()
             logger.info("vm: services machine ready")
             for hook in self._hooks:
-                task = asyncio.create_task(hook())
-                self._hook_tasks.add(task)
-                task.add_done_callback(self._hook_tasks.discard)
+                _ = self._hook_tasks.spawn(_run(hook))
 
     async def _take_down(self) -> None:
         self._ready.clear()
@@ -247,6 +248,10 @@ class ServicesMachine:
         if machine is not None:
             with suppress(smol.SmolError):
                 _ = await machine.delete()
+
+
+async def _run(hook: Callable[[], Awaitable[object]]) -> None:
+    _ = await hook()
 
 
 def _pid(name: str) -> str:

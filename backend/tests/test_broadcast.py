@@ -130,6 +130,42 @@ async def test_disconnecting_ends_the_subscriptions_there_are_and_takes_new_ones
     await new.aclose()
 
 
+async def test_disconnecting_cuts_a_backlog_replay_short():
+    feed: Broadcast[int] = Broadcast()
+    source = feed.subscribe(lambda: [1, 2, 3])
+    assert await anext(source) == 1
+
+    feed.disconnect()
+
+    assert [item async for item in source] == []
+    assert feed.subscriber_count == 0
+
+
+async def test_disconnecting_holds_back_an_item_already_on_its_way_to_a_reader():
+    feed: Broadcast[int] = Broadcast()
+    got: list[int] = []
+    reader = asyncio.create_task(_collect(feed.subscribe(), got))
+    await _until(lambda: feed.subscriber_count == 1)
+
+    feed.publish(1)
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    feed.disconnect()
+    await reader
+
+    assert got == []
+
+
+async def test_closing_lets_a_backlog_replay_finish():
+    feed: Broadcast[int] = Broadcast()
+    source = feed.subscribe(lambda: [1, 2, 3])
+    assert await anext(source) == 1
+
+    feed.close()
+
+    assert [item async for item in source] == [2, 3]
+
+
 async def test_the_hooks_bracket_a_subscription():
     feed: Broadcast[int] = Broadcast()
     seen: list[str] = []

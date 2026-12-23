@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from core import crypto
+from core.callbacks import AsyncCallbacks, Callbacks
 from core.exceptions import InvalidInputError, PermissionDeniedError, PrivateAreaLocked
 from core.vault import Vault
 from models._fields import utcnow
@@ -73,20 +74,20 @@ class PrivateArea:
         self._locking_out: bool = False
         #: Guesses being checked right now.
         self._checking: int = 0
-        self._open_hooks: list[Callable[[], None]] = []
-        self._lock_hooks: list[Callable[[], Awaitable[object]]] = []
+        self._open_hooks: Callbacks[()] = Callbacks("private area opened")
+        self._lock_hooks: AsyncCallbacks[()] = AsyncCallbacks("private area about to lock")
 
     def is_unlocked(self) -> bool:
         return self._unlocked_until is not None and self._clock() < self._unlocked_until
 
     def on_open(self, hook: Callable[[], None]) -> None:
         """Call ``hook`` each time the area opens, once its container is mounted."""
-        self._open_hooks.append(hook)
+        self._open_hooks.add(hook)
 
     def before_relock(self, hook: Callable[[], Awaitable[object]]) -> None:
         """Wait for ``hook`` before the operator's lock closes the area, for work that files
-        something in it. The lock waits only so long."""
-        self._lock_hooks.append(hook)
+        something in it. The lock waits only so long for all of them together."""
+        self._lock_hooks.add(hook)
 
     async def status(self, owner_id: str) -> PrivateStatus:
         unlocked = self.is_unlocked()
@@ -182,8 +183,7 @@ class PrivateArea:
             await self._container.open()
         self._window = timedelta(minutes=await self.relock_minutes(owner_id))
         self._unlocked_until = self._clock() + self._window
-        for hook in self._open_hooks:
-            hook()
+        self._open_hooks.fire()
 
     def lock(self) -> None:
         """Close the area; its container unmounts at :meth:`relock` or the next sweep."""
@@ -192,9 +192,8 @@ class PrivateArea:
     async def relock(self) -> None:
         try:
             async with asyncio.timeout(_BEFORE_RELOCK_S):
-                for hook in self._lock_hooks:
-                    _ = await hook()
-        except Exception:
+                await self._lock_hooks.fire()
+        except TimeoutError:
             logger.exception("private area: locking without what had to come first")
         finally:
             self.lock()

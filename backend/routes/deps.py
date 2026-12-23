@@ -21,6 +21,7 @@ from core.config import Settings
 from core.container import ServiceContainer
 from core.exceptions import DegradedCapabilityError, NotFoundError, PermissionDeniedError
 from core.ratelimit import RateLimiter
+from core.tasks import TaskSet
 from core.vault import Vault
 from core.workspace import Workspace
 from observability import SpanSink
@@ -163,7 +164,7 @@ class AppState(State):
         self.secret_vault: SecretVaultService
         self.backup: BackupService
         self.api_tokens: ApiTokenStore | None
-        self.run_terminal_tasks: set[asyncio.Task[None]]
+        self.run_terminal_tasks: TaskSet
         self.settings: Settings
         self.api_scope_table: ScopeTable
         self.preview_client: httpx2.AsyncClient
@@ -764,12 +765,6 @@ def api_tokens(request: Request) -> ApiTokenStore:
     if tokens is None:
         raise RuntimeError("the API token store is not wired yet")
     return tokens
-
-
-def run_terminal_tasks(request: Request) -> set[asyncio.Task[None]]:
-    """The shared bucket of in-flight terminal-transition tasks; anything spawning one adds
-    it here so shutdown drains it before the DB engine and vault go."""
-    return app_state(request).run_terminal_tasks
 
 
 def settings(request: Request) -> Settings:

@@ -36,6 +36,7 @@ class Broadcast[T]:
         self._queue_max: int = queue_max
         self._subscribers: set[asyncio.Queue[T | _End]] = set()
         self._closed: bool = False
+        self._disconnects: int = 0
 
     @property
     def closed(self) -> bool:
@@ -61,7 +62,12 @@ class Broadcast[T]:
         self._end_all()
 
     def disconnect(self) -> None:
-        """End every subscription there is now, unread items with it, and stay open."""
+        """End every subscription there is now, and stay open.
+
+        Nothing unread is delivered afterwards, the rest of a backlog being replayed
+        included.
+        """
+        self._disconnects += 1
         for queue in list(self._subscribers):
             self._drop(queue)
 
@@ -88,13 +94,16 @@ class Broadcast[T]:
             attached = True
             missed = list(backlog())
             already_closed = self._closed
+            disconnects = self._disconnects
             for item in missed:
                 yield item
+                if self._disconnects != disconnects:
+                    return
             if already_closed:
                 return
             while True:
                 item = await get_unless_shutdown(queue)
-                if item is _END or item is STOPPED:
+                if item is _END or item is STOPPED or self._disconnects != disconnects:
                     return
                 yield item
         finally:

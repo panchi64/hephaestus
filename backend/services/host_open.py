@@ -43,6 +43,7 @@ from stat import S_ISLNK
 from typing import Literal
 
 from core.exceptions import InvalidInputError, NotFoundError, PermissionDeniedError
+from core.tasks import TaskSet
 from services.home.within import LinkRefused, parts_of, stat_within
 from services.host_open_policy import ensure_openable
 
@@ -199,10 +200,9 @@ async def open_path(target: Path) -> None:
         raise RuntimeError(_failure_reason(opener, code, target))
 
 
-#: Waits still outliving the request that started them. Held so the tasks are not
-#: garbage-collected mid-flight, which is the documented way to keep a fire-and-forget
-#: task alive; each one drops itself when the application it is attached to exits.
-reapers: set[asyncio.Task[int]] = set()
+#: Waits still outliving the request that started them, each until the application it is
+#: attached to exits.
+reapers = TaskSet("host openers")
 
 
 def _reap_later(proc: asyncio.subprocess.Process) -> None:
@@ -212,9 +212,7 @@ def _reap_later(proc: asyncio.subprocess.Process) -> None:
     about a subprocess still running — a tidiness matter, but one that would show up in
     the log of every long-lived editor the operator opens a file in.
     """
-    reaper = asyncio.create_task(proc.wait())
-    reapers.add(reaper)
-    reaper.add_done_callback(reapers.discard)
+    _ = reapers.spawn(proc.wait())
 
 
 #: `xdg-open`'s documented exit codes. Worth translating: "exit 3" tells the operator

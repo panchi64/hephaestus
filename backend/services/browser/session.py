@@ -39,6 +39,7 @@ from typing import Protocol, cast
 from playwright.async_api import StorageState
 from pydantic_ai_harness.playwright import EgressPolicy
 
+from core.keyed_locks import KeyedLocks
 from core.periodic import PeriodicTask
 
 from .live import ControlledBrowserSession, LiveBrowser, Profile, context_of
@@ -85,7 +86,7 @@ class BrowserSessionManager:
         # Per-conversation creation locks. Tool calls within one model response run
         # concurrently, so two browse tools can race the first acquire of a thread; without
         # this they would each attach a session and one would be silently orphaned.
-        self._creating: dict[str, asyncio.Lock] = {}
+        self._creating: KeyedLocks[str] = KeyedLocks()
         # Conversations whose browser the *operator* ended. A record of a decision, kept so
         # the next tool call reports it instead of quietly starting a replacement. Cleared
         # the moment a session attaches again, which only something explicit can cause.
@@ -103,7 +104,7 @@ class BrowserSessionManager:
         return self._sessions
 
     @property
-    def creating(self) -> dict[str, asyncio.Lock]:
+    def creating(self) -> KeyedLocks[str]:
         """The per-conversation creation locks."""
         return self._creating
 
@@ -147,8 +148,7 @@ class BrowserSessionManager:
         if live is None and key in self._closed and not reopen:
             return None
         if live is None:
-            lock = self._creating.setdefault(key, asyncio.Lock())
-            async with lock:
+            async with self._creating.holding(key):
                 live = self._sessions.get(key)
                 if live is None:
                     live = await self._attach(key)
@@ -255,23 +255,6 @@ class BrowserSessionManager:
             logger.info("browser: evicted the session for %s (over the live cap)", live.key)
             await live.teardown()
 
-    def _prune_creation_locks(self) -> None:
-        """Drop creation locks for conversations that hold no session and have nobody
-        mid-acquire. Every other map here is bounded or reaped; without this one pass the
-        locks would be the one structure that only ever grew, an entry per conversation
-        that ever browsed, for the life of the process.
-
-        Safe against a concurrent :meth:`acquire`: `setdefault` and an uncontended
-        `Lock.acquire()` both complete without suspending, so no caller can be observed
-        between choosing its lock and holding it. A key dropped while unlocked simply gets
-        a fresh lock on the next acquire.
-        """
-        self._creating = {
-            key: lock
-            for key, lock in self._creating.items()
-            if lock.locked() or key in self._sessions
-        }
-
     async def start(self) -> None:
         await self._reaper.start()
 
@@ -318,7 +301,6 @@ class BrowserSessionManager:
                 _ = self._sessions.pop(live.key, None)
                 if reason == "closed":
                     self._closed.add(live.key)
-            self._prune_creation_locks()
         for live, reason in reasons:
             logger.info("browser: reaped the session for %s (%s)", live.key, reason)
             await live.teardown()

@@ -4,7 +4,6 @@ owner memo, the write-behind queue, and the thread lifecycle (create, delete).
 
 from __future__ import annotations
 
-import asyncio
 from collections import Counter, OrderedDict
 from collections.abc import Callable
 from typing import TYPE_CHECKING
@@ -13,7 +12,10 @@ from sqlalchemy import Engine, delete
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, col, select
 
+from core.bounded import BoundedDict
+from core.callbacks import Callbacks
 from core.db import in_session, read_blocking
+from core.keyed_locks import KeyedLocks
 from core.vault import Vault, VaultLocked
 from core.worker import WriteBehindWorker
 from models.approval_grant import ApprovalGrant
@@ -97,8 +99,11 @@ class StoreCore:
     ) -> None:
         self._engine: Engine = engine
         self._vault: Vault = vault
-        #: Called with a conversation and its new level whenever the level is set.
-        self._level_listeners: list[Callable[[str, str], None]] = []
+        #: Called with a conversation and its new level whenever the level is set. These and the
+        #: two below reraise: a listener that failed left something open or unfiled.
+        self._level_listeners: Callbacks[str, str] = Callbacks(
+            "conversations: a new permission level", reraise=True
+        )
         # Embeds each persisted turn for cross-chat semantic search. Best-effort: without
         # one, messages persist without a vector and recall falls back to keyword.
         self._embedder: Embedder | None = embedder
@@ -115,11 +120,16 @@ class StoreCore:
         self._pinned: set[str] = set()
         # conversation id -> owner. Immutable, so memoized off the write-behind path, and
         # bounded because the drainer touches every conversation ever persisted.
-        self._owners: OrderedDict[str, str] = OrderedDict()
-        self._max_memoized_owners: int = max_cached_conversations * _OWNER_MEMO_MULTIPLE
-        self._locks: dict[str, asyncio.Lock] = {}
-        self._privacy_listeners: list[Callable[[set[str], bool], None]] = []
-        self._attached_listeners: list[Callable[[str, set[str]], None]] = []
+        self._owners: BoundedDict[str, str] = BoundedDict(
+            max_cached_conversations * _OWNER_MEMO_MULTIPLE, refresh_on_read=True
+        )
+        self._locks: KeyedLocks[str] = KeyedLocks()
+        self._privacy_listeners: Callbacks[set[str], bool] = Callbacks(
+            "conversations: threads filed in or out of the Private area", reraise=True
+        )
+        self._attached_listeners: Callbacks[str, set[str]] = Callbacks(
+            "conversations: uploads attached", reraise=True
+        )
         # Private threads deleted by this process, and their owners. What still names one in
         # memory (a run's events, a queued notice) must not read as an ordinary thread's.
         self._deleted_private: dict[str, str] = {}
@@ -141,7 +151,7 @@ class StoreCore:
     def on_privacy(self, listener: Callable[[set[str], bool], None]) -> None:
         """Call ``listener`` with the threads filed in (True) or out of the Private area,
         and with each thread that starts out private."""
-        self._privacy_listeners.append(listener)
+        self._privacy_listeners.add(listener)
 
     def refile(self, conversation_ids: set[str], private: bool) -> None:
         """Tell the privacy listeners which side these threads are on, as their rows already
@@ -150,13 +160,12 @@ class StoreCore:
             self._privacy_changed(conversation_ids, private)
 
     def _privacy_changed(self, conversation_ids: set[str], private: bool) -> None:
-        for listener in self._privacy_listeners:
-            listener(conversation_ids, private)
+        self._privacy_listeners.fire(conversation_ids, private)
 
     def on_attached(self, listener: Callable[[str, set[str]], None]) -> None:
         """Call ``listener`` with a thread and the uploads its messages were just recorded
         with, whichever write recorded them. It runs inside that write, so it can't await."""
-        self._attached_listeners.append(listener)
+        self._attached_listeners.add(listener)
 
     async def stop(self) -> None:
         """Drain the queued writes and forget everything decrypted."""
@@ -222,7 +231,7 @@ class StoreCore:
     @property
     def max_memoized_owners(self) -> int:
         """The owner memo's ceiling."""
-        return self._max_memoized_owners
+        return self._owners.maxsize
 
     # --- cache residency -----------------------------------------------------------
     def _cache_put(self, conversation_id: str, tree: Tree) -> Tree:
@@ -272,11 +281,9 @@ class StoreCore:
                 continue
             # A held lock means a rehydrate is in flight; dropping it would let a second
             # one clobber the tree the first is about to install.
-            lock = self._locks.get(conversation_id)
-            if lock is not None and lock.locked():
+            if self._locks.locked(conversation_id):
                 continue
             del self._cache[conversation_id]
-            _ = self._locks.pop(conversation_id, None)
 
     async def create_conversation(
         self,
@@ -326,7 +333,7 @@ class StoreCore:
 
         conversation_id, is_private = await in_session(self._engine, work)
         _ = self._cache_put(conversation_id, Tree())
-        self._remember_owner(conversation_id, owner_id)
+        self._owners[conversation_id] = owner_id
         if is_private:
             self._privacy_changed({conversation_id}, True)
         return conversation_id
@@ -349,7 +356,7 @@ class StoreCore:
 
         # Per-conversation lock with a re-check, so a stale DB snapshot cannot clobber a
         # concurrent record()/history().
-        async with self._locks.setdefault(conversation_id, asyncio.Lock()):
+        async with self._locks.holding(conversation_id):
             cached = self.cache_get(conversation_id)
             if cached is not None:
                 return cached
@@ -446,10 +453,9 @@ class StoreCore:
 
         # Under the rehydrate's lock, or one that read the rows before they went would cache
         # them afterwards.
-        async with self._locks.setdefault(conversation_id, asyncio.Lock()):
+        async with self._locks.holding(conversation_id):
             await in_session(self._engine, work)
             _ = self._cache.pop(conversation_id, None)
-        _ = self._locks.pop(conversation_id, None)
         _ = self._owners.pop(conversation_id, None)
 
     async def owner_of(self, conversation_id: str) -> str | None:
@@ -457,7 +463,6 @@ class StoreCore:
         write-behind path."""
         cached = self._owners.get(conversation_id)
         if cached is not None:
-            self._owners.move_to_end(conversation_id)
             return cached
 
         def work(session: Session) -> str | None:
@@ -466,15 +471,8 @@ class StoreCore:
 
         owner_id = await in_session(self._engine, work)
         if owner_id is not None:
-            self._remember_owner(conversation_id, owner_id)
+            self._owners[conversation_id] = owner_id
         return owner_id
-
-    def _remember_owner(self, conversation_id: str, owner_id: str) -> None:
-        """Memoize an owner as the most-recently-used row, dropping the oldest past the cap."""
-        self._owners[conversation_id] = owner_id
-        self._owners.move_to_end(conversation_id)
-        while len(self._owners) > self._max_memoized_owners:
-            _ = self._owners.popitem(last=False)
 
     def _submit(self, job: PersistJob) -> None:
         """Queue durable work and pin its conversation in the cache until it lands; until
@@ -486,8 +484,7 @@ class StoreCore:
         self._pending[job.conversation_id] += 1
         self._worker.submit(job)
         if attached := {uid for row in job.rows for uid in row.attachment_ids}:
-            for listener in self._attached_listeners:
-                listener(job.conversation_id, attached)
+            self._attached_listeners.fire(job.conversation_id, attached)
 
     def _move_leaf(self, conversation_id: str, leaf_id: str | None) -> None:
         """Queue an active-leaf move; the denormalized model rides along because the new

@@ -16,6 +16,7 @@ from typing import Literal
 from sqlalchemy import Engine, delete
 from sqlmodel import Session, col, select
 
+from core.callbacks import Callbacks
 from core.db import in_session
 from core.exceptions import NotFoundError, PluginValidationError
 from core.vault import Vault
@@ -61,7 +62,10 @@ class PluginStore:
         self._engine: Engine = engine
         self._vault: Vault = vault
         self.revisions: RevisionStore | None = revisions
-        self._listeners: list[Callable[[str], None]] = []
+        # Reraises: one of them closes the plugin's open windows.
+        self._listeners: Callbacks[str] = Callbacks(
+            "plugins changed", describe=lambda plugin_id: f"plugin {plugin_id}", reraise=True
+        )
 
     # --- reads ------------------------------------------------------------------
 
@@ -260,11 +264,11 @@ class PluginStore:
 
         await in_session(self._engine, work)
         await self._forget(owner_id, plugin_id)
-        self._notify(plugin_id)
+        self._listeners.fire(plugin_id)
 
     def on_change(self, listener: Callable[[str], None]) -> None:
         """Call ``listener`` with a plugin's id whenever what it runs changes or stops."""
-        self._listeners.append(listener)
+        self._listeners.add(listener)
 
     # --- history ----------------------------------------------------------------
 
@@ -293,12 +297,8 @@ class PluginStore:
 
     # --- helpers ----------------------------------------------------------------
 
-    def _notify(self, plugin_id: str) -> None:
-        for listener in self._listeners:
-            listener(plugin_id)
-
     def _changed(self, view: PluginView) -> PluginView:
-        self._notify(view.id)
+        self._listeners.fire(view.id)
         return view
 
     async def _forget(self, owner_id: str, plugin_id: str) -> None:

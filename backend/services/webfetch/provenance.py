@@ -17,11 +17,11 @@ the thread that spawned it.
 from __future__ import annotations
 
 import re
-from collections import OrderedDict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
+from core.bounded import BoundedDict
 from services.egress import domain_covers
 
 #: An absolute web address in running text, JSON or Markdown.
@@ -137,8 +137,7 @@ class UrlProvenance:
     """The seen-sets, held in memory per scratch key."""
 
     def __init__(self, max_conversations: int = _MAX_CONVERSATIONS) -> None:
-        self._sets: OrderedDict[str, _Seen] = OrderedDict()
-        self._max: int = max_conversations
+        self._sets: BoundedDict[str, _Seen] = BoundedDict(max_conversations, refresh_on_read=True)
 
     def observe(self, key: str, text: str, *, base: str | None = None) -> None:
         """Record every address ``text`` shows as seen in ``key``'s conversation."""
@@ -177,8 +176,4 @@ class UrlProvenance:
         seen = self._sets.get(key)
         if seen is None:
             seen = self._sets[key] = _Seen()
-            while len(self._sets) > self._max:
-                _ = self._sets.popitem(last=False)
-        else:
-            self._sets.move_to_end(key)
         return seen

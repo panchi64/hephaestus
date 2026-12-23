@@ -12,13 +12,14 @@ import datetime as dt
 import ipaddress
 import ssl
 import tempfile
-from collections import OrderedDict
 from pathlib import Path
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+from core.bounded import BoundedDict
 
 _LIFETIME = dt.timedelta(days=397)
 #: Guest clocks drift; a certificate dated a little earlier is accepted after a resume.
@@ -59,7 +60,9 @@ class EgressCA:
             )
             .sign(self._key, hashes.SHA256())
         )
-        self._leaves: OrderedDict[str, ssl.SSLContext] = OrderedDict()
+        self._leaves: BoundedDict[str, ssl.SSLContext] = BoundedDict(
+            _MAX_LEAVES, refresh_on_read=True
+        )
 
     @property
     def pem(self) -> str:
@@ -71,10 +74,6 @@ class EgressCA:
         context = self._leaves.get(host)
         if context is None:
             context = self._leaves[host] = self._leaf_context(host)
-            while len(self._leaves) > _MAX_LEAVES:
-                _ = self._leaves.popitem(last=False)
-        else:
-            self._leaves.move_to_end(host)
         return context
 
     def _builder(

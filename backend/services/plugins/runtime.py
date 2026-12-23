@@ -22,6 +22,7 @@ from pathlib import Path
 
 import smol
 
+from core.keyed_locks import KeyedLocks
 from core.serde import parse_json
 from services.revisions import Bundle, encode_bundle
 from services.vm.guest import GuestOwner
@@ -84,7 +85,8 @@ class PluginRuntime:
         self._prefix: str = prefix
         owner = owner or GuestOwner.of_this_process()
         self._user: str = f"{owner.uid}:{owner.gid}"
-        self._locks: dict[str, asyncio.Lock] = {}
+        #: By install directory.
+        self._locks: KeyedLocks[Path] = KeyedLocks()
 
     @property
     def available(self) -> bool:
@@ -143,7 +145,7 @@ class PluginRuntime:
     async def _install(self, manifest: PluginManifest, files: Bundle) -> Path:
         digest = hashlib.sha256(encode_bundle(files)).hexdigest()[:24]
         directory = self._root / manifest.name / digest
-        async with self._locks.setdefault(f"{manifest.name}/{digest}", asyncio.Lock()):
+        async with self._locks.holding(directory):
             if (directory / _MARKER).is_file():
                 return directory
             try:

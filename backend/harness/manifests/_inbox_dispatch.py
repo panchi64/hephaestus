@@ -33,9 +33,11 @@ from pydantic_ai.messages import CapabilityPart
 
 from agent.injected import injected_part
 from agent.recompose import ParkedFacts, Recomposed, register_recompose
+from core.bounded import BoundedDict
 from core.exceptions import HephaestusError
+from core.keyed_locks import KeyedLocks
 from core.parts import COMMAND_FINISHED_TOPIC
-from core.tasks import wait_all
+from core.tasks import TaskSet
 from harness.manifest import HarnessContext
 from harness.manifests._subagent_tree import Settling
 from harness.turns import UnattendedTurns
@@ -104,11 +106,11 @@ class InboxDispatcher:
         self._ctx: HarnessContext = ctx
         self._runs: RunRegistry = ctx.services.get(RunRegistry)
         self._conversations: ConversationStore = ctx.services.get(ConversationStore)
-        self._locks: OrderedDict[str, asyncio.Lock] = OrderedDict()
+        self._locks: KeyedLocks[str] = KeyedLocks()
         # Consecutive unattended turns per tree root, cleared whenever the operator drives
         # the tree. In memory on purpose: a rail against a runaway loop, not a fact.
         self._chain: OrderedDict[str, int] = OrderedDict()
-        self._roots: OrderedDict[str, str] = OrderedDict()
+        self._roots: BoundedDict[str, str] = BoundedDict(_ROOTS_CACHED)
         # The (ledger thread, prompt) a delivered message was sent under, by message id. A
         # restart drops it and the wake falls back to the prompt stored on the agent's row.
         self._message_ledger: OrderedDict[str, tuple[str, str]] = OrderedDict()
@@ -119,7 +121,7 @@ class InboxDispatcher:
             self._private.on_open(self._private_opened)
         # Private threads whose next turn waits for the area to open.
         self._locked_away: set[tuple[str, str]] = set()
-        self._kicks: set[asyncio.Task[None]] = set()
+        self._kicks: TaskSet = TaskSet("inbox dispatch")
         # What may still start a turn on each thread: its scheduled dispatches, and each
         # ended run whose dispatch hook hasn't finished (keyed by run id in `_ending`).
         self._work: dict[str, set[asyncio.Future[None]]] = {}
@@ -151,11 +153,15 @@ class InboxDispatcher:
 
     @property
     def pending(self) -> bool:
-        return bool(self._kicks)
+        return len(self._kicks) > 0
 
     async def drain(self) -> None:
-        """Wait for scheduled dispatches; for shutdown and for tests."""
-        await wait_all(self._kicks)
+        """Wait for scheduled dispatches, however long they take; for tests."""
+        _ = await self._kicks.wait()
+
+    async def stop(self) -> None:
+        """Let scheduled dispatches finish, then cancel what is left; for shutdown."""
+        await self._kicks.stop()
 
     async def settle(self, conversation_id: str) -> None:
         """Return once nothing is about to start a turn on this thread: a run that ended
@@ -169,7 +175,7 @@ class InboxDispatcher:
                     if work:
                         _ = await asyncio.wait(set(work))
                         continue
-                    async with self._lock_for(conversation_id):
+                    async with self._locks.holding(conversation_id):
                         pass
                     if not self._work.get(conversation_id):
                         return
@@ -196,12 +202,8 @@ class InboxDispatcher:
 
     def remember_root(self, conversation_id: str, root: str) -> None:
         """Note which tree a spawned agent's thread belongs to."""
-        if not root:
-            return
-        self._roots[conversation_id] = root
-        self._roots.move_to_end(conversation_id)
-        while len(self._roots) > _ROOTS_CACHED:
-            _ = self._roots.popitem(last=False)
+        if root:
+            self._roots[conversation_id] = root
 
     def note_ledger_prompt(self, message_id: str, prompt: str | None, thread: str | None) -> None:
         """Remember which turn's prompt a message's sender was running under, and the
@@ -290,10 +292,7 @@ class InboxDispatcher:
         started a run, so nothing else will take what queued behind it."""
         if self._runs.closing or not self._runs.inbox(conversation_id, owner_id).messages:
             return
-        task = asyncio.create_task(self.dispatch(owner_id, conversation_id))
-        self._kicks.add(task)
-        task.add_done_callback(self._kicks.discard)
-        self._track(conversation_id, task)
+        self._track(conversation_id, self._kicks.spawn(self.dispatch(owner_id, conversation_id)))
 
     async def dispatch(self, owner_id: str, conversation_id: str) -> None:
         """Start the turn that takes this thread's inbox, if nothing is running on it and
@@ -306,7 +305,7 @@ class InboxDispatcher:
         """One try at :meth:`dispatch`; False when a turn ended while it waited for the lock."""
         # Outside the lock: a report may need it to open the agent's report turn.
         await self.settling.wait(conversation_id)
-        async with self._lock_for(conversation_id):
+        async with self._locks.holding(conversation_id):
             if conversation_id in self.settling:
                 return False
             await self._dispatch_locked(owner_id, conversation_id)
@@ -408,7 +407,7 @@ class InboxDispatcher:
         rather than the inbox's lead: capped at :data:`GRACE_REQUESTS` requests, outside the
         tree's budget, and taking no message. False when it could not open, the agent was
         stopped, or its private thread is locked."""
-        async with self._lock_for(conversation_id):
+        async with self._locks.holding(conversation_id):
             if await self._waits_for_unlock(owner_id, conversation_id):
                 return False
             if self._runs.closing or self._runs.active_run_for(conversation_id, owner_id):
@@ -597,17 +596,3 @@ class InboxDispatcher:
             for threads in self._stalled.values()
             for _owner, waiting in threads
         )
-
-    def _lock_for(self, conversation_id: str) -> asyncio.Lock:
-        lock = self._locks.get(conversation_id)
-        if lock is None:
-            lock = self._locks.setdefault(conversation_id, asyncio.Lock())
-        self._locks.move_to_end(conversation_id)
-        while len(self._locks) > 64:
-            # Only ever drop an idle one: evicting a held lock would let a second dispatch
-            # into a thread that one is already mid-way through.
-            oldest, candidate = next(iter(self._locks.items()))
-            if candidate.locked():
-                break
-            _ = self._locks.pop(oldest)
-        return lock

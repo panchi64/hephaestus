@@ -8,13 +8,13 @@ push channel composes in at construction; a feature adds its own at build.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
 from collections.abc import Callable
 
 from agent.park_notice import ParkNotices
 from core.api_scopes import ScopeClaim
+from core.tasks import TaskSet
 from harness.manifest import FeatureManifest, FeatureRuntime, HarnessContext
 from models.notification import NotificationKind
 from routes import notifications as notifications_routes
@@ -34,26 +34,14 @@ SAVE_FAILED_WINDOW_S = 600.0
 
 def save_failure_reporter(
     notifications: NotificationService,
+    tasks: TaskSet,
     *,
     window_s: float = SAVE_FAILED_WINDOW_S,
     clock: Callable[[], float] = time.monotonic,
 ) -> Callable[[str], None]:
-    """A store drop listener that raises a `save_failed` notice, at most once per
-    conversation per window. It must be called with an event loop running."""
+    """A store drop listener that raises a `save_failed` notice in ``tasks``, at most once
+    per conversation per window. It must be called with an event loop running."""
     last: dict[str, float] = {}
-    tasks: set[asyncio.Task[None]] = set()
-
-    async def _notify(conversation_id: str) -> None:
-        try:
-            _ = await notifications.notify(
-                OPERATOR_ID,
-                NotificationKind.SAVE_FAILED,
-                "A thread could not be saved",
-                body="The latest messages were not written to disk and may be lost on restart.",
-                conversation_id=conversation_id,
-            )
-        except Exception:
-            logger.exception("notifications: failed to report a save failure")
 
     def report(conversation_id: str) -> None:
         now = clock()
@@ -61,9 +49,15 @@ def save_failure_reporter(
         if previous is not None and now - previous < window_s:
             return
         last[conversation_id] = now
-        task = asyncio.get_running_loop().create_task(_notify(conversation_id))
-        tasks.add(task)
-        task.add_done_callback(tasks.discard)
+        _ = tasks.spawn(
+            notifications.notify(
+                OPERATOR_ID,
+                NotificationKind.SAVE_FAILED,
+                "A thread could not be saved",
+                body="The latest messages were not written to disk and may be lost on restart.",
+                conversation_id=conversation_id,
+            )
+        )
 
     return report
 
@@ -76,7 +70,9 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
         channels=default_channels(ctx.services.get(SettingsStore), ctx.vault),
     )
     await ctx.lifecycle.start("notifications", start=notifications.start, stop=notifications.stop)
-    conversations.set_save_failed_listener(save_failure_reporter(notifications))
+    save_failures = TaskSet("save-failure notices")
+    ctx.lifecycle.on_stop("save-failure-notices", save_failures.stop)
+    conversations.set_save_failed_listener(save_failure_reporter(notifications, save_failures))
     notifications.set_private_check(conversations.is_private)
     conversations.on_privacy(lambda threads, _private: notifications.announce_again(threads))
     park_notices = ParkNotices()

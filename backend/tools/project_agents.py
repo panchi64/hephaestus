@@ -10,11 +10,11 @@ describing a tool never takes the project's checkout or creates a worktree.
 
 from __future__ import annotations
 
-from collections import OrderedDict
 from pathlib import Path
 
 from pydantic_ai import RunContext
 
+from core.bounded import BoundedDict
 from core.exceptions import NotFoundError
 from services.agents import (
     BUILTIN,
@@ -32,7 +32,9 @@ from .deps import RunDeps
 #: How many runs' catalogs are held at once, sized for the runs executing concurrently.
 MAX_CATALOGS = 32
 
-catalogs: OrderedDict[str, dict[str, AgentDefinition]] = OrderedDict()
+catalogs: BoundedDict[str, dict[str, AgentDefinition]] = BoundedDict(
+    MAX_CATALOGS, refresh_on_read=True
+)
 
 
 async def run_roster(ctx: RunContext[RunDeps]) -> dict[str, AgentDefinition]:
@@ -43,12 +45,9 @@ async def run_roster(ctx: RunContext[RunDeps]) -> dict[str, AgentDefinition]:
 async def run_catalog(ctx: RunContext[RunDeps]) -> dict[str, AgentDefinition]:
     """Every published agent this run can see, by name."""
     run_id = ctx.deps.run.id
-    cached = catalogs.pop(run_id, None)
+    cached = catalogs.get(run_id)
     if cached is None:
-        cached = await _resolve(ctx)
-        if len(catalogs) >= MAX_CATALOGS:
-            _ = catalogs.popitem(last=False)
-    catalogs[run_id] = cached
+        cached = catalogs[run_id] = await _resolve(ctx)
     return cached
 
 

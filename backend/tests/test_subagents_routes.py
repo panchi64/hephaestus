@@ -25,7 +25,7 @@ from tests._json import arr, json_body, obj
 EXPLORER = builtin_roster()["explorer"]
 
 
-def _terminal_tasks(app: FastAPI) -> list[asyncio.Task[None]]:
+def _terminal_tasks(app: FastAPI) -> list[asyncio.Task[object]]:
     return list(app_state(app).run_terminal_tasks)
 
 

@@ -35,6 +35,7 @@ from typing import Protocol, cast
 
 import smol
 
+from core.bounded import BoundedDict
 from core.tasks import STOP_TIMEOUT_S, cancel_and_wait
 
 from .guest import GUEST_USER
@@ -154,10 +155,14 @@ class GuestWrites:
     def __init__(self) -> None:
         self._seq: int = 0
         #: Each host path a guest process wrote (or renamed to), and the number it got.
-        self._written: dict[Path, int] = {}
+        self._written: BoundedDict[Path, int] = BoundedDict(
+            _KEPT, on_evict=lambda _, number: self._forget(number)
+        )
         #: The same by inode, which guest and host share: a write through a hard link
         #: names the link, not the file.
-        self._written_inodes: dict[int, int] = {}
+        self._written_inodes: BoundedDict[int, int] = BoundedDict(
+            _KEPT, on_evict=lambda _, number: self._forget(number)
+        )
         #: The newest number dropped from the log; windows before it are unknown.
         self._forgotten: int = 0
         self._watches: dict[str, _Watch] = {}
@@ -418,17 +423,9 @@ class GuestWrites:
             return
         self._seq += 1
         if host is not None:
-            self._log(self._written, host)
+            self._written[host] = self._seq
         if isinstance(inode, int) and known:
-            self._log(self._written_inodes, inode)
-
-    def _log[K](self, log: dict[K, int], key: K) -> None:
-        """Log ``key`` at the newest number, dropping the oldest entries past the limit."""
-        _ = log.pop(key, None)
-        log[key] = self._seq
-        while len(log) > _KEPT:
-            oldest = next(iter(log))
-            self._forget(log.pop(oldest))
+            self._written_inodes[inode] = self._seq
 
     def _drop_host_calls(self) -> None:
         """Past the limit, the oldest finished host calls go, and their windows with them."""

@@ -50,7 +50,7 @@ def records_of(app: FastAPI) -> SubagentStore:
     return records
 
 
-def _terminal_tasks(app: FastAPI) -> list[asyncio.Task[None]]:
+def _terminal_tasks(app: FastAPI) -> list[asyncio.Task[object]]:
     return list(app_state(app).run_terminal_tasks)
 
 

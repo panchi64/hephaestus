@@ -26,7 +26,7 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     dispatcher = InboxDispatcher(ctx)
     # Stops before the journal (registered after it), so a dispatch in flight finishes its
     # inbox writes first.
-    ctx.lifecycle.on_stop("inbox-dispatch", dispatcher.drain)
+    ctx.lifecycle.on_stop("inbox-dispatch", dispatcher.stop)
 
     async def restore() -> None:
         """Once the key is in, put back what a previous process left queued and start the

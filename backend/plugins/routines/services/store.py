@@ -17,6 +17,7 @@ from sqlalchemy import Engine, or_
 from sqlalchemy.sql.elements import ColumnElement
 from sqlmodel import Session, col, select
 
+from core.callbacks import Callbacks
 from core.db import in_session
 from core.exceptions import NotFoundError, RoutineValidationError
 from core.serde import as_utc
@@ -158,15 +159,14 @@ class RoutineStore:
         self._vault: Vault = vault
         self._agents: AgentCatalog | None = agents
         self._before_delete: Callable[[str, str | None], Awaitable[None]] | None = None
-        self._listeners: list[Callable[[str], None]] = []
+        self._listeners: Callbacks[str] = Callbacks("routine changed")
 
     def on_change(self, listener: Callable[[str], None]) -> None:
         """Call ``listener`` with the owner whenever a routine is added, changed or deleted."""
-        self._listeners.append(listener)
+        self._listeners.add(listener)
 
     def _changed(self, owner_id: str, routine: Routine) -> Routine:
-        for listener in self._listeners:
-            listener(owner_id)
+        self._listeners.fire(owner_id)
         return routine
 
     @property
@@ -337,8 +337,7 @@ class RoutineStore:
             session.delete(_owned(session, owner_id, routine_id))
 
         await in_session(self._engine, work)
-        for listener in self._listeners:
-            listener(owner_id)
+        self._listeners.fire(owner_id)
 
     async def attach_thread(self, routine_id: str, conversation_id: str) -> None:
         """Record the thread a routine's latest run opened."""

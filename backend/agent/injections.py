@@ -47,7 +47,6 @@ thirty-odd bytes.
 from __future__ import annotations
 
 import hashlib
-from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import override
@@ -56,6 +55,7 @@ from pydantic_ai import InstructionPart, RunContext
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.models import ModelRequestContext
 
+from core.bounded import BoundedDict
 from core.text import CHARS_PER_TOKEN_PROSE, truncate_on_boundary
 from runs import INJECTED_TEXT_LIMIT, ContextInjected, InjectionPlacement, Run
 from tools.deps import RunDeps
@@ -120,8 +120,7 @@ class InjectionLedger:
     """The digest of the block each thread was last shown from each standing contributor."""
 
     def __init__(self, limit: int = 4096) -> None:
-        self._limit: int = limit
-        self._last: OrderedDict[tuple[str, str], str] = OrderedDict()
+        self._last: BoundedDict[tuple[str, str], str] = BoundedDict(limit)
 
     def changed(self, thread: str, contributor: str, text: str) -> bool:
         """Whether ``text`` differs from what ``thread`` was last shown, recording it."""
@@ -129,9 +128,6 @@ class InjectionLedger:
         digest = _digest(text)
         unchanged = self._last.get(key) == digest
         self._last[key] = digest
-        self._last.move_to_end(key)
-        while len(self._last) > self._limit:
-            _ = self._last.popitem(last=False)
         return not unchanged
 
     def forget(self, thread: str) -> None:

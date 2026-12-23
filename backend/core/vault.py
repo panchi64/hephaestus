@@ -23,6 +23,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from core import crypto
+from core.callbacks import Callbacks
 from core.serde import parse_json
 
 logger = logging.getLogger(__name__)
@@ -108,7 +109,7 @@ class Vault:
         self._unlocked: asyncio.Event = asyncio.Event()  # lets lock-aware workers wait on unlock
         # Lets services (plugin windows, the recall index) drop decrypted state on lock
         # without this class knowing who they are.
-        self._on_lock: list[Callable[[], None]] = []
+        self._on_lock: Callbacks[()] = Callbacks("vault lock")
 
     @property
     def is_initialized(self) -> bool:
@@ -200,7 +201,7 @@ class Vault:
 
     def register_on_lock(self, cb: Callable[[], None]) -> None:
         """Register a callback fired synchronously from `lock()`."""
-        self._on_lock.append(cb)
+        self._on_lock.add(cb)
 
     def clear_lock_callbacks(self) -> None:
         """Drop every registered callback, once the units that registered them are gone."""
@@ -215,11 +216,7 @@ class Vault:
         self._cipher = None
         self._subkeys.clear()
         self._unlocked.clear()
-        for cb in self._on_lock:
-            try:
-                cb()
-            except Exception:  # one bad callback must not block the lock
-                logger.exception("vault: on-lock callback failed")
+        self._on_lock.fire()
 
     def subkey(self, purpose: SubkeyPurpose) -> bytes:
         """The key for one encryption layer (database file, volume, private container),

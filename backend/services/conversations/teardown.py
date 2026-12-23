@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
+from core.callbacks import AsyncCallbacks
 from core.exceptions import NotFoundError, UnmergedWorkError, gone
 from models.subagent import SubagentRecord
 from runs import ConversationBusyError, InboxDispatch, RunRegistry
@@ -101,12 +102,14 @@ class ConversationTeardown:
         self.sandbox: Purger | None = sandbox
         self.browser: Purger | None = browser
         self.machines: Purger | None = machines
-        self._deleted_hooks: list[ThreadsDeleted] = []
+        self._deleted_hooks: AsyncCallbacks[str, Collection[str], frozenset[str]] = AsyncCallbacks(
+            "threads deleted", describe=lambda _owner, threads, _private: ", ".join(sorted(threads))
+        )
 
     def on_deleted(self, hook: ThreadsDeleted) -> None:
         """Call ``hook`` with the owner, the threads that were deleted together and which of
         them were private, for a feature that keeps something of a thread."""
-        self._deleted_hooks.append(hook)
+        self._deleted_hooks.add(hook)
 
     async def delete(
         self,
@@ -152,11 +155,7 @@ class ConversationTeardown:
                 if self._changes is not None:
                     await self._changes.delete_for_conversation(owner_id, thread_id)
             await self._artifacts.delete_for_conversations(owner_id, thread_ids)
-            for hook in self._deleted_hooks:
-                try:
-                    await hook(owner_id, thread_ids, private)
-                except Exception:  # the thread is gone; the rest must still go with it
-                    logger.exception("a deletion hook failed for %s", conversation_id)
+            await self._deleted_hooks.fire(owner_id, thread_ids, private)
             _ = await self._notifications.delete_for_conversations(owner_id, thread_ids)
             await self._traces.delete_for_conversations(owner_id, thread_ids)
             if purge_images:

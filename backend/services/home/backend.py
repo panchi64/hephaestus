@@ -15,8 +15,8 @@ from __future__ import annotations
 import asyncio
 import posixpath
 import stat
-from collections.abc import AsyncGenerator, Iterable, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import Iterable, Sequence
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -24,6 +24,7 @@ from pydantic_ai.workspaces import FileEntry, WorkspaceRef
 from pydantic_ai.workspaces.protocol import WorkspaceReadOnlyError
 
 from core.diagnostics import render_tool_error
+from core.keyed_locks import KeyedLocks
 
 from .git_watch import is_git_dir_name
 from .paths import GROUPS, HOME, SESSION, SINGLE, HomePath, HomePathError, Place, absolute, parse
@@ -69,7 +70,7 @@ class HomeBackend:
         """``default`` is the place a path lands in when it names no group of the home,
         so ``notes.md`` from the home is ``~/session/notes.md``, or the thread's project."""
         self._mounts: dict[Place, Mount] = {mount.place: mount for mount in mounts}
-        self._file_locks: dict[Path, tuple[asyncio.Lock, int]] = {}
+        self._file_locks: KeyedLocks[Path] = KeyedLocks()
         self._ref: WorkspaceRef = WorkspaceRef(provider="hephaestus-home", id=key)
         self._working_dir: str = working_dir
         self._default: Place = default
@@ -141,22 +142,10 @@ class HomeBackend:
             )
         return mount, target
 
-    @asynccontextmanager
-    async def _file_lock(self, mount: Mount, rel: str) -> AsyncGenerator[None]:
+    def _file_lock(self, mount: Mount, rel: str) -> AbstractAsyncContextManager[None]:
         """Serialises this backend's reads and writes of one file, so parallel tool calls
         on it can't interleave a rewrite in place."""
-        key = mount.root / rel
-        lock, users = self._file_locks.get(key, (asyncio.Lock(), 0))
-        self._file_locks[key] = (lock, users + 1)
-        try:
-            async with lock:
-                yield
-        finally:
-            lock, users = self._file_locks[key]
-            if users == 1:
-                del self._file_locks[key]
-            else:
-                self._file_locks[key] = (lock, users - 1)
+        return self._file_locks.holding(mount.root / rel)
 
     # --- SupportsFilesystem -------------------------------------------------------------
 
