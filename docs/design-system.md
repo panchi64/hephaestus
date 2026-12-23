@@ -2,7 +2,7 @@
 
 *A computer terminal an engineer works at on a space station: mono controls and readouts on ruled, square panels, pure-neutral surfaces, and Helvetica for whatever there is to read.*
 
-**Version 1.3** · Status: Foundation spec · Supersedes *Terminal-HUD 0.1*
+**Version 1.4** · Status: Foundation spec · Supersedes *Terminal-HUD 0.1*
 
 **The test for every element: would it be on that console because it does a job?** A panel legend, a status lamp, a live figure, a ruled panel and a hard-cut change of state all do. A repeated heading, a decorative serial number, a count of zero, a scanline and a glow don't.
 
@@ -11,6 +11,8 @@
 *1.2 settles the chat surfaces on that register — **the square console**: ruled frames, bare contents, mono plates, square corners, no resting shadow. A soft-card register (rounded fills, sans labels, soft elevation) was weighed against it and rejected. It adds the **action tier** (§10.18), the one loud frame for anything the run is waiting on the operator for, and removes the LED edge light, the composer's ambient bloom and the ⌘K palette.*
 
 *1.3 names the console and gives it the whole mono voice: controls, titles and field labels join the machine's values, and sans is for reading (§2). Every column starts with one 48px strip (§10.3), panels are banded (§10.2), settings share one row (§10.2b), and the station bar (§10.13b) runs across the foot of the window. The planet keeps to quiet screens (§11.1). It retires the tile, the console group as a separate component, the page IDs, and stats strips outside Health.*
+
+*1.4 adds the signals (§10.21): a diff bar, a tick strip, a braille pattern for each kind of work and a braille progress bar, where a small graphic says what a number or a sentence did.*
 
 ---
 
@@ -502,7 +504,7 @@ behind it — an overlay over the transcript, a dialog over a working page.
 
 - Eased (human): the reveal above, hover and focus transitions, height on disclosure, ambient state colour (240ms).
 - **The trace-in** (`.heph-trace-*`) — a row arriving on a trunk. The construction reveal's sentence at the size of one line: the elbow hanging the row off its parent draws itself down and then across (overlapping, so it reads as one L), and the row resolves out of the ordinary blur-fade as the stroke reaches it. The stroke arrives **charged**: the elbow, its length of trunk and the socket's outline around the row's glyph land in the info tone and cool to their own colour over 240ms, and one band of light crosses the row's text from the socket outward — every segment clips the same band, so it reads as one sweep across the row, not one per segment. No phase runs past 240ms, the whole gesture is over by ~420ms, and nothing waits on it. The row's label speaks `meta` at the dim tone — it recedes under the header's reason, the line meant to be read first. The socket and the label are the whole work log's voice: open, the log is drawn as a schematic — one trunk down from the header's chevron, an elbow into each row's socket, a script's calls branching off the script's own socket, the chevron at the row's far end. The socket's **outline says what kind of thing the row is**: a square for a tool call (work, a building block), a diamond for context read into the model (an opened skill, a recalled memory, the plan read back), a circle for reasoning, and a square pointing right for a brief or message sent to a sub-agent — pointing left on the report that comes back. Every outline shares one centre and the glyph is 11px in all of them, so the glyphs stand in one column. A row the chassis put there rather than the model (injected context) hangs off a **dashed** elbow into a dashed outline, which is what tells the two apart now that no row has a card to refuse; and the running row's length of trunk and its elbow turn `info`. **It plays on arrival and nowhere else.** A row traces in when its id is new to the trunk: a work log's row that a streaming run just added, and an agent thread the latest read of the thread list put under its parent in the rail. A row that only moves — a settled call leaving the pinned run for the fold or the collapsed log's latest slot — is not an arrival and stays still, as does everything on a thread opening, a log folding open, or a list re-read that added nothing. Lighting a row that had merely moved is what put the glow on the previous call instead of the new one.
-- Stepped (machine): caret blink, the braille throbber (`⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`) as a "working now" indicator, the loading ellipsis (no dots to three, 400ms a step, read off the page clock so every label ticks on one beat and a pending button's dots carry into the splash; still in a hidden tab, a static `…` under reduced motion), live-state pulse, the action tier's waiting square (`steps(2)`, 1.2s; static under reduced motion, §10.18), value tick-over, **the reasoning wall** (§10.10).
+- Stepped (machine): caret blink, the work patterns (§10.21), the braille throbber (`⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`) as a "working now" indicator where one character fits, the loading ellipsis (no dots to three, 400ms a step, read off the page clock so every label ticks on one beat and a pending button's dots carry into the splash; still in a hidden tab, a static `…` under reduced motion), live-state pulse, the action tier's waiting square (`steps(2)`, 1.2s; static under reduced motion, §10.18), value tick-over, **the reasoning wall** (§10.10).
 
 The chat transcript is where the two registers are visible at once, and it is the reference implementation: the mono reasoning wall lands hard, the sans answer beneath it eases in token by token.
 
@@ -525,7 +527,7 @@ Bouncing, springs, overshoot, staggered cascades, eased *decorative* spinners, p
 
 ### Reduced motion
 
-`prefers-reduced-motion: reduce` collapses the human register to 0ms. The machine register is already 0ms, so it is unaffected — the throbber is the one exception and is retained as a functional live indicator.
+`prefers-reduced-motion: reduce` collapses the human register to 0ms. The machine register is already 0ms, so it is unaffected — the throbber is the one exception and is retained as a functional live indicator. A work pattern holds one of its frames, since its words already say that work is going on.
 
 ---
 
@@ -866,6 +868,36 @@ After the operator creates the platform password, a full-screen surface walks th
 - **Motion.** Moving between steps is a `Reveal` at distance 10 per step. Mono values snap rather than tween.
 - **It must not** wear chat framing (no bubbles, no composer, no thread), show a second loud frame, celebrate the last step (Ready is a mono summary and **Enter workspace**), or stagger its children.
 
+### 10.21 Signals
+
+Small graphics that stand in for a number or a phrase. Three rules hold for all of them:
+
+- **A graphic replaces a figure only when its rough shape is enough.** Costs, times and anything waiting on the operator stay as text.
+- **Its exact value is one step away:** on hover, and always in its accessible name.
+- **Colour means what it means everywhere (§5).** A mark is grey unless something is live or wrong.
+
+**Diff bar** (`DiffBar`). Lines added against removed, as a green and a red run. Under the pointer the numbers take the bar's place, with no tip. They also show while the control around it has keyboard focus, and always where nothing can hover. The bar is exactly as wide as its numbers, so the swap moves nothing. A side with no lines is left out.
+
+**Tick strip** (`TickStrip`). One mark per item, oldest first: bars for the steps of a run, squares for a list of tasks or a routine's last runs. Done is grey, live blinks in `info`, still to do is an outline, and failed is red. A failure that later work got past is hollow, because it no longer needs anyone. Past 24 marks the earlier ones become `+17`. Pointing at a mark names it.
+
+**Work patterns** (`WorkPattern`). What a live turn is doing, as a moving picture six dots wide and four high:
+
+| Kind | Picture |
+|---|---|
+| Thinking | three beats taking turns |
+| Reading | one line passing over the page |
+| Searching | a full field thinned to one find |
+| Running | bits flipping in a register, one at a time |
+| Sending | a note passed across, and the other side wakes up |
+| Writing | lines filling in |
+| Compacting | loose dots pressed into a block |
+
+A pattern moves only while that work is happening, and always sits beside its words: nobody has to learn the pictures. Waiting on the operator is a still square, because nothing is happening. `Frames`, the one-character throbber, stays in the rail, buttons, menus and task rows, where the pictures would look alike. A tool's kind is set in `features/chat/toolWork.ts`.
+
+**Progress bar** (`ProgressBar`). For work with a known end: 40 braille characters whose dots light one at a time, each character from its bottom row up, with the percentage beside them. It moves only when the value does. A share of something, such as a cache hit, is a `StackedBar` instead.
+
+The dots are drawn (`DotGrid`), 2px wide and 1px apart in both directions. A font sets characters further apart than the dots inside one, which breaks a picture into pieces.
+
 ### States — all components
 
 | State | Treatment |
@@ -876,7 +908,7 @@ After the operator creates the platform password, a full-screen surface walks th
 | Selected | `surface-raised` + `text-bright` |
 | Focus (keyboard) | `shadow-focus` — neutral, both modes |
 | Alert | `accent-alert` on the value or border, never a fill |
-| Loading | sans "Loading" with a stepped ellipsis, or a mono braille throbber — never an eased spinner |
+| Loading | sans "Loading" with a stepped ellipsis, or a mono braille throbber — never an eased spinner. Work with a known end shows `ProgressBar` (§10.21) |
 | Empty | a `label` naming what isn't there, and a sentence on where to start |
 
 ---
@@ -955,6 +987,7 @@ A run is Queued, Running, Waiting, Done, Failed, Stopped or Limit reached, and r
 - **Voice.** A sentence is never in a mono `Text` (§2). *Check: `voice.ts`, for text written in place and for a `.description`, `.purpose`, `.hint`, `.note` or `.reason`. A sentence that arrives under another name, by review.*
 - **Square and flat.** No radius or shadow class outside `ui/`. *Check: `bans.ts`.*
 - **Strips** at the head of neighbouring columns end on the same pixel, and a view has at most one primary button (§10.3). *Check: the page walk.*
+- **Signals.** Lines changed are a `DiffBar`, and braille comes from `~/ui` (§10.21). *Check: `bans.ts`. Whether a figure should be a graphic at all, by review.*
 - **Panels** are never nested (§10.2), and a settings pane is made of `SettingRow`s (§10.2b). *By review.*
 
 ### Behaviour

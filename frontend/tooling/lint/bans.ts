@@ -225,6 +225,21 @@ export const BANS: Ban[] = [
     message: "A header's buttons are all one size, the default. Drop `size`.",
   },
   {
+    // A minus sign, or a lone hyphen, right before a value.
+    selector:
+      ":matches(JSXText[value=/(\\u2212|^\\s+-)$/], TemplateElement[tail=false][value.raw=/\\u2212$/])",
+    message:
+      "Show lines added and removed with `DiffBar` from `~/ui`, which gives the numbers on hover and to a screen reader.",
+    allow: { "src/ui/**": "The bar itself, and the head of each hunk." },
+  },
+  {
+    selector:
+      ":matches(Literal[value=/[\\u2801-\\u28ff]/], TemplateElement[value.raw=/[\\u2801-\\u28ff]/], JSXText[value=/[\\u2801-\\u28ff]/])",
+    message:
+      "Use `WorkPattern`, `ProgressBar` or `Frames` from `~/ui`: a font spaces braille unevenly, and these say what they show.",
+    allow: { "src/ui/**": "The spinner's frames." },
+  },
+  {
     rule: "hephaestus/voice",
   },
   {

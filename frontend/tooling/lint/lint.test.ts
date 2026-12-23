@@ -227,6 +227,17 @@ const CASES: [bad: string, good: string, says: string][] = [
     `x = <Page title="Email" actions={<Button>Compose</Button>}><Button size="sm" /></Page>;`,
     "one size",
   ],
+  [
+    `x = <Text>+{diff.added} −{diff.removed}</Text>;`,
+    `x = <DiffBar added={diff.added} removed={diff.removed} />;`,
+    "DiffBar",
+  ],
+  [
+    "stat = `+${diff.added} −${diff.removed}`;",
+    "more = `+${hidden} more`;",
+    "DiffBar",
+  ],
+  [`x = <span>⠿</span>;`, `x = <WorkPattern kind="read" />;`, "WorkPattern"],
 ];
 
 /** Mono for something to read, and the same thing set right. */
