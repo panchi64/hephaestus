@@ -1,6 +1,6 @@
 import { For } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { RailRow, StatusBar, Text, type RailRowState } from "~/ui";
+import { RailRow, StatusBar, StatusCell, type RailRowState } from "~/ui";
 import { LockCell, RailFrame } from "~/app/sidebar";
 import { STEPS, stepCounter, type StepId } from "../model";
 
@@ -38,9 +38,9 @@ export function PreparationRail(props: {
         <StatusBar
           variant="recede"
           start={
-            <Text variant="micro" tone="dim" class="flex-1 px-3">
+            <StatusCell class="flex-1 px-3">
               {stepCounter(props.current)}
-            </Text>
+            </StatusCell>
           }
           end={<LockCell label />}
         />

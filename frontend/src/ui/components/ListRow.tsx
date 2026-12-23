@@ -15,10 +15,9 @@ export interface ListRowProps {
   leading?: IconProps["name"];
   /** Right-aligned content: status flag, meta, icon. */
   right?: JSX.Element;
-  /** Secondary line under the label (§6.1 — a dim `micro` value beneath its
-   *  label). Turns the single-line row into a two-line one; use it where the
-   *  label alone doesn't say what the row is. */
-  description?: string;
+  /** A sentence under the label, for a row whose label alone doesn't say what it is.
+   *  Pass a `micro` `Text` for a value, such as a time. */
+  description?: JSX.Element;
   selected?: boolean;
   /** Render a leading selection checkbox (driven by `selected`). The row's
    *  `onClick` should toggle selection. Replaces the `leading` icon. */

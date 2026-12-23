@@ -80,9 +80,7 @@ export function RoutineRow(props: {
             )}
           </Show>
           <Show when={isAgent()}>
-            <StatusFlag status={props.task.enabled ? "nominal" : "idle"}>
-              {OUTPUT_LABEL[props.task.output]}
-            </StatusFlag>
+            <StatusFlag>{OUTPUT_LABEL[props.task.output]}</StatusFlag>
           </Show>
         </div>
         <div

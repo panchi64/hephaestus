@@ -137,7 +137,6 @@ export {
 export { ListRow, type ListRowProps } from "./components/ListRow";
 export {
   RailIconButton,
-  RAIL_ICON_BUTTON_CLASS,
   type RailIconButtonProps,
 } from "./components/RailIconButton";
 export {

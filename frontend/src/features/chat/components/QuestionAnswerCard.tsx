@@ -32,7 +32,7 @@ const ordinal = (index: number): string => String(index + 1).padStart(2, "0");
  *
  * ── Why it is a ruled band and not a card ──
  * It is a **record of N entries with one shape**, which is the case design §7 keeps a
- * border for and §10.3 gives square corners: the hairlines rule one question off the
+ * border for and §7 gives square corners: the hairlines rule one question off the
  * next and align every answer down a single gutter, which is structural work neither
  * space nor surface value can do here. Shadow is deliberately absent — a grid is not a
  * layer (§6.4). The first version was a rounded, sunken card whose four lines were all

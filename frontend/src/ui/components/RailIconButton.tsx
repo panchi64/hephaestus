@@ -4,12 +4,11 @@ import { cx } from "../cx";
 import { Icon, type IconProps } from "../primitives/Icon";
 import { Tooltip } from "./Tooltip";
 
-/** The 32px square a collapsed rail is made of. Exported for a trigger that has to be
- *  its own element (a popover's, a menu's). */
-export const RAIL_ICON_BUTTON_CLASS =
+/** The 32px square a collapsed rail is made of. */
+const RAIL_ICON_BUTTON_CLASS =
   "relative flex size-8 shrink-0 items-center justify-center text-dim transition-colors hover:bg-raised hover:text-bright";
 
-export const RAIL_ICON_BUTTON_ACTIVE_CLASS =
+const RAIL_ICON_BUTTON_ACTIVE_CLASS =
   "relative flex size-8 shrink-0 items-center justify-center bg-raised text-bright transition-colors";
 
 export interface RailIconButtonProps extends Omit<

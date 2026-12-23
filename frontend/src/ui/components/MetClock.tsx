@@ -12,8 +12,8 @@ export interface MetClockProps {
   /** Freeze at a fixed elapsed instead of ticking — for a run that has ended.
    *  ISO-8601; ignored without `startedAt`. */
   endedAt?: string | null;
-  /** `meta` (default) beside other machine state, `plate` inside a console group's
-   *  header band where it sits next to engraved legends. */
+  /** `meta` (default) beside other machine state, `plate` in a panel's
+   *  band, where it sits next to an engraved legend. */
   variant?: Extract<TextVariant, "meta" | "plate" | "micro">;
   tone?: TextTone;
   /** Prefix the `T+`. On by default — it is what names the figure as elapsed

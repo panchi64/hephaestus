@@ -7,7 +7,7 @@ export type Status =
   "idle" | "live" | "nominal" | "warn" | "alert" | "info" | "queue";
 
 /** The one Status → accent mapping. Every status indicator (the StatusFlag chip,
- *  the system strip, fallback-chain rows) reads from here so the color of a state
+ *  the station bar, fallback-chain rows) reads from here so the color of a state
  *  never forks across surfaces. */
 export const statusTone: Record<Status, TextTone> = {
   idle: "dim",

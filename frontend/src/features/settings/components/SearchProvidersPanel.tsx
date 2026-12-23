@@ -109,7 +109,7 @@ export function SearchProvidersPanel(): JSX.Element {
                 <SettingRow
                   label={p.name}
                   description={
-                    <Text variant="micro" class="break-all">
+                    <Text variant="micro" tone="dim" class="break-all">
                       {p.engines.length
                         ? `${p.baseUrl} · ${p.engines.join(", ")}`
                         : p.baseUrl}

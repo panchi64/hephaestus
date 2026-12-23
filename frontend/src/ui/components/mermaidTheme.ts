@@ -61,7 +61,7 @@ const MONO_STACK = `"JetBrains Mono", ui-monospace, "SFMono-Regular", monospace`
 /** The resolved palette one diagram is drawn with. Every field is a literal
  *  `#rrggbb`, already through the theme and any operator override. */
 export interface DiagramTheme {
-  /** The ground a diagram sits on — the console group's body. */
+  /** The ground a diagram sits on — the panel's body. */
   bg: string;
   /** The page behind that, for a label that has to punch out of a filled node. */
   page: string;

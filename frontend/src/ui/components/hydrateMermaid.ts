@@ -38,11 +38,9 @@ import {
  * `import("mermaid")` below is the only reference to it in the app, so the
  * bundler keeps it in a chunk of its own.
  *
- * **A diagram is a console group.** The frame is that shell, reused rather than
- * rebuilt: `plate` legend at the left of the header band, a readout at the
- * right, and the drawing set into the body. That is the one shell allowed to be
- * a box, and it is allowed because its content is a readout — which a diagram
- * is. Arrival goes through `Reveal`, opening large through `Lightbox`.
+ * The frame is a dense `Panel`: the legend and a readout in its band, the
+ * drawing in its body. Arrival goes through `Reveal`, opening large through
+ * `Lightbox`.
  *
  * **The SVG is sanitized before it is adopted.** Mermaid renders under
  * `securityLevel: "strict"` with labels as SVG text, which is the first fence;
@@ -170,9 +168,8 @@ function makeResponsive(svg: SVGSVGElement): void {
   svg.style.display = "block";
 }
 
-/** How many boxes the diagram drew, across the families that have boxes. Reported
- *  in the header band's readout, which is what a console group's right-hand slot
- *  is for — the frame says what this is, the readout says how big it got. */
+/** How many boxes the diagram drew, across the families that have boxes, for the
+ *  panel's readout. */
 function countNodes(svg: SVGSVGElement): number {
   return svg.querySelectorAll("g.node, g.actor-top").length;
 }

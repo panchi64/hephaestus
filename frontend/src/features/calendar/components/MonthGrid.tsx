@@ -36,7 +36,7 @@ function EventLine(props: {
           {props.event.title}
         </Text>
         <Show when={time()}>
-          <Text variant="caption" tone="dim" class="max-md:hidden">
+          <Text variant="micro" tone="dim" class="max-md:hidden">
             {time()}
           </Text>
         </Show>

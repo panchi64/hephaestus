@@ -26,7 +26,7 @@ export function EndpointRow(props: {
     <SettingRow
       label={ep().name}
       description={
-        <Text variant="micro" class="break-all">
+        <Text variant="micro" tone="dim" class="break-all">
           {summary()}
         </Text>
       }

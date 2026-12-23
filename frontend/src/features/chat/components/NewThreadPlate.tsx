@@ -45,10 +45,7 @@ export function NewThreadPlate(props: NewThreadPlateProps): JSX.Element {
     props.commands.filter((c) => !c.shadowedBy).slice(0, COMMAND_LIMIT);
   return (
     <div class="flex max-w-xl flex-col px-4 py-3">
-      <Text variant="meta" tone="dim">
-        New thread
-      </Text>
-      <Text variant="body" tone="bright" as="h2" class="mt-1 font-medium">
+      <Text variant="body" tone="bright" as="h2" class="font-medium">
         Message {props.speaker}
       </Text>
       <Show
