@@ -113,7 +113,7 @@ export function SurfaceSection(props: {
         {props.extra}
       </div>
       <Show when={props.hint}>
-        <Text variant="micro" tone="dim">
+        <Text variant="caption" tone="dim">
           {props.hint}
         </Text>
       </Show>

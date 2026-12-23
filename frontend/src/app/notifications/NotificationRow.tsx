@@ -78,7 +78,7 @@ export function NotificationRow(props: {
               <StatusDot class="mt-1 shrink-0" status="info" />
             </Show>
             <Text
-              variant="label"
+              variant="name"
               tone={unread() ? "bright" : "dim"}
               class="min-w-0 break-words"
             >

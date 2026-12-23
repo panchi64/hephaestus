@@ -154,11 +154,11 @@ export function PublishChanges(props: {
           )}
         </For>
         <Show when={c().descriptionChanged}>
-          <Text variant="meta" tone="dim">
+          <Text variant="caption" tone="dim">
             The description changed.
           </Text>
         </Show>
-        <Text variant="meta" tone="dim">
+        <Text variant="caption" tone="dim">
           The History tab shows the file-by-file diff.
         </Text>
       </Stack>

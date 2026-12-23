@@ -303,7 +303,7 @@ export function ToolCallCard(props: {
               !props.tool.result
             }
           >
-            <Text variant="micro" tone="alert">
+            <Text variant="caption" tone="alert">
               Tool failed with no additional detail.
             </Text>
           </Show>

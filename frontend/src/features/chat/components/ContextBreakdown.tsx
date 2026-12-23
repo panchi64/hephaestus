@@ -81,7 +81,7 @@ export function ContextBreakdown(props: {
       {/* What the mark on the bar means, in words. */}
       <Show when={fold()}>
         {(mark) => (
-          <Text variant="micro" tone="dim">
+          <Text variant="caption" tone="dim">
             <Show
               when={mark().active}
               fallback={`Auto-compaction is off for this thread. It would compact at ${pct(mark().pct)}.`}

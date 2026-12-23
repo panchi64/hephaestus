@@ -28,7 +28,7 @@ export function ErrorState(props: ErrorStateProps): JSX.Element {
       )}
     >
       <Icon name="warning" size={24} class="text-alert" />
-      <Text variant="label" tone="alert">
+      <Text variant="name" tone="alert">
         {props.message ?? "Something went wrong"}
       </Text>
       <Show when={props.hint}>

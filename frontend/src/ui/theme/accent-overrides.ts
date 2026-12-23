@@ -28,8 +28,7 @@ import type { ThemeMode } from "./theme-store";
  *
  * Because theme.css maps the tokens with Tailwind's `@theme inline`, overriding
  * the raw `--accent*` custom property is enough to move everything downstream:
- * every `text-*`/`bg-*` utility, `--shadow-accent`/`--shadow-alert` (which are
- * `color-mix`es of `--accent`), the reasoning wall's tint, and the action tier's
+ * every `text-*`/`bg-*` utility, the reasoning wall's tint, and the action tier's
  * band and tint. Nothing else needs to know this feature exists.
  *
  * The accessors live next door in `accent-store.ts`; they write through `update` here,

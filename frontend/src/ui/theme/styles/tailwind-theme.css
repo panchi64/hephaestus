@@ -47,6 +47,8 @@
   --tracking-tight: var(--tracking-tight);
 
   /* ---- type scale -> text-micro / text-meta / text-label / ... ---- */
+  --text-title: var(--type-title-size);
+  --text-title--line-height: var(--type-title-lh);
   --text-micro: var(--type-micro-size);
   --text-micro--line-height: var(--type-micro-lh);
   --text-caption: var(--type-caption-size);
@@ -75,12 +77,10 @@
   --text-display: var(--type-display-size);
   --text-display--line-height: var(--type-display-lh);
 
-  /* ---- elevation -> shadow-1 / shadow-2 / shadow-focus / shadow-accent ---- */
+  /* ---- elevation -> shadow-1 / shadow-2 / shadow-focus ---- */
   --shadow-1: var(--shadow-1);
   --shadow-2: var(--shadow-2);
   --shadow-focus: var(--shadow-focus);
-  --shadow-accent: var(--shadow-accent);
-  --shadow-alert: var(--shadow-alert);
 
   /* ---- motion -> ease-out-heph / duration-* ---- */
   --ease-heph: var(--ease);

@@ -37,7 +37,7 @@ export function ExpandableText(props: ExpandableTextProps): JSX.Element {
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
-          class="text-label font-sans font-medium text-dim transition-colors hover:text-bright"
+          class="text-label font-mono font-medium text-dim hover:text-bright"
         >
           {open() ? "Less" : "More"}
         </button>

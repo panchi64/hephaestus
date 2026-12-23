@@ -108,7 +108,7 @@ export function Toaster(): JSX.Element {
                 <Show when={t.action}>
                   <button
                     type="button"
-                    class="shrink-0 text-label font-sans font-medium text-current hover:text-bright"
+                    class="shrink-0 text-label font-mono font-medium text-current hover:text-bright"
                     onClick={() => {
                       t.action!.onClick();
                       dismiss(t.id);

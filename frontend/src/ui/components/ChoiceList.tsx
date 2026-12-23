@@ -153,7 +153,7 @@ export function ChoiceList(props: ChoiceListProps): JSX.Element {
                   {option.label}
                 </Text>
                 <Show when={option.hint}>
-                  <Text variant="label" tone="dim" class="heph-choice-hint">
+                  <Text variant="caption" tone="dim" class="heph-choice-hint">
                     {option.hint}
                   </Text>
                 </Show>

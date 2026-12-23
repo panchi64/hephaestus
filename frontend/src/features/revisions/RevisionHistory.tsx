@@ -59,8 +59,8 @@ function ChangeList(props: { changes: FileChange[] }): JSX.Element {
               <Show
                 when={c.patch}
                 fallback={
-                  <Text variant="meta" tone="dim">
-                    Binary file — no text diff.
+                  <Text variant="caption" tone="dim">
+                    Binary file, so there's no text diff.
                   </Text>
                 }
               >

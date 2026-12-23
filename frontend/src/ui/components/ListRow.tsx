@@ -57,7 +57,7 @@ export function ListRow(props: ListRowProps): JSX.Element {
         <Icon name={props.leading!} size={16} />
       </Show>
       <Text
-        variant="body"
+        variant="label"
         tone={props.selected ? "bright" : "default"}
         class="truncate"
       >

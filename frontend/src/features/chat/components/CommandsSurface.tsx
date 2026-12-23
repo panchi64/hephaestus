@@ -103,7 +103,7 @@ function CommandRow(props: { command: HostCommand }): JSX.Element {
       <Show
         when={hasBody()}
         fallback={
-          <Text variant="micro" tone="dim">
+          <Text variant="caption" tone="dim">
             Nothing to show yet.
           </Text>
         }

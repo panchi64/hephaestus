@@ -162,7 +162,7 @@ function Settled(props: { message: ChatMessage }): JSX.Element {
               that breaks the register. The fact still has to be here: nothing else on
               screen distinguishes "those turns are gone" from "the model stopped reading
               them", and only one of those is true. */}
-          <Text variant="micro" tone="dim">
+          <Text variant="caption" tone="dim">
             Dimmed turns above are no longer sent to the model. This summary
             stands in for them, and the thread keeps every one.
           </Text>

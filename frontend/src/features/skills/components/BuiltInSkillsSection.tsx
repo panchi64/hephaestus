@@ -78,7 +78,7 @@ function BuiltInPanel(props: { skills: BuiltInSkill[] }): JSX.Element {
                       {skill().name}
                     </Text>
                     <Text
-                      variant="label"
+                      variant="caption"
                       tone="dim"
                       class="block w-full truncate"
                     >

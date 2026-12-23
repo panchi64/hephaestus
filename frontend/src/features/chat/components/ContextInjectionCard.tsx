@@ -101,7 +101,7 @@ export function ContextInjectionCard(props: {
           {/* A capped block ends mid-file, and an operator who cannot tell that from a
               file that simply ends there would read the wrong thing into the gap. */}
           <Show when={props.injection.truncated}>
-            <Text variant="micro" tone="dim" class="italic">
+            <Text variant="caption" tone="dim">
               Shown to here; the model was given the whole block.
             </Text>
           </Show>

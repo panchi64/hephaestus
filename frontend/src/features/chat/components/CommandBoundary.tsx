@@ -54,7 +54,7 @@ export function CommandBoundary(props: {
               Unfenced
             </Text>
             <Show when={r().unfencedReason}>
-              <Text variant="micro" tone="dim" class="min-w-0 break-words">
+              <Text variant="caption" tone="dim" class="min-w-0 break-words">
                 {r().unfencedReason}
               </Text>
             </Show>
@@ -115,7 +115,7 @@ function AllowHost(props: { host: string }): JSX.Element {
       <Show
         when={state() !== "allowed"}
         fallback={
-          <Text variant="micro" tone="dim" class="break-words">
+          <Text variant="caption" tone="dim" class="break-words">
             {props.host} is allowed for this thread. Retry the command and it
             can reach it.
           </Text>

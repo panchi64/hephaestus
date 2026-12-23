@@ -52,33 +52,22 @@
      fallback degrades rather than reflows. */
   --font-sans: "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", monospace;
-  /* There is no separate display face. Oswald is retired — a heavy condensed
-     grotesque was the loudest thing on every screen it appeared on — and the
-     display size is set in sans like everything else the interface says. */
 
   /* ---- INTERFACE type scale (size / line-height, snapped to the 4px grid) ----
-     This is the CHROME scale, and it stays dense on purpose: rails, labels,
-     readouts, tables, controls. 13px sans is macOS system-text density, which is
-     the right register for an instrument panel you scan rather than read.
-
-     It is NOT the scale rendered prose uses — see the reading scale below. The
-     two are separate anchors because they answer different questions: chrome is
-     scanned at a glance, prose is read paragraph after paragraph, and one scale
-     serving both means either cramped prose or bloated chrome. */
-  --type-micro-size: 10px; /* mono — ambient telemetry; machine values only */
-  --type-micro-lh: 14px;
-  --type-caption-size: 11px; /* sans sentence case — hints, help text, fine print */
-  --type-caption-lh: 16px;
-  /* mono UPPERCASE, widely tracked — an engraved panel legend. `plate` NAMES a
-     region (a console group's header, a ledger's legend); `meta` below REPORTS
-     a state. Same voice, one level down: the legend on the panel versus the
-     value the panel is showing. */
-  --type-plate-size: 10px;
-  --type-plate-lh: 14px;
-  --type-meta-size: 11px; /* mono UPPERCASE — machine labels & state */
-  --type-meta-lh: 16px;
-  --type-label-size: 12px; /* sans sentence case — field labels */
+     Dense, because the console is scanned. Rendered prose has its own scale below;
+     neither borrows from the other. */
+  --type-title-size: 16px; /* mono UPPERCASE — page, settings and dialog titles */
+  --type-title-lh: 24px;
+  --type-label-size: 12px; /* mono — controls, setting names; sans — `name` */
   --type-label-lh: 16px;
+  --type-micro-size: 11px; /* mono — machine values only */
+  --type-micro-lh: 16px;
+  --type-plate-size: 10px; /* mono UPPERCASE, widely tracked — panel legends */
+  --type-plate-lh: 14px;
+  --type-meta-size: 11px; /* mono UPPERCASE — states */
+  --type-meta-lh: 16px;
+  --type-caption-size: 11px; /* sans — hints, descriptions, fine print */
+  --type-caption-lh: 16px;
   --type-body-size: 13px; /* sans — default interface text */
   --type-body-lh: 20px;
   --type-code-size: 12px; /* mono — code/diff/patch inside CHROME */
@@ -320,45 +309,14 @@
 }
 
 /* ==========================================================================
-   FOCUS & PRIMARY-FOCUS ELEVATION — derived, identical formula in both modes.
-
-   Keyboard focus is ALWAYS neutral (§6.1): focus is a navigation state, not an
-   importance signal, and coloring it would compete with the accent's meaning.
-   `shadow-accent` is the one place an accent-tinted shadow is permitted, and it
-   is rationed to ONE element per screen — the primary action, the live run, the
-   approval that is blocking.
+   FOCUS — one formula in both modes. Always neutral (§6.1): focus says where you are,
+   and a hue would say something is important. It has to stay easy to see.
    ========================================================================== */
 :root,
 [data-theme="paper"] {
-  /* Keyboard focus is a soft neutral HALO, not a 1px outline. A hard white ring
-     around whatever you are typing into reads as a border the interface drew on
-     you, and it fought every smoothed corner it landed on. Zero-blur layers are
-     banned here for the same reason they are banned from `shadow-accent`: no
-     blur means an edge.
-
-     It stays deliberately visible — focus must be findable by keyboard, and a
-     halo the operator cannot see is an accessibility bug, not restraint. */
   --shadow-focus:
     0 0 8px 1px color-mix(in oklab, var(--text-bright) 13%, transparent),
     0 0 22px 5px color-mix(in oklab, var(--text-bright) 7%, transparent);
-
-  /* A DROP SHADOW, not an outline. There is deliberately no `0 0 0 1px` layer
-     here: a hard accent ring is a colored border, and a colored border is the
-     one thing this token must not be. Two blurred layers — a tight halo that
-     hugs the element and a wider cast beneath it — so the accent reads as light
-     coming off the element rather than as an edge drawn around it.
-
-     `color-mix` resolves the *live* accent, so this single formula is phosphor
-     green in Ink and cerulean in Paper with no second definition. */
-  --shadow-accent:
-    0 2px 12px -2px color-mix(in oklab, var(--accent) 55%, transparent),
-    0 10px 36px -10px color-mix(in oklab, var(--accent) 38%, transparent);
-
-  /* The alert equivalent, for a panel whose state is genuinely wrong. Same
-     shape, same reasoning — a glow, never a ring. */
-  --shadow-alert:
-    0 2px 12px -2px color-mix(in oklab, var(--accent-alert) 50%, transparent),
-    0 10px 36px -10px color-mix(in oklab, var(--accent-alert) 34%, transparent);
 }
 
 /* ---- composer widths -> @max-composer-fold/composer, @max-composer-tight/composer ----

@@ -221,7 +221,7 @@ export function Select(props: SelectProps): JSX.Element {
               }
             >
               <Text
-                variant={props.size === "sm" ? "label" : "body"}
+                variant="label"
                 tone={selectedLabel() ? "bright" : "dim"}
                 class="min-w-0 flex-1 truncate"
               >
@@ -275,7 +275,7 @@ export function Select(props: SelectProps): JSX.Element {
                     >
                       <Swatch class={opt.swatch ?? "bg-mark"} />
                       <Text
-                        variant="body"
+                        variant="label"
                         tone={opt.value === props.value ? "bright" : "default"}
                         class="whitespace-nowrap"
                       >
@@ -331,7 +331,7 @@ export function Select(props: SelectProps): JSX.Element {
                           trigger above still truncates, because that one *is* bounded
                           by the field. */}
                         <Text
-                          variant="body"
+                          variant="label"
                           tone={
                             opt.value === props.value ? "bright" : "default"
                           }
@@ -343,9 +343,7 @@ export function Select(props: SelectProps): JSX.Element {
                       {/* The description wraps where the label doesn't: it is a
                         sentence, and letting it set the panel's width would stretch
                         every menu to its longest one. Indented to sit under the
-                        label — past the check, and the swatch when there is one.
-                        The micro step in the sans face rather than `Text`'s mono
-                        `micro`: it is fine print, but it is still a sentence. */}
+                        label — past the check, and the swatch when there is one. */}
                       <Show when={opt.description}>
                         <span
                           class={cx(

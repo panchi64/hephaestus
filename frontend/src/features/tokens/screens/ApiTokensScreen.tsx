@@ -113,7 +113,7 @@ export function ApiTokensScreen(): JSX.Element {
                         <StatusFlag status="nominal">Key set</StatusFlag>
                       </Show>
                     </Row>
-                    <Text variant="micro" tone="dim">
+                    <Text variant="caption" tone="dim">
                       {credential.purpose}
                     </Text>
                   </Stack>
@@ -162,7 +162,7 @@ export function ApiTokensScreen(): JSX.Element {
         class="max-w-lg"
       >
         <Stack gap={3}>
-          <Text variant="micro" tone="dim">
+          <Text variant="caption" tone="dim">
             {editing()?.purpose}
           </Text>
           <SavingFields saving={saves.saving()}>

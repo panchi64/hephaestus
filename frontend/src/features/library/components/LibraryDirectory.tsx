@@ -191,7 +191,7 @@ export function LibraryDirectory<T extends LibraryEntry>(
                 <section>
                   <div class="flex items-baseline gap-3 px-3 pt-4 pb-1">
                     <Text variant="plate">{group().label}</Text>
-                    <Text variant="micro" tone="dim" class="truncate">
+                    <Text variant="caption" tone="dim" class="truncate">
                       {group().note}
                     </Text>
                   </div>

@@ -273,7 +273,7 @@ export function Combobox(props: ComboboxProps): JSX.Element {
                         : undefined
                     }
                     placeholder={props.searchPlaceholder ?? "Search…"}
-                    class="h-7 w-full bg-raised pl-8 pr-2 font-sans text-body text-bright placeholder:text-dim outline-none transition-colors"
+                    class="h-7 w-full bg-raised pl-8 pr-2 font-mono text-code text-bright placeholder:text-dim outline-none"
                   />
                 </div>
               </div>
@@ -342,7 +342,7 @@ export function Combobox(props: ComboboxProps): JSX.Element {
                               )}
                             />
                             <Text
-                              variant="body"
+                              variant="label"
                               tone={
                                 opt.value === props.value ? "bright" : "default"
                               }

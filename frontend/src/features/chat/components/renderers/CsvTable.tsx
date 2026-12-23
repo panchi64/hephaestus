@@ -144,7 +144,7 @@ function CsvView(props: RendererProps & { text: string }): JSX.Element {
     <div class="flex h-full min-h-0 flex-col">
       <Show when={truncated()}>
         <div class="flex shrink-0 items-center justify-between gap-2 px-2 py-1.5">
-          <Text variant="micro" tone="warn">
+          <Text variant="caption" tone="warn">
             {`Showing the first ${exactCount(ROW_CAP)} of ${exactCount(sortedBody().length)} rows. Download for the full file.`}
           </Text>
           <Button

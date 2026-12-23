@@ -32,7 +32,7 @@ function EventLine(props: {
         {(tone) => <CalendarMark tone={tone()} class="max-md:hidden" />}
       </Show>
       <span class="flex min-w-0 flex-col">
-        <Text variant="label" tone="bright" class="truncate">
+        <Text variant="name" tone="bright" class="truncate">
           {props.event.title}
         </Text>
         <Show when={time()}>

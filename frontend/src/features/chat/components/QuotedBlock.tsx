@@ -14,7 +14,7 @@ export function QuotedBlock(props: {
 }): JSX.Element {
   return (
     <Stack gap={1} class="border-line border-l pl-2">
-      <Text variant="micro" tone="dim" class="break-words">
+      <Text variant="caption" tone="dim" class="break-words">
         {props.from ? `Quoted from ${props.from}` : "Quoted from tool output"},
         not written by you or Talos
       </Text>

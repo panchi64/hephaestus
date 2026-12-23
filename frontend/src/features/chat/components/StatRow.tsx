@@ -40,7 +40,7 @@ export function StatRow(props: {
           </Text>
         </Show>
       </div>
-      <Text variant="micro" tone="dim">
+      <Text variant="caption" tone="dim">
         {props.hint}
       </Text>
       <Show when={control()}>

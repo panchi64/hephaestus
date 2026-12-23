@@ -281,7 +281,7 @@ export function RagConfigScreen(): JSX.Element {
                       : "Never indexed"}
                   </Text>
                   <Show when={source.errorHint}>
-                    <Text variant="micro" tone="alert">
+                    <Text variant="caption" tone="alert">
                       {source.errorHint!}
                     </Text>
                   </Show>

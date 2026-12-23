@@ -10,7 +10,7 @@ export function AutoReason(props: { reason: string | undefined }): JSX.Element {
   return (
     <Show when={props.reason}>
       {(reason) => (
-        <Text variant="micro" tone="dim" class="break-words">
+        <Text variant="caption" tone="dim" class="break-words">
           Auto asked because {reason()}.
         </Text>
       )}
@@ -33,7 +33,7 @@ export function ApprovalCautions(props: { cautions: Cautions }): JSX.Element {
             <Text variant="meta" tone="warn" class="shrink-0">
               {line.label}
             </Text>
-            <Text variant="micro" tone="dim" class="min-w-0 break-words">
+            <Text variant="caption" tone="dim" class="min-w-0 break-words">
               {line.reason}
             </Text>
           </Row>

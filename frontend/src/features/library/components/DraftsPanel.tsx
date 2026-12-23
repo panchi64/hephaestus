@@ -109,7 +109,7 @@ export function DraftsPanel<T extends DraftRow>(
                 <Text variant="body" tone="bright" class="block truncate">
                   {draft.name}
                 </Text>
-                <Text variant="label" tone="dim" class="block truncate">
+                <Text variant="caption" tone="dim" class="block truncate">
                   {draft.description ?? draft.problem}
                 </Text>
               </span>

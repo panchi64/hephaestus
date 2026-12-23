@@ -220,7 +220,7 @@ export function PluginWindow(props: {
         >
           <Match when={strayed()}>
             <div class="flex flex-col items-start gap-2 p-3">
-              <Text variant="micro" tone="dim">
+              <Text variant="caption" tone="dim">
                 This window's page tried to leave the plugin, so it was stopped.
               </Text>
               <Button size="sm" onClick={reload}>

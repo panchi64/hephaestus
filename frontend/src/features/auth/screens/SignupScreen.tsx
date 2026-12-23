@@ -54,7 +54,7 @@ export function SignupScreen(): JSX.Element {
           <StatusFlag status="info" dot>
             First-run setup
           </StatusFlag>
-          <Text variant="micro" tone="dim">
+          <Text variant="caption" tone="dim">
             Choose the operator password. It derives the encryption key for all
             stored data and is never recoverable, so store it safely.
           </Text>

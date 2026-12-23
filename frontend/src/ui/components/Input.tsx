@@ -6,7 +6,7 @@ import { Icon } from "../primitives/Icon";
 import { type IconName } from "../icons/registry";
 
 export interface InputProps extends JSX.InputHTMLAttributes<HTMLInputElement> {
-  /** Uppercase field label rendered above the control. */
+  /** Field label rendered above the control. */
   label?: string;
   /** Alert/validation state. */
   invalid?: boolean;
@@ -19,11 +19,7 @@ export interface InputProps extends JSX.InputHTMLAttributes<HTMLInputElement> {
 }
 
 const fieldClass =
-  /* A field the operator types into is the interface's, so it is sans (§2) —
-     the old mono made every form read as a terminal prompt. The resting look is
-     a filled surface with a hairline; focus is the neutral ring from theme.css,
-     which sits outside the box and so shifts nothing. */
-  "w-full bg-raised border px-3 h-8 text-body font-sans text-bright placeholder:text-dim outline-none transition-colors disabled:opacity-40 disabled:cursor-not-allowed";
+  "w-full bg-raised border px-3 h-8 text-code font-mono text-bright placeholder:text-dim outline-none disabled:opacity-40 disabled:cursor-not-allowed";
 
 /** Single-line text control. */
 export function Input(props: InputProps): JSX.Element {

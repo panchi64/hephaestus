@@ -189,7 +189,7 @@ export function FilesSurface(props: {
                   // pointing out of the tree and the containment check refuses to open it.
                   // Said in a sentence rather than left as a spinner.
                   <div class="px-3 py-2">
-                    <Text variant="micro" tone="dim">
+                    <Text variant="caption" tone="dim">
                       This file is in the listing but cannot be opened from
                       here.
                     </Text>
@@ -208,7 +208,7 @@ export function FilesSurface(props: {
                     viewer showing the first part of a file has to repeat that, or it
                     reads as the whole file. */}
                 <div class="px-3 py-2">
-                  <Text variant="micro" tone="dim">
+                  <Text variant="caption" tone="dim">
                     This file is longer than the viewer will load.
                   </Text>
                 </div>

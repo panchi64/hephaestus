@@ -265,7 +265,7 @@ export function SubagentDetail(props: {
             onSend={send}
           />
         </div>
-        <Text variant="micro" tone="dim" class="block px-3 pb-2">
+        <Text variant="caption" tone="dim" class="block px-3 pb-2">
           {parent()} hears only what {subagentShortName(agent())} reports.
         </Text>
       </div>

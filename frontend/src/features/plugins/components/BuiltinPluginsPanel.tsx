@@ -50,7 +50,7 @@ export function BuiltinPluginsPanel(): JSX.Element {
                 <li class="flex items-start justify-between gap-4 py-3">
                   <div class="flex min-w-0 flex-col gap-1">
                     <Text variant="label">{plugin.title}</Text>
-                    <Text variant="micro" tone="dim">
+                    <Text variant="caption" tone="dim">
                       {plugin.description}
                     </Text>
                     <Show when={contributionSummary(plugin)}>

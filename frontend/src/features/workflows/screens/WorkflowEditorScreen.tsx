@@ -235,7 +235,7 @@ function WorkflowEditor(props: {
           aside={toolsPanel}
         >
           <Stack gap={2} class="h-full">
-            <Text variant="micro" tone="dim">
+            <Text variant="caption" tone="dim">
               This goes in front of the model for the turn it is invoked on, and
               is not kept in the thread afterwards, so editing it changes what
               the next invocation does rather than rewriting history.

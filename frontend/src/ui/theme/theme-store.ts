@@ -16,13 +16,6 @@ export const THEME_STORAGE_KEY = "hephaestus:theme";
 export const DEFAULT_THEME: ThemeMode = "phosphor";
 export const DEFAULT_PREFERENCE: ThemePreference = "phosphor";
 
-/** The order the toggle cycles through on each click. */
-export const THEME_CYCLE: readonly ThemePreference[] = [
-  "phosphor",
-  "paper",
-  "system",
-];
-
 function readStored(): ThemePreference {
   if (isServer || typeof localStorage === "undefined")
     return DEFAULT_PREFERENCE;
@@ -70,13 +63,6 @@ export function setTheme(pref: ThemePreference): void {
     localStorage.setItem(THEME_STORAGE_KEY, pref);
   }
   applyTheme(pref);
-}
-
-/** Step to the next preference in the cycle. */
-export function toggleTheme(): void {
-  const next =
-    THEME_CYCLE[(THEME_CYCLE.indexOf(preference()) + 1) % THEME_CYCLE.length];
-  setTheme(next);
 }
 
 export { preference };

@@ -78,7 +78,7 @@ export function QuestionAnswerCard(props: {
                 {ordinal(index())}
               </Text>
               <Stack gap={1} class="min-w-0 flex-1">
-                <Text variant="label" tone="dim" class="break-words">
+                <Text variant="name" tone="dim" class="break-words">
                   {answer.question}
                 </Text>
                 {/* The choice reads `bright` at the reading scale, because it is the

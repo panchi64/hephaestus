@@ -102,7 +102,7 @@ export function ViewLiveContent(props: {
         <Show when={unreachable()}>
           {(t) => (
             <div class="shrink-0 px-2 py-1">
-              <Text variant="micro" tone="dim">
+              <Text variant="caption" tone="dim">
                 Couldn't reach the live preview. Last checked {t()}
               </Text>
             </div>

@@ -149,7 +149,7 @@ export function OverviewTab(props: {
             </Show>
 
             <Show when={props.turnsFailed}>
-              <Text variant="micro" tone="alert">
+              <Text variant="caption" tone="alert">
                 Couldn't load the cost per turn. The Turns tab says why.
               </Text>
             </Show>

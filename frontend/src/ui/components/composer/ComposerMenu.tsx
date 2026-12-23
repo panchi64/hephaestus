@@ -132,7 +132,7 @@ export function ComposerMenu(props: ComposerMenuProps): JSX.Element {
                         )}
                       >
                         <Text
-                          variant="body"
+                          variant="label"
                           tone={
                             item.id === props.activeId ? "bright" : "default"
                           }

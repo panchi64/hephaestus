@@ -104,7 +104,7 @@ export function Segmented<T extends string>(
                 // height is pinned to the 32px `md` control step rather than
                 // left to fall out of the padding, so the edge grows inward and
                 // the row does not gain 2px for wearing it (§4).
-                "flex h-8 items-center justify-center gap-1.5 border px-3 text-body font-sans whitespace-nowrap transition-colors",
+                "flex h-8 items-center justify-center gap-1.5 border px-3 text-label font-mono whitespace-nowrap",
                 // Focus is neutral and carried by a shadow, so it shifts no
                 // layout and never competes with the accent (§10.8).
                 "outline-none focus-visible:shadow-focus",

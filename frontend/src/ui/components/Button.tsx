@@ -80,15 +80,12 @@ const variantClass: Record<ButtonVariant, string> = {
  *  over cascade order. */
 const GHOST_ACTIVE_CLASS = "bg-raised text-bright hover:text-bright";
 
-/* Sans, sentence case (§2): a button label is the interface speaking. The composer's
-   commit keys are the machine's, and are `.heph-send`, not a size here.
-
-   The type family lives here, not in the shared base: two `font-*` utilities on one
+/* The type family lives here, not in the shared base: two `font-*` utilities on one
    node resolve by stylesheet order, not by which was meant. */
 const sizeClass: Record<ButtonSize, string> = {
-  sm: "h-6 px-2 gap-1 text-label font-sans font-medium",
-  md: "h-8 px-3 gap-2 text-body font-sans font-medium",
-  lg: "h-10 px-4 gap-2 text-body font-sans font-medium",
+  sm: "h-6 px-2 gap-1 text-label font-mono font-medium",
+  md: "h-8 px-3 gap-2 text-label font-mono font-medium",
+  lg: "h-10 px-4 gap-2 text-body font-mono font-medium",
 };
 
 // Icons scale with the button so a larger control reads as larger, not padded.

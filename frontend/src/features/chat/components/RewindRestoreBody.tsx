@@ -38,7 +38,7 @@ export function RewindRestoreBody(props: {
                   </Text>
                 </div>
                 <Show when={row.mark.note}>
-                  <Text variant="micro" tone="dim" class="break-words">
+                  <Text variant="caption" tone="dim" class="break-words">
                     {row.mark.note}
                   </Text>
                 </Show>

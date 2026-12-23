@@ -475,7 +475,7 @@ export function BrowserSurface(props: {
           }}
         />
         <Show when={shown()?.title}>
-          <Text variant="label" tone="dim" class="truncate">
+          <Text variant="name" tone="dim" class="truncate">
             {shown()?.title}
           </Text>
         </Show>

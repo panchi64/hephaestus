@@ -86,7 +86,7 @@ export function NewThreadPlate(props: NewThreadPlateProps): JSX.Element {
               <Text variant="code" tone="bright">
                 /{command.name}
               </Text>
-              <Text variant="label" tone="dim" class="truncate">
+              <Text variant="caption" tone="dim" class="truncate">
                 {command.description}
               </Text>
             </button>

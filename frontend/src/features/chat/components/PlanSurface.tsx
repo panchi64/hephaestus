@@ -54,7 +54,7 @@ export function PlanSurface(props: {
                   the gap between asking for changes and the next draft is a whole model
                   turn and silence over it reads as something having gone wrong. */}
               <Show when={plan.status === "revising"}>
-                <Text variant="micro" tone="dim">
+                <Text variant="caption" tone="dim">
                   {props.speaker} is writing the next draft. You will be asked
                   again when it is ready.
                 </Text>

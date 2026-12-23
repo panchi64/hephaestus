@@ -430,7 +430,7 @@ export function DiffSurface(props: {
             >
               Discard
             </Button>
-            <Text variant="micro" tone="dim">
+            <Text variant="caption" tone="dim">
               Only Merge writes to your own copy of the project.
             </Text>
           </div>
