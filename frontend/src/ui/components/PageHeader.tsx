@@ -11,13 +11,16 @@ export interface HeaderReadout {
 }
 
 /** A header's readouts, split by hairlines. The caller leaves out a figure that is zero. */
-export function HeaderReadouts(props: { items: HeaderReadout[] }): JSX.Element {
+export function HeaderReadouts(props: {
+  items: HeaderReadout[];
+  class?: string;
+}): JSX.Element {
   return (
     <Show when={props.items.length}>
-      <dl class="flex min-w-0 items-center">
+      <dl class={cx("flex min-w-0 items-center", props.class)}>
         <For each={props.items}>
           {(item) => (
-            <div class="flex min-w-0 items-baseline gap-2 border-l border-line-strong px-3">
+            <div class="flex min-w-0 items-baseline gap-2 border-line-strong px-3 max-md:not-first:border-l md:border-l">
               <Text as="dt" variant="plate" tone="dim" class="shrink-0">
                 {item.label}
               </Text>
@@ -56,15 +59,21 @@ export function PageHeader(props: PageHeaderProps): JSX.Element {
   return (
     <header
       class={cx(
-        "flex min-h-strip shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-line-strong px-6 py-1",
+        "flex shrink-0 flex-wrap items-center gap-x-4 border-b border-line-strong px-6",
         props.class,
       )}
     >
-      <Text as="h1" variant="title" tone="bright" class="truncate">
-        {props.title}
-      </Text>
-      {status()}
-      <HeaderReadouts items={props.readouts ?? []} />
+      {/* The first line is the strip, less its rule; readouts drop below it when narrow. */}
+      <div class="flex h-[calc(var(--strip-h)-1px)] min-w-0 items-center gap-4">
+        <Text as="h1" variant="title" tone="bright" class="truncate">
+          {props.title}
+        </Text>
+        {status()}
+      </div>
+      <HeaderReadouts
+        items={props.readouts ?? []}
+        class="max-md:order-last max-md:-ml-3 max-md:basis-full max-md:pb-3"
+      />
       <Show when={actions()}>
         <div class="ml-auto flex items-center gap-2">{actions()}</div>
       </Show>
