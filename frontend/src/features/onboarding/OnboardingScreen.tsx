@@ -204,7 +204,7 @@ export function OnboardingScreen(): JSX.Element {
           contentClass="flex flex-col gap-4 p-6 max-md:p-3"
         >
           {/* The step list is hidden at this width, so the position is shown here. */}
-          <Text variant="micro" tone="dim" class="font-mono md:hidden">
+          <Text variant="micro" tone="dim" class="md:hidden">
             {stepCounter(step() ?? "endpoint")}
           </Text>
           <TalosBriefing text={briefing()} />

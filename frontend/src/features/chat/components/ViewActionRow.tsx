@@ -152,7 +152,7 @@ export function ViewActionRow(props: {
         <Menu
           items={menuItems()}
           trigger={
-            <span class="inline-flex h-6 items-center px-2 text-label text-dim transition-colors hover:text-bright">
+            <span class="inline-flex h-6 items-center px-2 text-dim transition-colors hover:text-bright">
               <Icon name="more" size={14} />
               <span class="sr-only">View actions</span>
             </span>

@@ -220,7 +220,7 @@ function JsonView(props: RendererProps & { text: string }): JSX.Element {
         when={parsed().ok}
         fallback={
           <>
-            <Text variant="micro" tone="warn">
+            <Text variant="caption" tone="warn">
               Invalid JSON — showing raw text
             </Text>
             <pre

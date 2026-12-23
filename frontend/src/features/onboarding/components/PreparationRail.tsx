@@ -38,7 +38,7 @@ export function PreparationRail(props: {
         <StatusBar
           variant="recede"
           start={
-            <Text variant="micro" tone="dim" class="flex-1 px-3 font-mono">
+            <Text variant="micro" tone="dim" class="flex-1 px-3">
               {stepCounter(props.current)}
             </Text>
           }

@@ -23,7 +23,10 @@ export function RailFrame(props: {
       class="heph-rail heph-rail-glass flex h-full min-h-0 flex-col"
       data-collapsed={props.collapsed ? "" : undefined}
     >
-      <div class="sticky top-0 z-30 flex h-strip shrink-0 items-center border-b border-line-strong">
+      <div
+        data-strip=""
+        class="sticky top-0 z-30 flex h-strip shrink-0 items-center border-b border-line-strong"
+      >
         <Show when={!props.collapsed}>
           <Show
             when={props.brandHref}

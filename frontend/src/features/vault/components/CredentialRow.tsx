@@ -51,7 +51,7 @@ export function CredentialRow(props: {
       </Stack>
       <Row gap={2} align="center" class="shrink-0">
         <div class="flex items-center gap-2 bg-raised px-2 py-1">
-          <Text variant="micro" tone="dim" class="font-mono">
+          <Text variant="micro" tone="dim">
             ••••••••
           </Text>
           <Tooltip label="Copy password">

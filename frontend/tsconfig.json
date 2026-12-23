@@ -5,6 +5,8 @@
     "jsx": "preserve",
     "jsxImportSource": "@solidjs/web",
     "noEmit": true,
+    // Node runs the lint rules, and resolves an import only with its extension.
+    "allowImportingTsExtensions": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     // mermaid's types import an uninstalled `type-fest`. src/ is still fully checked.

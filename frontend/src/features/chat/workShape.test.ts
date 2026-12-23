@@ -126,6 +126,17 @@ describe("workShape reports the run's last step", () => {
     });
   });
 
+  test("a failure is marked on the step the run ended on, and nowhere else", () => {
+    const failed = tool("a", "mail_send", "to Dana", "error");
+    expect(shape([failed]).latest?.failed).toBe(true);
+    expect(shape([host("a", "error")]).latest?.failed).toBe(true);
+    expect(shape([failed, tool("b", "mail_send")]).latest?.failed).toBe(
+      undefined,
+    );
+    expect(shape([failed, think("b")]).latest?.failed).toBe(undefined);
+    expect(shape([host("a", "denied")]).latest?.failed).toBe(undefined);
+  });
+
   test("a kind with no step of its own is scanned past, not led with", () => {
     // A View chip is the live case: it stopped folding when the run floor dropped to
     // one (`isCollapsible`), so it has no arm in `stepOf` any more. The scan must

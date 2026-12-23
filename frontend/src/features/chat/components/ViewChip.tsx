@@ -79,7 +79,7 @@ export function ViewChip(props: {
         </Text>
       </Show>
       <Show when={props.isNew}>
-        <Text variant="micro" tone="dim" class="tracking-label">
+        <Text variant="meta" tone="dim">
           New
         </Text>
       </Show>

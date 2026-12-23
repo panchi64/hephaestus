@@ -171,7 +171,7 @@ function Terminal(props: {
         <Show
           when={!decidedPending()}
           fallback={
-            <Text variant="micro" tone="dim">
+            <Text variant="caption" tone="dim">
               {props.decided ? "Approved" : "Denied"}.{" "}
               {props.held ? "Decide the others to go on." : "Sending…"}
             </Text>

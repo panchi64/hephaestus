@@ -27,7 +27,7 @@ export function CompactionTurn(props: { message: ChatMessage }): JSX.Element {
             dense
             flush
             label="Compacting context"
-            meta={<Frames class="text-micro text-info shrink-0" />}
+            meta={<Frames class="shrink-0 text-info" />}
           >
             <div class="divide-line divide-y">
               <Row legend="Compacting">

@@ -15,7 +15,7 @@ type Report = (node: TSESTree.Node, text: string) => void;
 
 /** Reports each string `node` can evaluate to. A call's arguments count only as sentences,
  *  since a lone word there may be an id. */
-function readText(
+export function readText(
   node: TSESTree.Node | null,
   report: Report,
   inCall = false,

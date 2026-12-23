@@ -336,13 +336,15 @@ function UserTurn(props: {
         {/* In the left margin: a shrink-to-fit block has no room for it. */}
         <time
           class={cx(
-            "pointer-events-none absolute top-2.5 right-full mr-2 font-mono text-[10px] leading-none whitespace-nowrap text-dim max-sm:hidden",
+            "pointer-events-none absolute top-2 right-full mr-2 whitespace-nowrap max-sm:hidden",
             TURN_REVEAL_CLASS,
             "group-focus-within:opacity-100",
           )}
           datetime={m().createdAt}
         >
-          {longTimestamp(m().createdAt)}
+          <Text variant="micro" tone="dim">
+            {longTimestamp(m().createdAt)}
+          </Text>
         </time>
         <Show when={!editing()}>
           <div class="absolute right-full bottom-0 mr-2">

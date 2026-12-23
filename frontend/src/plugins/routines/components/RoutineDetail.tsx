@@ -93,7 +93,7 @@ export function RoutineDetail(props: { task: ScheduledTask }): JSX.Element {
               </Text>
               <For each={props.task.upcoming}>
                 {(at) => (
-                  <Text variant="micro" tone="dim" class="font-mono">
+                  <Text variant="micro" tone="dim">
                     {dateTime(at)}
                   </Text>
                 )}
@@ -121,7 +121,7 @@ export function RoutineDetail(props: { task: ScheduledTask }): JSX.Element {
                 Webhook URL
               </Text>
               <Row gap={2} align="center" class="flex-wrap">
-                <Text variant="micro" tone="dim" class="break-all font-mono">
+                <Text variant="micro" tone="dim" class="break-all">
                   {props.task.webhookUrl ?? "—"}
                 </Text>
                 <Show when={props.task.webhookUrl}>

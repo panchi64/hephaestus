@@ -128,17 +128,22 @@ export function SubagentDetail(props: {
               aria-current={each().id === agent().id ? "true" : undefined}
               onClick={() => props.onSelect(each().id)}
               class={cx(
-                "flex shrink-0 items-center gap-1.5 px-2 py-1 font-mono text-micro",
+                "flex shrink-0 items-center gap-1.5 px-2 py-1",
                 each().id === agent().id
-                  ? "heph-selected-edge-b bg-raised text-bright"
-                  : "text-dim hover:bg-raised hover:text-text",
+                  ? "heph-selected-edge-b bg-raised"
+                  : "hover:bg-raised",
               )}
             >
               <span
                 aria-hidden="true"
                 class={cx("size-2 shrink-0", stateSpec(each()).glyph)}
               />
-              {subagentShortName(each())}
+              <Text
+                variant="micro"
+                tone={each().id === agent().id ? "bright" : "dim"}
+              >
+                {subagentShortName(each())}
+              </Text>
             </button>
           )}
         </For>

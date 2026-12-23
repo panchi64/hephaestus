@@ -88,7 +88,7 @@ export function ViewTimelineRail(props: {
                     </Text>
                   </Show>
                   <Show when={item.isLatest && props.followingLatest}>
-                    <Text variant="micro" tone="dim" class="tracking-label">
+                    <Text variant="meta" tone="dim">
                       Latest
                     </Text>
                   </Show>

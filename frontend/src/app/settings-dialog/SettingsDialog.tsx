@@ -36,7 +36,10 @@ export function SettingsDialog(): JSX.Element {
         </Show>
 
         <div class="flex min-h-0 min-w-0 flex-1 flex-col">
-          <header class="flex min-h-strip shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-line-strong px-5 py-1">
+          <header
+            data-strip=""
+            class="flex min-h-strip shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-line-strong px-5 py-1"
+          >
             <Show when={narrow() && !route.listing()}>
               <Button
                 variant="ghost"

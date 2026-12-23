@@ -37,7 +37,7 @@ export function SettingRow(props: SettingRowProps): JSX.Element {
   return (
     <div class={cx("px-3 py-3", props.class)}>
       <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <div class="flex min-w-0 flex-1 basis-60 flex-col gap-1">
+        <div class="flex min-w-0 flex-1 basis-40 flex-col gap-1">
           <div class="flex flex-wrap items-center gap-2">
             <Text variant="label" tone="bright" class="break-words">
               {props.label}

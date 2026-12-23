@@ -16,6 +16,12 @@ const CLOSE =
 const UNLESS_HERE = ":not(:has(CallExpression[callee.property.name='here']))";
 const AFTER_AWAIT = "BlockStatement > :has(AwaitExpression) ~";
 
+/** A class in a `class` attribute, whole, with or without variants (`md:`). */
+const classNamed = (name: string): string => {
+  const re = `/(^|[ :])(${name})( |$)/`;
+  return `JSXAttribute[name.name='class'] :matches(Literal[value=${re}], TemplateElement[value.raw=${re}])`;
+};
+
 export const BANS: Ban[] = [
   {
     // Reading the zone's name off `resolvedOptions()` formats nothing.
@@ -189,6 +195,37 @@ export const BANS: Ban[] = [
     word: /\b(un)?fold(s|ed|ing)?\b/i,
     message:
       'Say "compact" for a thread\'s context, or "collapse" for the rail.',
+  },
+  {
+    selector: classNamed(
+      "font-(mono|sans)|text-(title|label|micro|plate|meta|code|caption|body|prose|readout|display|xs|sm|base|lg|xl|\\[\\d)[^ ]*|uppercase|tracking-[^ ]+",
+    ),
+    message:
+      "Type is set by `Text`'s `variant` from `~/ui`: its family, size, caps and tracking.",
+    allow: {
+      "src/ui/**": "Where the type scale is written.",
+      "src/routes/bench.tsx": "A profiling page with its own overlay.",
+      "src/features/chat/components/ComposerHeaderStatus.tsx":
+        "The composer's plate sets the type; its buttons only restore the caps a button drops.",
+    },
+  },
+  {
+    selector: classNamed("rounded(-[^ ]+)?|shadow-[^ ]+"),
+    message:
+      "Everything is square and flat. Set state with a panel's `state` or a surface, and use an overlay from `~/ui` for what floats.",
+    allow: {
+      "src/ui/**": "Focus rings and the overlays.",
+      "src/app/AppShell.tsx": "The rail floats over a narrow page.",
+      "src/app/plugin-windows/PluginWindow.tsx": "The window floats.",
+    },
+  },
+  {
+    selector:
+      "JSXOpeningElement[name.name=/^(Page|SettingsPageHeader)$/] > JSXAttribute[name.name='actions'] JSXOpeningElement[name.name='Button'] > JSXAttribute[name.name='size']",
+    message: "A header's buttons are all one size, the default. Drop `size`.",
+  },
+  {
+    rule: "hephaestus/voice",
   },
   {
     rule: "solid/no-innerhtml",

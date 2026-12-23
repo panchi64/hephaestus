@@ -1,6 +1,6 @@
 import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Icon, Popover, StatusCell } from "~/ui";
+import { Icon, Popover, StatusCell, Text } from "~/ui";
 import { useNotifications } from "~/lib/stores/notifications";
 import { NotificationPanel } from "./NotificationPanel";
 import { useNotificationLock } from "./useNotificationLock";
@@ -35,9 +35,13 @@ export function NotificationBell(): JSX.Element {
         >
           <Icon name="bell" size={16} />
           <Show when={notifications.unreadCount > 0}>
-            <span class="flex h-4 min-w-4 items-center justify-center bg-bright px-0.5 font-mono text-micro font-bold text-bg">
+            <Text
+              variant="micro"
+              tone="inverse"
+              class="flex h-4 min-w-4 items-center justify-center bg-bright px-0.5 font-bold"
+            >
               {badge()}
-            </span>
+            </Text>
           </Show>
         </StatusCell>
       )}

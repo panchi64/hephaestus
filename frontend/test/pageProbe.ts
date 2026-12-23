@@ -7,7 +7,9 @@ export interface Finding {
     | "reason left out"
     | "sideways scroll"
     | "overlap"
-    | "current row out of view";
+    | "current row out of view"
+    | "strips out of line"
+    | "two primary buttons";
   detail: string;
 }
 
@@ -71,6 +73,34 @@ export function failedReads(region: string, reason: string): Finding[] {
         detail: el.innerText.trim().replaceAll(/\s+/g, " "),
       })),
   ];
+}
+
+/** What breaks the console's layout: top strips (`data-strip`) of the columns around
+ *  `region` whose rules don't meet, and more than one primary button in `region`. Below
+ *  768px columns take turns and a strip may wrap, so only the buttons are counted. */
+export function brokenConsole(region: string): Finding[] {
+  const root = document.querySelector<HTMLElement>(region);
+  if (!root) return [];
+  const found: Finding[] = [];
+  const dialog = root.closest("[role=dialog]");
+  const strips = [...document.querySelectorAll<HTMLElement>("[data-strip]")]
+    .filter((el) => el.closest("[role=dialog]") === dialog)
+    .filter((el) => el.checkVisibility())
+    .map((el) => Math.round(el.getBoundingClientRect().bottom * 2) / 2);
+  if (window.innerWidth >= 768 && new Set(strips).size > 1)
+    found.push({
+      check: "strips out of line",
+      detail: `they end at ${strips.join(", ")}px`,
+    });
+  const primary = [
+    ...root.querySelectorAll<HTMLElement>("[data-primary]"),
+  ].filter((el) => el.checkVisibility());
+  if (primary.length > 1)
+    found.push({
+      check: "two primary buttons",
+      detail: primary.map((el) => el.innerText.trim()).join(", "),
+    });
+  return found;
 }
 
 /**

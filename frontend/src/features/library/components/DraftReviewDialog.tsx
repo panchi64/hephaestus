@@ -54,9 +54,13 @@ export function DraftReviewDialog(props: {
               </Text>
             </Show>
             <Show when={review().body.trim()}>
-              <pre class="scrollbar-thin max-h-72 overflow-auto bg-bg p-3 font-mono text-xs whitespace-pre-wrap">
+              <Text
+                as="pre"
+                variant="code"
+                class="scrollbar-thin max-h-72 overflow-auto bg-bg p-3 whitespace-pre-wrap"
+              >
                 {review().body}
-              </pre>
+              </Text>
             </Show>
             <div class="flex justify-end gap-2">
               <Button variant="ghost" onClick={props.onClose}>

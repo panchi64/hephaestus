@@ -15,6 +15,7 @@ import {
   READS_NOTHING,
 } from "../../test/knownFailures";
 import {
+  brokenConsole,
   brokenLayout,
   failedReads,
   inPage,
@@ -174,6 +175,7 @@ test("every page opens, reports a failed read and fits the window", async () => 
         await holdStill(page, at);
       }
       await note(page, () => inPage(view, brokenLayout, page.region), at);
+      await note(page, () => inPage(view, brokenConsole, page.region), at);
     }
     const reported = await view.evaluate<{ code: string; stack: string }[]>(
       "globalThis.__SOLID_DIAGNOSTIC_STACKS__",

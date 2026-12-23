@@ -264,11 +264,7 @@ function RecencySection(props: {
 }): JSX.Element {
   return (
     <>
-      <ListGroupHeader
-        variant="plate"
-        label={props.group.label}
-        count={props.group.sessions.length}
-      />
+      <ListGroupHeader variant="plate" label={props.group.label} />
       <SessionRows
         nesting={props.group.nesting}
         currentId={props.currentId}

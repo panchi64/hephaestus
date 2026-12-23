@@ -82,9 +82,10 @@ export function ProjectSwitcher(): JSX.Element {
           trigger={
             <span
               aria-label={`Project filter: ${label()}`}
-              class="flex min-w-0 items-center gap-1 font-mono text-meta text-dim hover:text-text"
+              class="flex min-w-0 items-center gap-1 text-dim hover:text-text"
             >
               <Icon name="filter" size={16} class="heph-rail-narrow" />
+              {/* The plate's own mono, at its count's size. */}
               <span class="heph-rail-wide min-w-0 truncate">{label()}</span>
               <Icon name="chevron-down" size={12} class="heph-rail-wide" />
             </span>

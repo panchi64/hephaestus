@@ -103,7 +103,7 @@ export function ReadyStep(props: {
               <Text
                 variant="micro"
                 tone="bright"
-                class="ml-auto min-w-0 truncate text-right font-mono uppercase"
+                class="ml-auto min-w-0 truncate text-right"
               >
                 {row.value}
               </Text>

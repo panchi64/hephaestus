@@ -21,6 +21,8 @@ export interface WorkStep {
   detail?: string;
   /** The handle of the sub-agent it was about, named in place of `detail`. */
   agent?: string;
+  /** It ended in an error. */
+  failed?: true;
 }
 
 export interface WorkShape {
@@ -33,6 +35,9 @@ export interface WorkShape {
   steps: number;
 }
 
+const failure = (failed: boolean): Pick<WorkStep, "failed"> =>
+  failed ? { failed: true } : {};
+
 /** One block as a step, or `undefined` for a kind that is not work the log reports. */
 function stepOf(block: AssistantBlock): WorkStep | undefined {
   switch (block.kind) {
@@ -41,12 +46,15 @@ function stepOf(block: AssistantBlock): WorkStep | undefined {
     case "tool": {
       const { icon, label } = toolEntry(block.tool.name);
       // Not the narration, which the header above it already leads with.
-      const { detail, agent } = block.tool;
-      return { icon, label, detail, agent };
+      const { detail, agent, status, denied, revised } = block.tool;
+      // The operator's own refusal is an error on the wire.
+      const failed = status === "error" && !denied && !revised;
+      return { icon, label, detail, agent, ...failure(failed) };
     }
     case "host_command": {
       const { icon, label } = toolEntry(block.command.name);
-      return { icon, label, detail: block.command.command };
+      const { command, phase } = block.command;
+      return { icon, label, detail: command, ...failure(phase === "error") };
     }
     case "context":
       return {
@@ -94,8 +102,8 @@ export function latestReason(groups: BlockGroup[]): string | undefined {
   return lastOf(groups, reasonOf)?.value;
 }
 
-/** The latest step and the fold's size. No failure count: ordinary failures are routine,
- *  and the fold keeps them quiet. */
+/** The latest step and the fold's size. No failure count: a failure the run went on from is
+ *  routine, and the fold keeps it quiet. One it ended on is marked, or it reads as done. */
 export function workShape(groups: BlockGroup[]): WorkShape {
   const last = lastOf(groups, stepOf);
   return last

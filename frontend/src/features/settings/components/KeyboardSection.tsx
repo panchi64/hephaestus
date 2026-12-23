@@ -30,9 +30,14 @@ export function KeyboardSection(): JSX.Element {
                   <Text variant="body" tone="default">
                     {shortcut.action}
                   </Text>
-                  <kbd class="shrink-0 border border-line-strong px-2 py-0.5 font-mono text-meta text-bright">
+                  <Text
+                    as="kbd"
+                    variant="micro"
+                    tone="bright"
+                    class="shrink-0 border border-line-strong px-2 py-0.5"
+                  >
                     {formatChord(shortcut.keys, mac)}
-                  </kbd>
+                  </Text>
                 </div>
               )}
             </For>

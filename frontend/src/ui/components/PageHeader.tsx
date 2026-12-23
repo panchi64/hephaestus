@@ -59,6 +59,7 @@ export function PageHeader(props: PageHeaderProps): JSX.Element {
   const actions = children(() => props.actions);
   return (
     <header
+      data-strip=""
       class={cx(
         "flex shrink-0 flex-wrap items-center gap-x-4 border-b border-line-strong px-6",
         props.class,

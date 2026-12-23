@@ -169,9 +169,11 @@ function Sources(props: { of: ReportSource[] }): JSX.Element {
               href={url()}
               target="_blank"
               rel="noopener noreferrer"
-              class="text-micro break-all text-dim underline hover:text-bright"
+              class="break-all underline"
             >
-              {source().title ?? url()}
+              <Text variant="caption" tone="dim" class="hover:text-bright">
+                {source().title ?? url()}
+              </Text>
             </a>
           )}
         </Show>

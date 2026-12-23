@@ -124,12 +124,14 @@ export function MonthGrid(props: {
                   <button
                     type="button"
                     aria-expanded={open() ? "true" : "false"}
-                    class="relative py-0.5 text-left whitespace-nowrap md:px-1 text-caption font-sans text-dim transition-colors hover:text-bright"
+                    class="relative py-0.5 text-left whitespace-nowrap hover:bg-raised md:px-1"
                     onClick={() => setExpanded(open() ? null : key)}
                   >
-                    {open()
-                      ? "Show less"
-                      : `${events().length - EVENTS_PER_DAY} more`}
+                    <Text variant="micro" tone="dim">
+                      {open()
+                        ? "Show less"
+                        : `${events().length - EVENTS_PER_DAY} more`}
+                    </Text>
                   </button>
                 </Show>
               </div>

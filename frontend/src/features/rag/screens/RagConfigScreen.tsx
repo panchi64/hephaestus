@@ -249,7 +249,7 @@ export function RagConfigScreen(): JSX.Element {
                   <StatusFlag status={INDEX_STATUS[source.status].flag}>
                     {INDEX_STATUS[source.status].label}
                   </StatusFlag>
-                  <Text variant="body" class="min-w-0 break-all font-mono">
+                  <Text variant="code" class="min-w-0 break-all">
                     {source.label}
                   </Text>
                   <Text variant="micro" tone="dim">

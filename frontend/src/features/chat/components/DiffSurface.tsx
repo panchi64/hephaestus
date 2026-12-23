@@ -142,7 +142,7 @@ function FileRow(props: {
             {props.file.category}
           </Text>
           <Text
-            variant="micro"
+            variant="caption"
             tone={deleted() ? "alert" : "dim"}
             class="min-w-0 flex-1"
           >

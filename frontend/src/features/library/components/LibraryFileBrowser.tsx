@@ -282,9 +282,13 @@ export function LibraryFileBrowser(props: {
                   <Show
                     when={editable()}
                     fallback={
-                      <pre class="scrollbar-thin max-h-[28rem] overflow-auto p-3 font-mono text-code whitespace-pre-wrap text-text">
+                      <Text
+                        as="pre"
+                        variant="code"
+                        class="scrollbar-thin max-h-[28rem] overflow-auto p-3 whitespace-pre-wrap"
+                      >
                         {shown()}
-                      </pre>
+                      </Text>
                     }
                   >
                     <div class="h-[28rem]">

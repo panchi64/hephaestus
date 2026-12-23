@@ -40,6 +40,12 @@ export function WorkLogLatest(props: {
             </>
           )}
         </Show>
+        <Show when={props.step.failed}>
+          <Sep />
+          <Text variant="meta" tone="alert" class="shrink-0">
+            Failed
+          </Text>
+        </Show>
       </ProcessRow>
     </Branch>
   );

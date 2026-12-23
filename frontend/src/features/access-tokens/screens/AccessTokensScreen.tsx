@@ -57,7 +57,6 @@ export function AccessTokensScreen(): JSX.Element {
         actions={
           <Button
             variant="primary"
-            size="sm"
             leading="key"
             onClick={() => setIssuing(true)}
           >

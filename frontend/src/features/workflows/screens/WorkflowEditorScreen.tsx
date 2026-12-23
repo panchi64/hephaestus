@@ -246,7 +246,8 @@ function WorkflowEditor(props: {
                 })
               }
               rows={28}
-              class="h-full w-full resize-none font-mono text-body"
+              code
+              class="h-full w-full resize-none"
             />
           </Stack>
         </EditorShell>

@@ -143,6 +143,7 @@ export function Button(props: ButtonProps): JSX.Element {
       aria-disabled={inert() ? "true" : undefined}
       aria-describedby={reason() ? reasonId : undefined}
       aria-busy={props.pending ? "true" : undefined}
+      data-primary={variant() === "primary" ? "" : undefined}
       onClick={inert() ? swallow : props.onClick}
       class={cx(
         "inline-flex items-center justify-center whitespace-nowrap transition-colors",

@@ -7,11 +7,13 @@ export interface TextareaProps extends JSX.TextareaHTMLAttributes<HTMLTextAreaEl
   label?: string;
   invalid?: boolean;
   hint?: string;
+  /** The text is a template or code, so it is set in mono. */
+  code?: boolean;
 }
 
 /** Multi-line text control, sharing the Input field treatment. */
 export function Textarea(props: TextareaProps): JSX.Element {
-  const rest = omit(props, "label", "invalid", "hint", "class");
+  const rest = omit(props, "label", "invalid", "hint", "code", "class");
   return (
     <label class="flex flex-col gap-1">
       <Show when={props.label}>
@@ -21,7 +23,8 @@ export function Textarea(props: TextareaProps): JSX.Element {
       </Show>
       <textarea
         class={cx(
-          "w-full resize-y bg-raised border border-transparent px-3 py-2 text-body font-sans text-bright placeholder:text-dim outline-none transition-colors disabled:opacity-40",
+          "w-full resize-y bg-raised border border-transparent px-3 py-2 text-body text-bright placeholder:text-dim outline-none transition-colors disabled:opacity-40",
+          props.code ? "font-mono" : "font-sans",
           props.invalid ? "border-alert" : "border-line",
           props.class,
         )}

@@ -722,9 +722,6 @@ function ChatRoom(): JSX.Element {
                   onShiftTab={cyclePermission}
                   headerStart={
                     <ComposerHeaderStatus
-                      title={() =>
-                        currentId() === null ? null : headerTitle()
-                      }
                       streaming={stream.sending}
                       stopping={stream.stopping}
                       compacting={stream.compacting}
