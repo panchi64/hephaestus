@@ -138,13 +138,6 @@ export function degraded(
   ];
 }
 
-/** Capabilities the operator has not set up or has switched off. */
-export function unconfigured(
-  caps: readonly CapabilityHealth[],
-): CapabilityHealth[] {
-  return caps.filter((c) => c.status === "off");
-}
-
 const WORDS = [
   "zero",
   "one",

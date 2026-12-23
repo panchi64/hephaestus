@@ -1,19 +1,13 @@
 import { query, revalidate } from "@solidjs/router";
-import { createEffect, createMemo, type Accessor } from "solid-js";
+import { createEffect, createMemo, onSettled, type Accessor } from "solid-js";
 import { privateUnlocked } from "~/features/private";
 import { api } from "~/lib/api";
 import { createAppRoot } from "~/lib/appRoot";
-import { contextWindow as windowLabel, num } from "~/lib/format";
 import { useNotifications } from "~/lib/stores/notifications";
 import type { ChatActivity } from "~/lib/runState";
 import { usePoll } from "~/lib/usePoll";
 import type { ActionTone } from "~/ui";
-import type {
-  ActiveRun,
-  CapabilityHealth,
-  Overview,
-  SystemStat,
-} from "./model";
+import type { ActiveRun, CapabilityHealth, Overview } from "./model";
 
 interface CapabilityDTO {
   key: string;
@@ -26,9 +20,6 @@ interface CapabilityDTO {
 
 interface OverviewDTO {
   version: string;
-  endpoint_count: number;
-  conversation_count: number;
-  memory_count: number;
   capabilities: CapabilityDTO[];
 }
 
@@ -59,9 +50,6 @@ function toCapability(dto: CapabilityDTO): CapabilityHealth {
 function toOverview(dto: OverviewDTO): Overview {
   return {
     version: dto.version,
-    endpointCount: dto.endpoint_count,
-    conversationCount: dto.conversation_count,
-    memoryCount: dto.memory_count,
     capabilities: dto.capabilities.map(toCapability),
   };
 }
@@ -79,25 +67,6 @@ function toActiveRun(dto: RunDTO): ActiveRun {
     startedAt: dto.started_at ?? undefined,
     conversationId: dto.conversationId ?? undefined,
   };
-}
-
-/** The telemetry strip as labelled cells, in glance order. The model and its context
- *  window are the picker's live selection. */
-export function overviewBand(
-  o: Overview,
-  activeModel: string,
-  contextWindow: number | null,
-): SystemStat[] {
-  const band: SystemStat[] = [{ label: "MODEL", value: activeModel || "—" }];
-  if (contextWindow != null)
-    band.push({ label: "CTX", value: windowLabel(contextWindow) });
-  band.push(
-    { label: "THREADS", value: num(o.conversationCount, 0) },
-    { label: "MEMORIES", value: num(o.memoryCount, 0) },
-    { label: "ENDPOINTS", value: num(o.endpointCount, 0) },
-    { label: "VERSION", value: o.version },
-  );
-  return band;
 }
 
 async function fetchOverview(): Promise<Overview> {
@@ -137,8 +106,12 @@ createAppRoot(() =>
  *  dashboard polls. */
 const POLL_INTERVAL_MS = 15_000;
 
-export function useOverview(): Accessor<Overview> {
-  return useLiveRead(() => getOverview(), refreshOverview);
+/** `poll: false` is for the station bar, up on every page: it follows focus,
+ *  notifications and Home's own poll of the same read. */
+export function useOverview(
+  options: { poll?: boolean } = {},
+): Accessor<Overview> {
+  return useLiveRead(() => getOverview(), refreshOverview, options.poll);
 }
 
 export function useActiveRuns(): Accessor<ActiveRun[]> {
@@ -150,8 +123,13 @@ export function useActiveRuns(): Accessor<ActiveRun[]> {
 function useLiveRead<T>(
   read: () => Promise<T>,
   refresh: () => void,
+  poll = true,
 ): Accessor<T> {
-  usePoll(refresh, POLL_INTERVAL_MS, { visibleOnly: true, onFocus: true });
+  if (poll) usePoll(refresh, POLL_INTERVAL_MS, { visibleOnly: true });
+  onSettled(() => {
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  });
 
   // The store replaces `items` on every created or updated notification (see
   // `~/lib/stores/notifications`), so tracking its reference catches both.

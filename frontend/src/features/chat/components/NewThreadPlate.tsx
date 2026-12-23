@@ -1,5 +1,6 @@
 import { For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
+import { useAmbientField } from "~/lib/stores/ambient";
 import { ErrorState, Text } from "~/ui";
 import type { Command } from "../commands/model";
 
@@ -39,6 +40,7 @@ function Fact(props: { label: string; children: JSX.Element }): JSX.Element {
  *  and a few commands to start from. Everything here is also a control in the
  *  composer below; this says the values out loud before the first send. */
 export function NewThreadPlate(props: NewThreadPlateProps): JSX.Element {
+  useAmbientField();
   const offered = () =>
     props.commands.filter((c) => !c.shadowedBy).slice(0, COMMAND_LIMIT);
   return (

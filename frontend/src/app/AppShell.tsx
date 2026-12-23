@@ -33,8 +33,10 @@ import {
 } from "./sidebar";
 import { isConnectedRoute } from "./nav";
 import { SettingsDialog, useSettingsRoute } from "./settings-dialog";
+import { StationBar } from "./StationBar";
 
-/** The authenticated app chrome: the rail and the routed content region. */
+/** The authenticated app chrome: the rail, the routed content region and the station bar
+ *  under both. */
 export function AppShell(props: { children: JSX.Element }): JSX.Element {
   const location = useLocation();
   const connected = () => isConnectedRoute(location.pathname);
@@ -67,84 +69,85 @@ export function AppShell(props: { children: JSX.Element }): JSX.Element {
   onSettled(() => stopNotifications);
   return (
     // No fill: the ambient field (§11.1) paints under the whole shell.
-    <div class="flex h-screen overflow-hidden text-text">
-      <Show when={railOverPage()}>
-        <div
-          class="heph-fade-in fixed inset-0 z-50 bg-bg/80"
-          aria-hidden="true"
-          {...overPage.backdrop}
-        />
-      </Show>
-      {/* The one rail, in the page's row or lying over it: it holds the thread list's
+    <div class="flex h-screen flex-col overflow-hidden text-text">
+      <div class="flex min-h-0 flex-1">
+        <Show when={railOverPage()}>
+          <div
+            class="heph-fade-in fixed inset-0 z-50 bg-bg/80"
+            aria-hidden="true"
+            {...overPage.backdrop}
+          />
+        </Show>
+        {/* The one rail, in the page's row or lying over it: it holds the thread list's
           subscription and shortcuts, so it never remounts. Its list owns the scroll. */}
-      <aside
-        ref={(el) => {
-          rail = el;
-        }}
-        class={cx(
-          "shrink-0 overflow-hidden outline-none",
-          railOverPage() &&
-            "fixed inset-y-0 left-0 z-50 max-w-[calc(100vw-48px)] bg-bg shadow-2",
-        )}
-        style={{ width: `${railWidth()}px` }}
-        role={railOverPage() ? "dialog" : undefined}
-        aria-modal={railOverPage() ? "true" : undefined}
-        aria-label={railOverPage() ? "Navigation" : undefined}
-        tabindex={railOverPage() ? -1 : undefined}
-        // A link to the page already on screen changes no route, and still closes it.
-        onClick={(e) => {
-          if ((e.target as Element).closest("a[href]")) closeRailOverPage();
-        }}
-      >
-        <Sidebar />
-      </aside>
-      <Show when={railOverPage()}>
-        <div
-          class="shrink-0"
-          style={{ width: `${COLLAPSED_WIDTH}px` }}
-          aria-hidden="true"
-        />
-      </Show>
-      <Show
-        when={!railCollapsed() && !railNarrow()}
-        // One width, so nothing to drag: only the hairline is drawn.
-        fallback={<div class="w-px shrink-0 bg-line" />}
-      >
-        <ResizeHandle
-          aria-label="Resize navigation rail"
-          onResize={resizeRail}
-          onResizeEnd={persistRailWidth}
-        />
-      </Show>
+        <aside
+          ref={(el) => {
+            rail = el;
+          }}
+          class={cx(
+            "shrink-0 overflow-hidden outline-none",
+            railOverPage() &&
+              "fixed inset-y-0 left-0 z-50 max-w-[calc(100vw-48px)] bg-bg shadow-2",
+          )}
+          style={{ width: `${railWidth()}px` }}
+          role={railOverPage() ? "dialog" : undefined}
+          aria-modal={railOverPage() ? "true" : undefined}
+          aria-label={railOverPage() ? "Navigation" : undefined}
+          tabindex={railOverPage() ? -1 : undefined}
+          // A link to the page already on screen changes no route, and still closes it.
+          onClick={(e) => {
+            if ((e.target as Element).closest("a[href]")) closeRailOverPage();
+          }}
+        >
+          <Sidebar />
+        </aside>
+        <Show when={railOverPage()}>
+          <div
+            class="shrink-0"
+            style={{ width: `${COLLAPSED_WIDTH}px` }}
+            aria-hidden="true"
+          />
+        </Show>
+        <Show
+          when={!railCollapsed() && !railNarrow()}
+          // One width, so nothing to drag: only the hairline is drawn.
+          fallback={<div class="w-px shrink-0 bg-line" />}
+        >
+          <ResizeHandle
+            aria-label="Resize navigation rail"
+            onResize={resizeRail}
+            onResizeEnd={persistRailWidth}
+          />
+        </Show>
 
-      {/* No top bar: notifications, plugin windows and the offline flag are in the
-          rail's footer. */}
-      <div class="relative flex min-w-0 flex-1 flex-col">
-        {/* No z-index: a stacking context here can become a backdrop root, leaving the
+        <div class="relative flex min-w-0 flex-1 flex-col">
+          {/* No z-index: a stacking context here can become a backdrop root, leaving the
             `.heph-glass` surfaces inside it blurring nothing. */}
-        <div class="relative min-h-0 flex-1">
-          {/* Scopes a loading or throwing screen to the content region, so the rail
+          <div class="relative min-h-0 flex-1">
+            {/* Scopes a loading or throwing screen to the content region, so the rail
               stays. The path is the reset key: leaving a broken screen clears it. */}
-          {/* No padding or scroll: a page owns both, so its top strip meets the rail's. */}
-          <main class="h-full overflow-hidden">
-            <ErrorBoundary resetKey={() => location.pathname}>
-              <Loading
-                on={location.pathname}
-                fallback={
-                  <div class="p-6">
-                    <LoadingText label="Loading" />
-                  </div>
-                }
-              >
-                {props.children}
-              </Loading>
-            </ErrorBoundary>
-          </main>
-          <Show when={!connected()}>
-            <NotConnectedOverlay />
-          </Show>
+            {/* No padding or scroll: a page owns both, so its top strip meets the rail's. */}
+            <main class="h-full overflow-hidden">
+              <ErrorBoundary resetKey={() => location.pathname}>
+                <Loading
+                  on={location.pathname}
+                  fallback={
+                    <div class="p-6">
+                      <LoadingText label="Loading" />
+                    </div>
+                  }
+                >
+                  {props.children}
+                </Loading>
+              </ErrorBoundary>
+            </main>
+            <Show when={!connected()}>
+              <NotConnectedOverlay />
+            </Show>
+          </div>
         </div>
       </div>
+      <StationBar />
 
       {/* On every route, so `?settings=…` opens it over any of them. */}
       <SettingsDialog />

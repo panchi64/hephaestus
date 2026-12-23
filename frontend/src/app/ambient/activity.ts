@@ -4,6 +4,7 @@ import type {
   ChatOutcome,
   ChatSummary,
 } from "~/features/chat/model";
+import { railActivity } from "~/lib/runState";
 
 export interface ActivityStrike {
   threadId: string;
@@ -32,6 +33,37 @@ export function activityLoad(rows: readonly ChatSummary[]): number {
     else if (s.activity) load += 1;
   }
   return load;
+}
+
+/** The open thread as its own stream reports it, which the thread list can lag. */
+export interface OpenThread {
+  id: string | null;
+  busy: boolean;
+  awaiting: boolean;
+}
+
+/** The station bar's counts, over the same top-level threads the rail lists, so a locked
+ *  private thread is in neither. `waiting` is ordered longest wait first. */
+export function stationActivity(
+  rows: readonly ChatSummary[],
+  open: OpenThread,
+): { running: number; waiting: string[] } {
+  const waiting: ChatSummary[] = [];
+  let running = 0;
+  let openAnswered = false;
+  for (const s of rows) {
+    if (s.id === open.id && s.parentId) openAnswered = true;
+    if (s.parentId) continue;
+    const { activity } = railActivity(s);
+    if (activity === "awaiting_input") waiting.push(s);
+    else if (activity) running += 1;
+    if (activity && s.id === open.id) openAnswered = true;
+  }
+  waiting.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
+  const ids = waiting.map((s) => s.id);
+  if (!openAnswered && open.awaiting && open.id) ids.push(open.id);
+  else if (!openAnswered && open.busy) running += 1;
+  return { running, waiting: ids };
 }
 
 /** Live threads an agent spawned: sub-agents, and threads opened from inside another. */

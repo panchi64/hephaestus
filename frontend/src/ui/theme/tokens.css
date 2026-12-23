@@ -33,6 +33,8 @@
 
   /* The strip at the top of every column, its rule included, so the rules meet as one line. */
   --strip-h: 48px;
+  /* The station bar across the foot of the window, its rule included. */
+  --station-h: 28px;
 
   /* ---- stages ----
      How tall the reasoning wall stands (§10.10). Tall enough to read as a wall

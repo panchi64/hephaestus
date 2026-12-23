@@ -42,7 +42,7 @@ export function PreparationRail(props: {
               {stepCounter(props.current)}
             </Text>
           }
-          end={<LockCell />}
+          end={<LockCell label />}
         />
       }
     >

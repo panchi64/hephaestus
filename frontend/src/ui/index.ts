@@ -350,7 +350,6 @@ export {
   type ResizeHandleProps,
   type ResizeOrientation,
 } from "./components/ResizeHandle";
-export { Marquee, type MarqueeProps } from "./components/Marquee";
 export { Page } from "./components/Page";
 export {
   HeaderReadouts,

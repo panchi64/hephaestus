@@ -1,14 +1,24 @@
-/* The ambient field (§11.1). Below every page: `z-index: -1` in the root stacking
-   context paints it over the `html` ground and under every in-flow box, and every
-   portalled overlay sits above it. Opaque objects occlude it by design.
+/* The ambient field (§11.1), on quiet screens only. Below every page: `z-index: -1` in
+   the root stacking context paints it over the `html` ground and under every in-flow
+   box, and every portalled overlay sits above it. Opaque objects occlude it by design.
 
    Nothing between it and a glass surface (the rail) may set `opacity`, `filter`,
    `mask`, `isolation` or a `will-change` of them, or the blur samples nothing.
 
-   It covers only the planet's box; `DitherField` sets its position and size. */
+   It covers only the planet's box; `DitherField` sets its position and size, and stops
+   drawing once the fade out is over. */
 .heph-dither-field {
   position: fixed;
   z-index: -1;
   pointer-events: none;
   image-rendering: pixelated;
+  opacity: 0;
+}
+.heph-dither-field[data-shown] {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .heph-dither-field {
+    transition: opacity var(--motion-slow) var(--ease);
+  }
 }

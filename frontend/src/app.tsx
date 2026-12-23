@@ -7,6 +7,7 @@ import { SplashHold, SplashHost } from "~/app/Splash";
 import {
   ambientAurora,
   ambientLoad,
+  ambientShown,
   ambientStrikes,
 } from "~/lib/stores/ambient";
 import { useSession } from "~/lib/stores/session";
@@ -15,7 +16,7 @@ import "./app.css";
 
 /**
  * Root: theme bootstrap + per-route document title + Loading + the ambient field
- * behind every page (§11.1). Per-section chrome (app shell vs bare auth) is applied
+ * behind the quiet screens (§11.1). Per-section chrome (app shell vs bare auth) is applied
  * by the route-group layout files in src/routes, not here.
  *
  * The root Loading's fallback holds the splash while the route's lazy chunk and any
@@ -32,6 +33,7 @@ export default function App() {
         return (
           <ThemeProvider>
             <DitherField
+              shown={ambientShown}
               load={ambientLoad}
               aurora={ambientAurora}
               strikes={ambientStrikes}

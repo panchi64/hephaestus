@@ -1,12 +1,7 @@
 import { createEffect, createMemo, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Composer, errorText, toast } from "~/ui";
-import {
-  overviewBand,
-  refreshOverview,
-  useActiveRuns,
-  useOverview,
-} from "../data";
+import { useActiveRuns, useOverview } from "../data";
 import {
   buildActivity,
   degraded,
@@ -16,7 +11,6 @@ import {
 import { dayPartOf, pickGreeting } from "../greetings";
 import { HomePlate } from "../components/HomePlate";
 import { ActivityLedger } from "../components/ActivityLedger";
-import { SystemFooter } from "../components/SystemFooter";
 import {
   newThread,
   openThread,
@@ -25,12 +19,8 @@ import {
   useChatSessionsError,
   useChatSessionsFailed,
 } from "~/features/chat/data";
-import {
-  effectiveContextWindow,
-  sendBlockedReason,
-  effectiveSelection,
-  selectedModelLabel,
-} from "~/lib/stores/models";
+import { useAmbientField } from "~/lib/stores/ambient";
+import { sendBlockedReason, effectiveSelection } from "~/lib/stores/models";
 import { ModelPicker } from "~/app/ModelPicker";
 import { createComposerAttachments } from "~/features/uploads/data";
 import { createComposerCommands } from "~/features/chat/commands/useComposerCommands";
@@ -50,8 +40,8 @@ const GREETING_KEY = "heph.home.greeting";
 
 /** The launchpad. */
 export function DashboardScreen(): JSX.Element {
-  const overview = useOverview();
-  const settledOverview = createSettled(overview);
+  useAmbientField();
+  const settledOverview = createSettled(useOverview());
   const settledRuns = createSettled(useActiveRuns());
   const sessions = useChatSessions();
   const sessionsFailed = useChatSessionsFailed();
@@ -71,8 +61,7 @@ export function DashboardScreen(): JSX.Element {
   createEffect(greeting, (g) => writeLS(GREETING_KEY, g));
   const today = createMemo(() => weekdayDate(new Date(now())));
 
-  // Settled copies: the plate, digest and ledger sit outside the footer's boundary
-  // and must not wait on the polled reads.
+  // Settled copies: the plate, digest and ledger must not wait on the polled reads.
   const caps = () => settledOverview.value()?.capabilities ?? [];
   const lit = createMemo(() => degraded(caps()));
   const activity = createMemo(() =>
@@ -197,17 +186,6 @@ export function DashboardScreen(): JSX.Element {
             }
             onRetry={refreshSessions}
             onOpen={openThread}
-          />
-        </div>
-
-        <div class="mt-8">
-          <SystemFooter
-            overview={overview}
-            degraded={lit()}
-            onRetry={refreshOverview}
-            band={(o) =>
-              overviewBand(o, selectedModelLabel(), effectiveContextWindow())
-            }
           />
         </div>
       </div>

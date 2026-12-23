@@ -1,22 +1,18 @@
 import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import {
-  Frames,
-  Icon,
-  RailIconButton,
-  StatusCell,
-  errorText,
-  toast,
-} from "~/ui";
+import { Frames, Icon, StatusCell, errorText, toast } from "~/ui";
 import { createInFlight } from "~/lib/inFlight";
 import { useSession } from "~/lib/stores/session";
 
-/** LOCK, as the rail footer's trailing cell.
+/** LOCK, as a strip's cell.
  *
  *  The call is a round trip, so the cell shows a throbber across it, and a failure is
  *  said out loud: "it didn't lock" is the one outcome no calm-looking screen may hide.
  *  It has no keyboard shortcut, on purpose: signing out is never a chord away. */
-export function LockCell(props: { variant?: "cell" | "square" }): JSX.Element {
+export function LockCell(props: {
+  /** Say the word beside the glyph. */
+  label: boolean;
+}): JSX.Element {
   const session = useSession();
   const locking = createInFlight<"lock">();
   const label = () => (locking.has("lock") ? "Locking…" : "Lock");
@@ -34,31 +30,20 @@ export function LockCell(props: { variant?: "cell" | "square" }): JSX.Element {
     });
   };
   return (
-    <Show
-      when={props.variant === "square"}
-      fallback={
-        <StatusCell
-          aria-label={label()}
-          disabled={locking.has("lock")}
-          onClick={onLock}
-          class="border-l border-line px-3"
-        >
-          <Show
-            when={locking.has("lock")}
-            fallback={<Icon name="lock" size={16} />}
-          >
-            <Frames />
-          </Show>
-          <span class="heph-rail-wide">{label()}</span>
-        </StatusCell>
-      }
+    <StatusCell
+      aria-label={label()}
+      title={props.label ? undefined : label()}
+      disabled={locking.has("lock")}
+      onClick={onLock}
+      class="px-3"
     >
-      <RailIconButton
-        icon="lock"
-        label={label()}
-        disabled={locking.has("lock")}
-        onClick={onLock}
-      />
-    </Show>
+      <Show
+        when={locking.has("lock")}
+        fallback={<Icon name="lock" size={16} />}
+      >
+        <Frames />
+      </Show>
+      <Show when={props.label}>{label()}</Show>
+    </StatusCell>
   );
 }
