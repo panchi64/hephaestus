@@ -141,6 +141,7 @@ export function installFakeBackend(scenario: Scenario): () => void {
       return json(200, {
         initialized: true,
         unlocked: true,
+        workspace: "open",
         auth_enabled: false,
         db_missing: false,
       });

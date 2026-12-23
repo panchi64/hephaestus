@@ -11,7 +11,7 @@ import {
   toast,
 } from "~/ui";
 import {
-  providersListing,
+  providerById,
   refreshEndpoints,
   type ModelEndpoint,
 } from "~/lib/stores/models";
@@ -38,7 +38,7 @@ export function EndpointsSection(): JSX.Element {
   };
 
   const providerName = (id: string): string =>
-    (providersListing() ?? []).find((p) => p.id === id)?.displayName ?? id;
+    providerById(id)?.displayName ?? id;
 
   const [testing, setTesting] = createSignal<string | null>(null);
   const runTest = async (ep: ModelEndpoint) => {

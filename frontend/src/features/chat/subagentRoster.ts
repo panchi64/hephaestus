@@ -1,6 +1,7 @@
 import type { TextTone } from "~/ui";
 import { runStateSpec, subagentRunState } from "~/lib/runState";
 import { plural } from "~/lib/format";
+import { buildTree } from "~/lib/tree";
 import type { Subagent } from "./data";
 import { markdownPreview } from "./markdownPreview";
 import { plainFailure } from "./runFailure";
@@ -96,30 +97,11 @@ export interface Placed {
 /** Depth-first, each card directly beneath its parent. A card whose parent is not in
  *  the list (the viewed thread, or one filtered into the other roster) is top level. */
 export function arrange(cards: Subagent[]): Placed[] {
-  const owned = new Set(cards.map((c) => c.conversationId));
-  const children = new Map<string, Subagent[]>();
-  const top: Subagent[] = [];
-  for (const card of cards) {
-    const parent = card.parentConversationId;
-    if (owned.has(parent) && parent !== card.conversationId) {
-      const siblings = children.get(parent);
-      if (siblings) siblings.push(card);
-      else children.set(parent, [card]);
-    } else top.push(card);
-  }
-  const placed: Placed[] = [];
-  const seen = new Set<string>();
-  const walk = (card: Subagent, level: number) => {
-    if (seen.has(card.id)) return;
-    seen.add(card.id);
-    placed.push({ subagent: card, level });
-    for (const child of children.get(card.conversationId) ?? [])
-      walk(child, level + 1);
-  };
-  for (const card of top) walk(card, 0);
-  // A parent cycle leaves cards unreached from `top`; they still get a row.
-  for (const card of cards) walk(card, 0);
-  return placed;
+  return buildTree(
+    cards,
+    (card) => card.conversationId,
+    (card) => card.parentConversationId,
+  ).walk.map(({ item, depth }) => ({ subagent: item, level: depth }));
 }
 
 /** How full its context window is, 0–100. Null when nothing has measured it yet:

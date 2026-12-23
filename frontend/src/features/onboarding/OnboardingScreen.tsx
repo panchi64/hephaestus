@@ -1,4 +1,11 @@
-import { createEffect, createSignal, Match, Show, Switch } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  Match,
+  Show,
+  Switch,
+} from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { createSettled } from "~/lib/settled";
 import {
@@ -13,6 +20,7 @@ import { useModelReads } from "~/features/settings/useModelReads";
 import {
   endpointsLanded,
   endpointsListing,
+  modelGroups,
   refreshEndpoints,
   refreshRoles,
   rolesLanded,
@@ -20,8 +28,10 @@ import {
 } from "~/lib/stores/models";
 import { completeOnboarding, useLocalServers } from "./data";
 import {
+  chatChoices,
   chatReady,
   endpointReady,
+  preferredChoice,
   resumeStep,
   STEPS,
   stepCounter,
@@ -51,6 +61,12 @@ export function OnboardingScreen(): JSX.Element {
   const scan = createSettled(useLocalServers());
   const servers = (): LocalServer[] => scan.value() ?? [];
   const scanning = (): boolean => scan.value() === undefined;
+  const chatModels = createMemo(() =>
+    chatChoices(modelGroups(), endpoints() ?? [], servers()),
+  );
+  const recommendedChat = createMemo(() =>
+    preferredChoice(chatModels(), endpoints() ?? [], servers()),
+  );
   const [step, setStep] = createSignal<StepId | null>(null);
   const [visited, setVisited] = createSignal<Set<StepId>>(new Set());
   const [briefing, setBriefing] = createSignal("");
@@ -206,6 +222,8 @@ export function OnboardingScreen(): JSX.Element {
                   <Match when={current === "chat"}>
                     <ChatModelStep
                       servers={servers()}
+                      choices={chatModels()}
+                      recommended={recommendedChat()}
                       onBack={back}
                       onContinue={next}
                     />
@@ -213,6 +231,7 @@ export function OnboardingScreen(): JSX.Element {
                   <Match when={current === "roles"}>
                     <RolesStep
                       servers={servers()}
+                      chatModels={chatModels()}
                       onBack={back}
                       onContinue={next}
                     />

@@ -15,7 +15,7 @@ import {
 } from "~/ui";
 import {
   decodeModelValue,
-  endpointsListing,
+  endpointById,
   modelPickerGroups,
 } from "~/lib/stores/models";
 import { createDraft } from "~/lib/createDraft";
@@ -164,8 +164,7 @@ function ChoosableRow(props: {
   const draft = createDraft(() => props.entry.note);
   useUnsavedGuard(draft.dirty);
   const endpointName = (): string =>
-    (endpointsListing() ?? []).find((e) => e.id === props.entry.endpointId)
-      ?.name ?? "missing";
+    endpointById(props.entry.endpointId)?.name ?? "missing";
 
   const saveNote = async (): Promise<void> => {
     const sent = draft.value();

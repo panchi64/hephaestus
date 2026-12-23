@@ -72,8 +72,16 @@ function WorkflowEditor(props: {
   /** What the backend holds; null until the draft is seeded from it. */
   const [stored, setStored] = createSignal<WorkflowDraft | null>(null);
   const [errors, setErrors] = createSignal<WorkflowFieldErrors>({});
-  const [showSaved, setShowSaved] = createSignal(false);
+  // One object per save, so each save restarts the countdown.
+  const [savedMark, setSavedMark] = createSignal<object | null>(null);
+  const showSaved = () => savedMark() !== null;
   const [busy, setBusy] = createSignal(false);
+
+  createEffect(savedMark, (mark) => {
+    if (!mark) return;
+    const id = setTimeout(() => setSavedMark(null), 2000);
+    return () => clearTimeout(id);
+  });
 
   createEffect(
     () => (stored() ? undefined : workflow()),
@@ -104,9 +112,8 @@ function WorkflowEditor(props: {
       const next = draftOf(saved);
       setDraft((d) => fieldsAfterSave(d, sent, next));
       setStored(next);
-      setShowSaved(true);
+      setSavedMark({});
       toast.success("Workflow saved");
-      setTimeout(() => setShowSaved(false), 2000);
     } catch (err) {
       const field = workflowErrorField(err);
       if (

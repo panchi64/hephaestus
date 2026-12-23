@@ -34,10 +34,11 @@ function toStatus(dto: StatusDto): DiscordStatus {
   };
 }
 
-const getStatus = query(
-  async () => toStatus(await api.get<StatusDto>("/discord/status")),
-  "discord-status",
-);
+async function fetchStatus(): Promise<DiscordStatus> {
+  return toStatus(await api.get<StatusDto>("/discord/status"));
+}
+
+const getStatus = query(fetchStatus, "discord-status");
 
 const getLinks = query(async (): Promise<ChannelLink[]> => {
   const rows = await api.get<LinkDto[]>("/channels/links");
@@ -62,7 +63,7 @@ export function refreshDiscordStatus(): void {
 
 /** Applies one change to the stored settings, which the backend only replaces whole. */
 export const changeDiscordConfig = createSerialEdits<DiscordConfig>(
-  async () => toStatus(await api.get<StatusDto>("/discord/status")),
+  fetchStatus,
   async (config) => {
     await api.put("/discord/config", {
       allowed_users: config.allowedUsers,

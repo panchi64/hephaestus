@@ -1,4 +1,5 @@
 import { compactAge, monthHeading, parseInstant } from "~/lib/format";
+import { buildTree, type Tree } from "~/lib/tree";
 import type { ChatSummary } from "./model";
 
 /** The heading for threads the operator has pinned. */
@@ -13,11 +14,20 @@ export interface WorkspaceDirectory {
   label: string;
 }
 
+/** How a section's threads nest. `roots` are the section's own; the lookups may cover the
+ *  whole list. */
+export type SessionNesting = Pick<
+  Tree<ChatSummary>,
+  "byId" | "childrenOf" | "roots"
+>;
+
 interface GroupBase {
   /** Stable identity for keying and for remembering which sections are open. */
   id: string;
   label: string;
+  /** Every thread in the section, nested ones included. */
   sessions: ChatSummary[];
+  nesting: SessionNesting;
 }
 
 /** A directory's threads. The heading collapses and carries the directory's controls. */
@@ -61,6 +71,12 @@ export function groupSessions(
   const named = new Map(directories.map((d) => [d.id, d.label]));
   const groups: SessionGroup[] = [];
   const byId = new Map<string, SessionGroup>();
+  const tree = nestSessions(sessions);
+
+  const empty = (): Pick<GroupBase, "sessions" | "nesting"> => ({
+    sessions: [],
+    nesting: { byId: tree.byId, childrenOf: tree.childrenOf, roots: [] },
+  });
 
   const section = (group: SessionGroup): SessionGroup => {
     const existing = byId.get(group.id);
@@ -80,17 +96,20 @@ export function groupSessions(
             id: s.projectId,
             label,
             projectId: s.projectId,
-            sessions: [],
+            ...empty(),
           });
     }
     const label = pinned.has(s.id)
       ? PINNED_GROUP
       : recencyLabel(s.updatedAt, now);
-    return section({ kind: "recency", id: label, label, sessions: [] });
+    return section({ kind: "recency", id: label, label, ...empty() });
   };
 
-  for (const { session, anchor } of nestUnderParents(sessions))
-    file(anchor)?.sessions.push(session);
+  for (const { item, root } of tree.walk) {
+    const group = file(root);
+    group?.sessions.push(item);
+    if (item === root) group?.nesting.roots.push(item);
+  }
 
   for (const d of directories)
     section({
@@ -98,7 +117,7 @@ export function groupSessions(
       id: d.id,
       label: d.label,
       projectId: d.id,
-      sessions: [],
+      ...empty(),
     });
   return groups;
 }
@@ -112,8 +131,8 @@ export function withRow(
   const listed = new Set(directories.map((d) => d.id));
   const { ordinary, privateRows } = splitPrivate(sessions);
   const shown = new Set(privateRows);
-  for (const { session, anchor } of nestUnderParents(ordinary))
-    if (!anchor.projectId || listed.has(anchor.projectId)) shown.add(session);
+  for (const { item, root } of nestSessions(ordinary).walk)
+    if (!root.projectId || listed.has(root.projectId)) shown.add(item);
   return shown.size === sessions.length
     ? sessions
     : sessions.filter((s) => shown.has(s));
@@ -132,33 +151,13 @@ export function splitPrivate(sessions: ChatSummary[]): {
   return { ordinary, privateRows };
 }
 
-/** Moves each thread directly beneath its parent, depth-first. `anchor` is the top-level
- *  thread it hangs from, whose project, pin and recency decide the section. */
-function nestUnderParents(
-  sessions: ChatSummary[],
-): { session: ChatSummary; anchor: ChatSummary }[] {
-  const ids = new Set(sessions.map((s) => s.id));
-  const children = new Map<string, ChatSummary[]>();
-  const top: ChatSummary[] = [];
-  for (const s of sessions) {
-    if (s.parentId && s.parentId !== s.id && ids.has(s.parentId)) {
-      const siblings = children.get(s.parentId);
-      if (siblings) siblings.push(s);
-      else children.set(s.parentId, [s]);
-    } else top.push(s);
-  }
-  const out: { session: ChatSummary; anchor: ChatSummary }[] = [];
-  const seen = new Set<string>();
-  const walk = (s: ChatSummary, anchor: ChatSummary) => {
-    if (seen.has(s.id)) return;
-    seen.add(s.id);
-    out.push({ session: s, anchor });
-    for (const child of children.get(s.id) ?? []) walk(child, anchor);
-  };
-  for (const s of top) walk(s, s);
-  for (const s of sessions) walk(s, s);
-  return out;
-}
+/** Each thread beneath the one that launched it, when that one is listed too. */
+export const nestSessions = (sessions: ChatSummary[]): Tree<ChatSummary> =>
+  buildTree(
+    sessions,
+    (s) => s.id,
+    (s) => s.parentId,
+  );
 
 /** Local midnight `daysBack` days before `d`, from calendar fields: a DST day is not
  *  24 hours long. */

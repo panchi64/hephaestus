@@ -208,7 +208,7 @@ export function createComposerAttachments(
   );
 
   // Refresh the list only while something is extracting, so an idle composer
-  // issues no polling traffic at all.
+  // issues no polling traffic at all. It runs in a hidden tab too: a held send waits on it.
   usePoll(refreshUploads, 1500, { while: inFlight });
 
   // A chip whose POST never landed has no server row to retry, so the file itself is

@@ -10,6 +10,7 @@ import {
   type SessionGroup,
   type WorkspaceDirectory,
 } from "./sessionGroups";
+import { threadTree, threadTreeDirectories } from "./__fixtures__/threadTree";
 import type { ChatSummary } from "./model";
 
 function session(id: string, extra: Partial<ChatSummary> = {}): ChatSummary {
@@ -351,6 +352,53 @@ describe("threads opened from an agent tree", () => {
       now: new Date("2026-08-30T12:00:00Z"),
     });
     expect(ids(groups[0])).toEqual(["orphan"]);
+  });
+
+  test("a whole tree files depth-first under its top thread, siblings in list order", () => {
+    const groups = groupSessions(splitPrivate(threadTree).ordinary, {
+      directories: threadTreeDirectories,
+    });
+    expect(groups.map((g) => [g.label, ids(g)])).toEqual([
+      [
+        "March 2024",
+        [
+          "loose-b",
+          "loose-a",
+          "sub-late",
+          "grand",
+          "great",
+          "sub-early",
+          "orphan",
+        ],
+      ],
+      ["acme", ["filed", "filed-sub"]],
+    ]);
+  });
+
+  test("a parent cycle still files every thread once", () => {
+    const groups = groupSessions([
+      session("a", { parentId: "b" }),
+      session("b", { parentId: "a" }),
+    ]);
+    expect(groups.flatMap((g) => ids(g))).toEqual(["a", "b"]);
+  });
+
+  test("withRow keeps the list's order and drops an unlisted project's whole tree", () => {
+    const shown = withRow(threadTree, threadTreeDirectories);
+    expect(shown.map((s) => s.id)).toEqual([
+      "loose-b",
+      "sub-late",
+      "loose-a",
+      "sub-early",
+      "great",
+      "grand",
+      "orphan",
+      "filed-sub",
+      "filed",
+      "secret-stray",
+      "secret-sub",
+      "secret",
+    ]);
   });
 });
 

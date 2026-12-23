@@ -64,7 +64,7 @@ export function RagConfigScreen(): JSX.Element {
     all().filter((s) => s.status === "stale" || s.status === "error");
   const anyIndexing = () => all().some((s) => s.status === "indexing");
 
-  usePoll(refreshCorpus, 1500, { while: anyIndexing });
+  usePoll(refreshCorpus, 1500, { while: anyIndexing, visibleOnly: true });
 
   async function startRebuild() {
     if (rebuilding()) return;

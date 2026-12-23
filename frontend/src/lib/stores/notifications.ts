@@ -109,8 +109,8 @@ function upsert(
   const { items: next, previous: was } = upsertOrdered(held, notification);
   const last = next[next.length - 1];
   if (!was && kind === "updated" && moreOlder && last === notification) return;
-  const arrivedUnread = !was && kind === "created" && !notification.readAt;
-  const becameUnread = was?.readAt && !notification.readAt;
+  const arrivedUnread = !was && kind === "created" && isUnread(notification);
+  const becameUnread = was?.readAt && isUnread(notification);
   const becameRead = was && !was.readAt && notification.readAt;
   if (arrivedUnread || becameUnread) commit(next, (c) => c + 1);
   else if (becameRead) commit(next, (c) => Math.max(0, c - 1));
@@ -156,7 +156,7 @@ async function hydrate(signal: AbortSignal): Promise<void> {
     );
     if (gen !== generation) return; // superseded — a newer read owns the store now
     const shown = page.items.filter(mayHold);
-    const left = page.items.filter((n) => !mayHold(n) && !n.readAt).length;
+    const left = page.items.filter((n) => !mayHold(n) && isUnread(n)).length;
     replaced += 1;
     commit(shown, () => page.unreadCount - left);
     commitOlder(page.items.length === PAGE_SIZE);
@@ -209,7 +209,7 @@ export function setPrivateAreaOpen(open: boolean): void {
   if (before === privateShut) return;
   if (privateShut) {
     const { items: next, removed } = removeRows(held, (n) => n.private);
-    const unread = removed.filter((n) => !n.readAt).length;
+    const unread = removed.filter(isUnread).length;
     if (removed.length > 0) commit(next, (c) => Math.max(0, c - unread));
     setLastCreated((n) => (n && !mayHold(n) ? null : n));
   }
@@ -338,13 +338,17 @@ export async function markUnread(ids: string[]): Promise<Refused | void> {
 export async function dismiss(ids: string[]): Promise<Refused | void> {
   if (ids.length === 0) return;
   const { items: next, removed } = removeRows(held, new Set(ids));
-  const unreadRemoved = removed.filter((n) => !n.readAt).length;
+  const unreadRemoved = removed.filter(isUnread).length;
   commit(next, (c) => Math.max(0, c - unreadRemoved));
   return relay("delete", { ids }, () => {
     const back = removed.filter(mayHold);
-    const unreadBack = back.filter((n) => !n.readAt).length;
+    const unreadBack = back.filter(isUnread).length;
     commit(reinsertRows(held, back), (c) => c + unreadBack);
   });
+}
+
+export function isUnread(n: Notification): boolean {
+  return !n.readAt;
 }
 
 /** Whether a row can be removed. The private-waiting row can't: it lasts as long as a
@@ -394,7 +398,7 @@ export function markConversationRead(
   const ids = held
     .filter(
       (n) =>
-        n.conversationId === conversationId && !n.readAt && !except.has(n.id),
+        n.conversationId === conversationId && isUnread(n) && !except.has(n.id),
     )
     .map((n) => n.id);
   void markRead(ids);

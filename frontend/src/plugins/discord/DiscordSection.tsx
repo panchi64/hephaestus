@@ -48,7 +48,7 @@ function connectionFlag(status: DiscordStatus): JSX.Element {
 export function DiscordSection(props: PluginSettingsProps): JSX.Element {
   const status = useDiscordStatus();
   const links = useDiscordLinks();
-  usePoll(refreshDiscordStatus, STATUS_POLL_MS);
+  usePoll(refreshDiscordStatus, STATUS_POLL_MS, { visibleOnly: true });
 
   const save = async (
     edit: (config: DiscordConfig) => DiscordConfig,

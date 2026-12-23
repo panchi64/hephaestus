@@ -25,7 +25,7 @@ import {
   type MenuItem,
 } from "~/ui";
 import { isMac, useKeymap } from "~/lib/keymap";
-import { useNotifications } from "~/lib/stores/notifications";
+import { isUnread, useNotifications } from "~/lib/stores/notifications";
 import {
   activeProjectId,
   isUnscoped,
@@ -353,7 +353,7 @@ export function RecentsRail(props: {
     () =>
       new Set(
         notifications.items
-          .filter((n) => !n.readAt && n.conversationId)
+          .filter((n) => isUnread(n) && n.conversationId)
           .map((n) => n.conversationId!),
       ),
   );

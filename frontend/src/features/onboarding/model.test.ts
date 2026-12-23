@@ -279,6 +279,41 @@ describe("preferredChoice", () => {
   });
 });
 
+describe("the recommended chat model over a mixed workspace", () => {
+  const endpoints = [
+    endpoint({ id: "down", lastStatus: "error", baseUrl: "http://down/v1" }),
+    endpoint({ id: "hosted", baseUrl: "https://api.example.com/v1" }),
+    endpoint({ id: "local" }),
+  ];
+  const groups = [
+    group("down", ["dead"]),
+    group("hosted", ["big", "small"]),
+    group("local", ["embed", "idle", "warm"]),
+  ];
+  const servers = [
+    server("http://down/v1", [localModel("dead", { loaded: true })]),
+    server("http://localhost:1234/v1/", [
+      localModel("embed", { kind: "embeddings", loaded: true }),
+      localModel("idle", { loaded: false }),
+      localModel("warm", { kind: "llm", loaded: true }),
+    ]),
+  ];
+
+  test("offers working endpoints' chat models and recommends the loaded one", () => {
+    const choices = chatChoices(groups, endpoints, servers);
+    expect(choices).toEqual([
+      { endpointId: "hosted", model: "big" },
+      { endpointId: "hosted", model: "small" },
+      { endpointId: "local", model: "idle" },
+      { endpointId: "local", model: "warm" },
+    ]);
+    expect(preferredChoice(choices, endpoints, servers)).toEqual({
+      endpointId: "local",
+      model: "warm",
+    });
+  });
+});
+
 describe("embeddingChoices", () => {
   const url = "http://localhost:1234/v1";
 

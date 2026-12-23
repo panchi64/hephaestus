@@ -143,12 +143,36 @@ describe("arrange", () => {
     expect(placed).toEqual([{ subagent: placed[0]!.subagent, level: 0 }]);
   });
 
+  test("deep nesting, siblings in list order, and an orphan in its own place", () => {
+    const placed = arrange([
+      agent("b"),
+      agent("a-late", { parentConversationId: "c-a" }),
+      agent("great", { parentConversationId: "c-grand" }),
+      agent("a"),
+      agent("orphan", { parentConversationId: "c-gone" }),
+      agent("grand", { parentConversationId: "c-a-late" }),
+      agent("a-early", { parentConversationId: "c-a" }),
+    ]);
+    expect(placed.map((p) => [p.subagent.id, p.level])).toEqual([
+      ["b", 0],
+      ["a", 0],
+      ["a-late", 1],
+      ["grand", 2],
+      ["great", 3],
+      ["a-early", 1],
+      ["orphan", 0],
+    ]);
+  });
+
   test("a parent cycle still gives every card one row", () => {
     const placed = arrange([
       agent("p", { parentConversationId: "c-q" }),
       agent("q", { parentConversationId: "c-p" }),
     ]);
-    expect(placed.map((p) => p.subagent.id).sort()).toEqual(["p", "q"]);
+    expect(placed.map((p) => [p.subagent.id, p.level])).toEqual([
+      ["p", 0],
+      ["q", 1],
+    ]);
   });
 });
 

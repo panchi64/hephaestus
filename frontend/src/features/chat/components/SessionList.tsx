@@ -30,6 +30,7 @@ import {
 import type { FolderStatus } from "../railProjects";
 import {
   groupSessions,
+  nestSessions,
   splitPrivate,
   type DirectoryGroup,
   type RecencyGroup,
@@ -91,6 +92,7 @@ export function SessionList(props: SessionListProps): JSX.Element {
     },
   );
   const split = createMemo(() => splitPrivate(view.items()));
+  const privateNesting = createMemo(() => nestSessions(split().privateRows));
   /** Undefined while the projects are still loading. */
   const grouped = createMemo(() => {
     const dirs = props.directories;
@@ -233,6 +235,7 @@ export function SessionList(props: SessionListProps): JSX.Element {
               onLock={area().onLock}
               onNewThread={area().onNewThread}
               sessions={split().privateRows}
+              nesting={privateNesting()}
               currentId={props.currentId}
               menu={props.menu}
               onSelect={props.onSelect}
@@ -262,7 +265,7 @@ function RecencySection(props: {
         count={props.group.sessions.length}
       />
       <SessionRows
-        sessions={props.group.sessions}
+        nesting={props.group.nesting}
         currentId={props.currentId}
         menu={props.menu}
         onSelect={props.onSelect}
@@ -373,7 +376,7 @@ function DirectorySection(props: {
       }
     >
       <SessionRows
-        sessions={props.group.sessions}
+        nesting={props.group.nesting}
         currentId={props.currentId}
         menu={props.menu}
         onSelect={props.onSelect}

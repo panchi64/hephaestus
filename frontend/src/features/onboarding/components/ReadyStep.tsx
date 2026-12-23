@@ -3,6 +3,7 @@ import type { JSX } from "@solidjs/web";
 import { MetaAction, Text } from "~/ui";
 import {
   effectiveSelection,
+  endpointById,
   endpointsListing,
   rolesListing,
 } from "~/lib/stores/models";
@@ -32,7 +33,7 @@ export function ReadyStep(props: {
     const binding = roles()?.[role];
     if (!binding || binding.endpointIds.length === 0)
       return `Default · ${fallback}`;
-    const ep = (endpoints() ?? []).find((e) => e.id === binding.endpointIds[0]);
+    const ep = endpointById(binding.endpointIds[0]);
     return binding.model ?? ep?.model ?? ep?.name ?? "Set";
   };
 

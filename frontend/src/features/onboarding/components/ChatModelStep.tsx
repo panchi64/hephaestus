@@ -13,21 +13,16 @@ import {
 import {
   effectiveSelection,
   encodeModelValue,
-  modelGroups,
+  endpointById,
   refreshRoles,
+  sameSelection,
   sendBlockedReason,
   type ModelSelection,
 } from "~/lib/stores/models";
 import { updateEndpoint } from "~/features/settings/data";
 import { wholeNumber } from "~/features/settings/model";
 import { useModelAssignments } from "~/features/settings/useModelAssignments";
-import {
-  chatChoices,
-  chatReady,
-  preferredChoice,
-  scannedModel,
-  type LocalServer,
-} from "../model";
+import { chatReady, scannedModel, type LocalServer } from "../model";
 import { chatBriefing, modelReason } from "../briefings";
 import { OptionLabel } from "./OptionLabel";
 import { StatusBlock } from "./StatusBlock";
@@ -37,6 +32,8 @@ import { StepShell } from "./StepShell";
  *  operator. A pick is written at once; Continue waits for a binding with a window. */
 export function ChatModelStep(props: {
   servers: LocalServer[];
+  choices: ModelSelection[];
+  recommended: ModelSelection | null;
   onBack: () => void;
   onContinue: () => void;
 }): JSX.Element {
@@ -46,25 +43,17 @@ export function ChatModelStep(props: {
 
   const endpoints = () => a.endpoints() ?? [];
   const main = () => a.roles()?.main;
-  const choices = (): ModelSelection[] =>
-    chatChoices(modelGroups(), endpoints(), props.servers);
-
-  const endpointOf = (id: string) => endpoints().find((e) => e.id === id);
 
   const scannedFor = (sel: ModelSelection) => {
-    const ep = endpointOf(sel.endpointId);
+    const ep = endpointById(sel.endpointId);
     return ep ? scannedModel(props.servers, ep.baseUrl, sel.model) : undefined;
-  };
-  const recommended = (): string | null => {
-    const pick = preferredChoice(choices(), endpoints(), props.servers);
-    return pick ? encodeModelValue(pick) : null;
   };
 
   const hint = (sel: ModelSelection): string => {
     const scanned = scannedFor(sel);
     const parts = [
-      encodeModelValue(sel) === recommended() ? "RECOMMENDED" : "",
-      endpointOf(sel.endpointId)?.name ?? "",
+      sameSelection(sel, props.recommended) ? "RECOMMENDED" : "",
+      endpointById(sel.endpointId)?.name ?? "",
     ];
     if (scanned?.contextWindow)
       parts.push(`${contextWindow(scanned.contextWindow)} CTX`);
@@ -72,7 +61,7 @@ export function ChatModelStep(props: {
   };
 
   const options = (): ChoiceOption[] =>
-    choices().map((c) => ({
+    props.choices.map((c) => ({
       id: encodeModelValue(c),
       label: (
         <OptionLabel title={c.model} reason={modelReason(scannedFor(c))} />
@@ -90,8 +79,11 @@ export function ChatModelStep(props: {
     const window =
       scanned?.contextWindow ??
       (bound && bound.model === sel?.model ? bound.contextWindow : null);
+    // After a refused automatic pick the selection falls back to the unchosen default,
+    // which nobody picked.
+    const unpicked = refused() !== null && main()?.implicit !== false;
     return chatBriefing({
-      picked: choices().length > 0 ? sel?.model : undefined,
+      picked: props.choices.length > 0 && !unpicked ? sel?.model : undefined,
       pickedWindow: window,
       pickedLoaded: scanned?.loaded === true,
       needsWindow: needsWindow(),
@@ -105,11 +97,13 @@ export function ChatModelStep(props: {
 
   // A plain flag, read where nothing should subscribe to it.
   let picking = false;
-  const pick = async (sel: ModelSelection): Promise<void> => {
+  // The recommendation whose automatic pick was refused, until a pick lands.
+  const [refused, setRefused] = createSignal<string | null>(null);
+  const pick = async (sel: ModelSelection): Promise<boolean> => {
     picking = true;
     setBusy(true);
     try {
-      await a.pickChat(sel);
+      return await a.pickChat(sel);
     } finally {
       picking = false;
       setBusy(false);
@@ -120,19 +114,29 @@ export function ChatModelStep(props: {
   // so, and any row overrides it.
   createEffect(
     () => {
-      const list = choices();
+      const preferred = props.recommended;
       const roles = a.roles();
       if (!roles || roles.main?.implicit === false) return null;
-      return preferredChoice(list, endpoints(), props.servers);
+      // One refused pick is not tried again on its own: each try raises a toast.
+      if (!preferred || encodeModelValue(preferred) === refused()) return null;
+      // A fresh object each run, so a pick skipped while another was in flight is tried
+      // when the bindings land again.
+      return { ...preferred };
     },
     (preferred) => {
+      if (!preferred || picking) return;
       // Deferred: the store's pick reads signals, which an effect's apply half must not.
-      if (preferred && !picking) queueMicrotask(() => void pick(preferred));
+      queueMicrotask(
+        () =>
+          void pick(preferred).then((ok) => {
+            if (!ok) setRefused(encodeModelValue(preferred));
+          }),
+      );
     },
   );
 
   const pickById = (id: string | null): void => {
-    const sel = choices().find((c) => encodeModelValue(c) === id);
+    const sel = props.choices.find((c) => encodeModelValue(c) === id);
     if (sel) void pick(sel);
   };
 

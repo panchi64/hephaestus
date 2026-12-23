@@ -12,8 +12,10 @@ import {
   type ChoiceOption,
 } from "~/ui";
 import {
+  endpointById,
   endpointsListing,
   modelGroups,
+  providerById,
   providersListing,
   type ModelEndpoint,
 } from "~/lib/stores/models";
@@ -134,9 +136,7 @@ export function EndpointStep(props: {
         const server = available().find((s) => LOCAL + s.baseUrl === id);
         if (server) await connectLocal(server);
       } else {
-        const provider = (providersListing() ?? []).find(
-          (p) => PROVIDER + p.id === id,
-        );
+        const provider = providerById(id.slice(PROVIDER.length));
         if (!provider) return;
         editor.seed(null, {
           name: provider.displayName,
@@ -198,10 +198,8 @@ export function EndpointStep(props: {
   };
 
   const briefing = (): string => {
-    const latest = list().find((e) => e.id === latestId());
-    const provider = (providersListing() ?? []).find(
-      (p) => p.id === editor.values().provider,
-    );
+    const latest = endpointById(latestId());
+    const provider = providerById(editor.values().provider);
     return endpointBriefing({
       scanning: props.scanning,
       available: available(),

@@ -44,7 +44,7 @@ import {
   stagedProjectId,
 } from "~/lib/stores/stagedProject";
 import { stagedPrivate } from "~/features/private";
-import { projectsListing } from "~/lib/stores/projects";
+import { projectById, projectsListing } from "~/lib/stores/projects";
 import { createSettled } from "~/lib/settled";
 import { directoryLabel } from "../addDirectory";
 import { ChatRoomHeader } from "../components/ChatRoomHeader";
@@ -138,10 +138,7 @@ function ChatRoom(): JSX.Element {
   /** The project a staged thread would be scoped to; undefined once saved. */
   const stagedProject = createMemo(() => {
     if (currentId() !== null) return undefined;
-    const id = stagedProjectId();
-    return id
-      ? projectsListing()?.projects.find((p) => p.id === id)
-      : undefined;
+    return projectById(stagedProjectId());
   });
 
   // See `transcriptScroll.ts` for the seating behaviour.
@@ -314,15 +311,16 @@ function ChatRoom(): JSX.Element {
       viewport.isOpen("agents") ? viewport.selectedAgent() : null,
     ),
   );
+  const agentsByThread = createMemo(
+    () => new Map(subagents.latest().map((a) => [a.conversationId, a])),
+  );
   const agentDirectory: AgentDirectory = {
     find: (handle) =>
       handle
         ? subagents.latest().find((agent) => agent.handle === handle)
         : undefined,
     parentName: (agent) => {
-      const parent = subagents
-        .latest()
-        .find((each) => each.conversationId === agent.parentConversationId);
+      const parent = agentsByThread().get(agent.parentConversationId);
       return parent ? subagentShortName(parent) : speaker();
     },
     open: (agent) => viewport.openAgent(agent.id),
@@ -388,9 +386,7 @@ function ChatRoom(): JSX.Element {
   const savedProjectLabel = (): string | undefined => {
     const summary = currentSummary();
     if (!summary?.projectId) return undefined;
-    const project = projectsListing()?.projects.find(
-      (p) => p.id === summary.projectId,
-    );
+    const project = projectById(summary.projectId);
     return project ? directoryLabel(project) : summary.workspace;
   };
 

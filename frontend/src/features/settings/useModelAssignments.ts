@@ -3,6 +3,7 @@ import {
   decodeModelValue,
   effectiveSelection,
   encodeModelValue,
+  endpointById,
   endpointsListing,
   refreshEndpoints,
   refreshModels,
@@ -30,9 +31,6 @@ export const SAME_AS_CHAT = "";
 export function useModelAssignments() {
   const endpoints = endpointsListing;
   const roles = rolesListing;
-
-  const endpointById = (id: string | undefined): ModelEndpoint | undefined =>
-    id ? (endpoints() ?? []).find((e) => e.id === id) : undefined;
 
   /** Re-ask the endpoints what they serve whenever a picker opens: a model loaded since
    *  the page did is otherwise invisible, since no endpoint row changes when it appears. */

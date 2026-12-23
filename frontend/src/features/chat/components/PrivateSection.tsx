@@ -10,10 +10,13 @@ import {
   Tooltip,
   type ErrorStateProps,
 } from "~/ui";
+import type { ChatSummary } from "../model";
 import { PRIVATE_SECTION } from "../railArrivals";
 import { SessionRows, type SessionRowsProps } from "./SessionRows";
 
 export interface PrivateSectionProps extends SessionRowsProps {
+  /** Every thread in the area, nested ones included. */
+  sessions: ChatSummary[];
   unlocked: boolean;
   /** The list hasn't been read since the area opened, so no rows doesn't mean none. */
   loading: boolean;
@@ -83,7 +86,7 @@ export function PrivateSection(props: PrivateSectionProps): JSX.Element {
         <Switch
           fallback={
             <SessionRows
-              sessions={props.sessions}
+              nesting={props.nesting}
               currentId={props.currentId}
               menu={props.menu}
               onSelect={props.onSelect}

@@ -148,9 +148,15 @@ export function isUnscoped(): boolean {
 
 /** The active project's full record, or null when nothing is active. */
 export function activeProject(): Project | null {
-  const id = activeProjectId();
-  if (!id) return null;
-  return store.listing()?.projects.find((p) => p.id === id) ?? null;
+  return projectById(activeProjectId()) ?? null;
+}
+
+/** The listed project with this id, once the listing has loaded. */
+export function projectById(
+  id: string | null | undefined,
+): Project | undefined {
+  if (!id) return undefined;
+  return store.listing()?.projects.find((p) => p.id === id);
 }
 
 export function refreshProjects(): void {

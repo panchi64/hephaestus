@@ -10,7 +10,7 @@ import {
   type IconName,
 } from "~/ui";
 import { relativeTime } from "~/lib/format";
-import { canDismiss } from "~/lib/stores/notifications";
+import { canDismiss, isUnread } from "~/lib/stores/notifications";
 import type {
   Notification,
   NotificationKind,
@@ -52,7 +52,7 @@ export function NotificationRow(props: {
   onDismiss: (n: Notification) => void;
 }): JSX.Element {
   const n = () => props.notification;
-  const unread = () => !n().readAt;
+  const unread = () => isUnread(n());
   const tone = () => (n().resolvedAt ? "text-dim" : KIND_TONE[n().kind]);
   return (
     <div

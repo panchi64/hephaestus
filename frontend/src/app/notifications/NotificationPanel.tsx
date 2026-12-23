@@ -13,6 +13,7 @@ import {
 } from "~/ui";
 import {
   canDismiss,
+  isUnread,
   retryNotifications,
   useNotifications,
   type Refused,
@@ -53,7 +54,7 @@ export function NotificationPanel(props: { close: () => void }): JSX.Element {
   onSettled(() => () => clearTimeout(fadeTimer));
 
   const unreadRows = createMemo(() =>
-    notifications.items.filter((n) => !n.readAt || seen().has(n.id)),
+    notifications.items.filter((n) => isUnread(n) || seen().has(n.id)),
   );
   const groups = createMemo(() => groupByDay(notifications.items, new Date()));
   const hasRead = () =>

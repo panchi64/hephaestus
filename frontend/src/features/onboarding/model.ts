@@ -142,9 +142,9 @@ export function preferredChoice(
   endpoints: ModelEndpoint[],
   servers: LocalServer[],
 ): ModelSelection | null {
-  const baseUrl = (id: string) => endpoints.find((e) => e.id === id)?.baseUrl;
+  const baseUrls = new Map(endpoints.map((e) => [e.id, e.baseUrl]));
   const loaded = choices.find((c) => {
-    const url = baseUrl(c.endpointId);
+    const url = baseUrls.get(c.endpointId);
     return url ? scannedModel(servers, url, c.model)?.loaded === true : false;
   });
   return loaded ?? choices[0] ?? null;

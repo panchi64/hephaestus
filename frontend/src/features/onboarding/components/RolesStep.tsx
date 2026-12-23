@@ -1,6 +1,7 @@
 import type { JSX } from "@solidjs/web";
 import {
   encodeModelValue,
+  endpointById,
   modelGroups,
   type ModelSelection,
 } from "~/lib/stores/models";
@@ -9,12 +10,7 @@ import {
   type AssignableRole,
 } from "~/features/settings/useModelAssignments";
 import { modelReason, rolesBriefing } from "../briefings";
-import {
-  chatChoices,
-  embeddingChoices,
-  scannedModel,
-  type LocalServer,
-} from "../model";
+import { embeddingChoices, scannedModel, type LocalServer } from "../model";
 import { ChoiceRow, DEFAULT_PICK, type RowOption } from "./ChoiceRow";
 import { StepShell } from "./StepShell";
 
@@ -22,6 +18,7 @@ import { StepShell } from "./StepShell";
  *  its current pick. Nothing is bound here unless the operator picks it. */
 export function RolesStep(props: {
   servers: LocalServer[];
+  chatModels: ModelSelection[];
   onBack: () => void;
   onContinue: () => void;
 }): JSX.Element {
@@ -29,11 +26,11 @@ export function RolesStep(props: {
   const endpoints = () => a.endpoints() ?? [];
 
   const scanned = (sel: ModelSelection) => {
-    const ep = endpoints().find((e) => e.id === sel.endpointId);
+    const ep = endpointById(sel.endpointId);
     return ep ? scannedModel(props.servers, ep.baseUrl, sel.model) : undefined;
   };
   const endpointName = (sel: ModelSelection) =>
-    endpoints().find((e) => e.id === sel.endpointId)?.name ?? "";
+    endpointById(sel.endpointId)?.name ?? "";
 
   const toOptions = (
     list: ModelSelection[],
@@ -49,8 +46,6 @@ export function RolesStep(props: {
         .join(" · "),
     }));
 
-  const chatModels = () =>
-    chatChoices(modelGroups(), endpoints(), props.servers);
   const embedders = () =>
     embeddingChoices(modelGroups(), endpoints(), props.servers);
   const scannedEmbedder = () =>
@@ -66,9 +61,7 @@ export function RolesStep(props: {
 
   const briefing = (): string => {
     const found = scannedEmbedder();
-    const server = found
-      ? endpoints().find((e) => e.id === found.endpointId)?.name
-      : undefined;
+    const server = found ? endpointById(found.endpointId)?.name : undefined;
     return rolesBriefing(
       found && server ? { server, model: found.model } : undefined,
     );
@@ -103,7 +96,9 @@ export function RolesStep(props: {
           defaultTitle="Same as chat model"
           defaultMeaning="No extra model; background work shares the chat model."
           value={current("utility")}
-          options={toOptions(chatModels(), (sel) => modelReason(scanned(sel)))}
+          options={toOptions(props.chatModels, (sel) =>
+            modelReason(scanned(sel)),
+          )}
           onPick={pick("utility")}
         />
         <ChoiceRow

@@ -1,10 +1,7 @@
 /** Whether a chat turn can be sent, and why not.
  *
- *  Its own module rather than a function inside `models.ts` because it is policy, not
- *  state: it reads nothing, subscribes to nothing, and is the kind of decision worth
- *  checking directly. (`models.ts` builds its resources at module scope, so importing
- *  it outside a reactive root fails — which is a good reason to keep a pure rule out
- *  of it, and a poor one to leave the rule untested.)
+ *  Apart from the models store, which builds its reads at module scope, so this rule
+ *  is testable on its own.
  */
 
 /** Why a chat turn can't be sent right now, or null when it can.

@@ -1,9 +1,9 @@
 import { createMemo, createSignal } from "solid-js";
 import type { SelectOption } from "~/ui";
 import {
+  providerById,
   providersListing,
   type ModelEndpoint,
-  type ModelProvider,
 } from "~/lib/stores/models";
 import type { EndpointFormValues } from "./components/EndpointForm";
 import { isBlankOrWhole } from "./model";
@@ -51,8 +51,6 @@ export function useEndpointEditor() {
     value: EndpointFormValues[K],
   ) => setValues((f) => ({ ...f, [key]: value }));
 
-  const providerById = (id: string): ModelProvider | undefined =>
-    (providersListing() ?? []).find((p) => p.id === id);
   const providerOptions = createMemo<SelectOption[]>(() =>
     (providersListing() ?? []).map((p) => ({
       value: p.id,

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import type { Notification } from "~/lib/stream/notificationEvents";
 import {
+  isUnread,
   markConversationRead,
   retryNotifications,
   setPrivateAreaOpen,
@@ -171,6 +172,12 @@ describe("a read that fails", () => {
     expect(refused).toMatchObject({ error: { detail: "The vault is busy" } });
     expect(useNotifications().items).toHaveLength(5);
   });
+});
+
+test("a row is unread until it has a read time", () => {
+  const row = make("n1", null);
+  expect(isUnread(row)).toBe(true);
+  expect(isUnread({ ...row, readAt: row.createdAt })).toBe(false);
 });
 
 describe("markConversationRead", () => {

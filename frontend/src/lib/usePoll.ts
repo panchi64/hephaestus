@@ -3,8 +3,8 @@ import { createEffect, createMemo, onSettled, type Accessor } from "solid-js";
 export interface PollOptions {
   /** Poll only while this is true; the interval starts and stops with it. */
   while?: Accessor<boolean>;
-  /** Skip a tick while the tab is hidden, and refresh as soon as it shows again (while
-   *  polling). */
+  /** Stop the interval while the tab is hidden; refresh and restart it as soon as the tab
+   *  shows again (while polling). */
   visibleOnly?: boolean;
   /** Refresh when the window regains focus (while polling). */
   onFocus?: boolean;
@@ -21,26 +21,38 @@ export function usePoll(
     () => active(),
     (on) => {
       if (!on) return;
-      const id = setInterval(() => {
-        if (!options.visibleOnly || document.visibilityState === "visible")
-          refresh();
-      }, ms);
-      return () => clearInterval(id);
+      let id: ReturnType<typeof setInterval> | undefined;
+      const stop = () => clearInterval(id);
+      const run = () => {
+        stop();
+        id = setInterval(refresh, ms);
+      };
+      if (!options.visibleOnly) {
+        run();
+        return stop;
+      }
+      const follow = () => {
+        if (document.visibilityState === "visible") run();
+        else stop();
+      };
+      const changed = () => {
+        if (document.visibilityState === "visible") refresh();
+        follow();
+      };
+      follow();
+      document.addEventListener("visibilitychange", changed);
+      return () => {
+        document.removeEventListener("visibilitychange", changed);
+        stop();
+      };
     },
   );
   onSettled(() => {
-    const onVisible = () => {
-      if (active() && document.visibilityState === "visible") refresh();
-    };
+    if (!options.onFocus) return;
     const onFocus = () => {
       if (active()) refresh();
     };
-    if (options.visibleOnly)
-      document.addEventListener("visibilitychange", onVisible);
-    if (options.onFocus) window.addEventListener("focus", onFocus);
-    return () => {
-      document.removeEventListener("visibilitychange", onVisible);
-      window.removeEventListener("focus", onFocus);
-    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
   });
 }

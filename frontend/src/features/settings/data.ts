@@ -263,7 +263,10 @@ const [reindexStatus, setReindexStatus] = createSignal<ReindexStatus | null>(
 /** Reads the re-embed status: fetched on mount, then polled while a re-embed runs. */
 export function useReindexStatus(): Accessor<ReindexStatus | null> {
   const running = createMemo(() => reindexStatus()?.state === "running");
-  usePoll(() => void refreshReindexStatus(), 1500, { while: running });
+  usePoll(() => void refreshReindexStatus(), 1500, {
+    while: running,
+    visibleOnly: true,
+  });
   onSettled(() => void refreshReindexStatus());
   return reindexStatus;
 }
@@ -436,7 +439,7 @@ const offline = liveRead(async () =>
 
 /** Reads the offline state: fetched on mount, then polled while the caller lives. */
 export function useOfflineState(): LiveRead<OfflineState> {
-  usePoll(() => void offline.refresh(), 10_000);
+  usePoll(() => void offline.refresh(), 10_000, { visibleOnly: true });
   onSettled(() => void offline.refresh());
   return offline;
 }
@@ -461,7 +464,10 @@ const vm = liveRead(async () => toVmState(await api.get<VmStateDTO>("/vm")));
 /** Reads the VM state: fetched on mount, then polled only while the VM is starting. */
 export function useVmState(): LiveRead<VmState> {
   const starting = createMemo(() => vmNeedsPolling(vm.value()?.state));
-  usePoll(() => void vm.refresh(), 3_000, { while: starting });
+  usePoll(() => void vm.refresh(), 3_000, {
+    while: starting,
+    visibleOnly: true,
+  });
   onSettled(() => void vm.refresh());
   return vm;
 }

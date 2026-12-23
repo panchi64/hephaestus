@@ -20,6 +20,7 @@ import {
 } from "../model";
 import { healthStatus } from "./EndpointHealthFlag";
 import {
+  endpointById,
   endpointsListing,
   rolesListing,
   type ModelEndpoint,
@@ -35,8 +36,6 @@ export function FallbackChainsSection(): JSX.Element {
 
   const chainFor = (role: ChainRole): string[] =>
     roles()?.[role]?.endpointIds ?? [];
-  const endpointById = (id: string): ModelEndpoint | undefined =>
-    (endpoints() ?? []).find((e) => e.id === id);
   const endpointName = (id: string): string => endpointById(id)?.name ?? id;
   // A disabled endpoint reads as dead, since the chain switches past it.
   const chainHealth = (id: string): "nominal" | "alert" | "idle" => {
