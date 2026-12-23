@@ -110,8 +110,8 @@ _SUBTASK_PROPERTIES: frozenset[str] = frozenset({"parent_id", "depends_on"})
 _SUBTASK_STATUS = "blocked"
 
 #: Replacement prose for the library's own schema text. Its definitions carry rendered
-#: ``Attributes:`` blocks and sentences about the subtasks flag, and its properties say
-#: "plan" and point at ``read_plan``, a name this catalog never offers.
+#: ``Attributes:`` blocks and sentences about the subtasks flag, and call a task a step in
+#: a "plan", which here means Plan mode's document.
 _PLAN_DEF_TEXT: Mapping[str, str] = {
     "PlanItem": "One task in the list.",
     "TaskStatus": "Lifecycle status of a task.",
