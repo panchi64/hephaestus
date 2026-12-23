@@ -87,7 +87,10 @@ def build_client(
             raise DegradedCapabilityError(
                 f"MCP server {row.name!r} is registered as stdio but has no command"
             )
-        transport = StdioTransport(row.command, parse_args(row.args_json), env=env or None)
+        # Each toolset dials once, so a process kept for reuse would only outlive its session.
+        transport = StdioTransport(
+            row.command, parse_args(row.args_json), env=env or None, keep_alive=False
+        )
     elif row.transport in ("sse", "http"):
         if not row.url:
             raise DegradedCapabilityError(

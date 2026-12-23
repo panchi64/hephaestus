@@ -7,9 +7,12 @@ does, not because a mock said so.
 
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 from pathlib import Path
+
+import pytest
 
 from core.db import init_db, make_engine
 from core.vault import Vault
@@ -87,6 +90,32 @@ async def test_live_toolsets_hand_back_composable_pydantic_ai_toolsets():
     assert client.id == view.slug
     async with client:
         assert sorted(t.name for t in await client.list_tools()) == ["add", "echo", "receipt"]
+
+
+async def test_a_stdio_server_stops_with_the_session_that_started_it(tmp_path: Path):
+    pid_file = tmp_path / "pid"
+    launcher = tmp_path / "server.py"
+    source = [
+        "import os, pathlib, runpy",
+        f"pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid()))",
+        f"runpy.run_path({SAMPLE_SERVER!r}, run_name='__main__')",
+    ]
+    _ = launcher.write_text("\n".join(source))
+    registry = await _registry()
+    view = await registry.register(
+        OWNER, name="Sample", transport="stdio", command=sys.executable, args=[str(launcher)]
+    )
+    assert view.status == STATUS_CONNECTED, view.last_error
+
+    [(_, client)] = await registry.live_toolsets(OWNER)
+    async with client:
+        pid = int(pid_file.read_text())
+        os.kill(pid, 0)
+
+    # `client` is still referenced, so nothing but the session's end can have stopped it.
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+    assert client.id == view.slug
 
 
 async def test_the_rest_surface_registers_lists_and_gates_a_tool():
