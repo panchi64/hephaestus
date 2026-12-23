@@ -25,7 +25,7 @@ CHANGED: dict[str, dict[str, object]] = {
     # The importing host works the list's columns out from the messages.
     "Conversation": {"workspace_key": None, "message_count": None, "last_preview_enc": None},
     # A memory's id names its file on the host it came from.
-    "Memory": {"id": ...},
+    "Memory": {"id": ..., "embedding_enc": None, "embedding_model": None, "embedding_dim": None},
     "Message": {"embedding_enc": None, "embedding_model": None, "embedding_dim": None},
     "SubagentRecord": {
         "run_id": ...,

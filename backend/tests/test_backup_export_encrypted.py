@@ -11,9 +11,11 @@ from pathlib import Path
 import pytest
 from pydantic import JsonValue
 from sqlalchemy import Engine
+from sqlmodel import Session
 
 from core.db import init_db, make_engine
 from core.vault import Vault
+from models.memory import Memory
 from services.backup import (
     BackupFormatError,
     BackupSecretError,
@@ -27,6 +29,7 @@ from services.backup import service as service_module
 from services.backup.envelope import open_file
 from services.backup.manifest import BackupEntity
 from services.backup.reader import OwnedRows
+from services.embeddings import encode_vector
 from services.memory import MemoryStore
 from services.memory_files import MemoryFolder
 from services.settings_store import SettingsStore
@@ -127,7 +130,7 @@ async def test_a_tampered_header_fails_to_open(tmp_path: Path):
 async def test_a_file_saved_by_any_json_writer_opens(
     tmp_path: Path, indent: int | None, payload_first: bool
 ):
-    """Files up to now were re-serialized by the browser before they were saved."""
+    """A browser may have re-serialized the file before saving it."""
     engine, vault, backup = await _host(tmp_path)
     _ = await _seed(engine, vault)
     original = await _export(backup)
@@ -248,6 +251,30 @@ async def test_it_decrypts_and_restores_on_a_completely_different_host(tmp_path:
     assert [m.pinned for m in sorted(restored, key=lambda m: m.content)] == [True, False]
 
 
+async def test_a_memory_with_a_vector_travels_without_it(tmp_path: Path):
+    source_engine, source_vault, source = await _host(tmp_path, "source")
+    with Session(source_engine) as session:
+        session.add(
+            Memory(
+                owner_id=OWNER,
+                content_enc=source_vault.encrypt_str("Deploys go out on Thursdays"),
+                embedding_enc=encode_vector(source_vault, [0.5] * 768),
+                embedding_model="embed-m",
+                embedding_dim=768,
+            )
+        )
+        session.commit()
+
+    envelope = await _export(source, include=["memories"])
+
+    target_engine, target_vault, target = await _host(tmp_path, "target")
+    report = await target.import_backup(OWNER, BACKUP_SECRET, BytesIO(envelope))
+    assert report.imported["memories"] == 1
+    [restored] = await _memories(target_engine, target_vault).list_memories(OWNER)
+    assert restored.content == "Deploys go out on Thursdays"
+    assert not restored.has_embedding
+
+
 async def test_include_selects_groups(tmp_path: Path):
     engine, vault, backup = await _host(tmp_path)
     _ = await _seed(engine, vault)
@@ -260,10 +287,8 @@ async def test_include_selects_groups(tmp_path: Path):
 
 
 async def test_the_streamed_document_has_the_same_shape_every_entity_is_present(tmp_path: Path):
-    # The payload is written straight into the gzip stream one entity at a time rather than
-    # assembled as a dict and dumped — which is only safe if the punctuation comes out
-    # right. Every marked entity must appear under its section, including the ones that
-    # exported no rows, because the importer looks tables up by name.
+    # The JSON is written by hand, one entity at a time, and the importer looks tables up by
+    # name, so an entity with no rows must still appear.
     engine, vault, backup = await _host(tmp_path)
     _ = await _seed(engine, vault)
 

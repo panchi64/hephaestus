@@ -163,6 +163,8 @@ class ShellCategory(ShellToolset[RunDeps]):
                 starting.started(key, _started_id(result))
         ended = str(tool_args.get("command_id")) if _saw_end(name, result) else None
         if isinstance(result, str) and result.startswith(UNKNOWN_COMMAND):
+            if baselines is not None and ended is not None:
+                baselines.ended(key, ended)
             raise ModelRetry(
                 render_tool_error(
                     f"no background command has the ID {tool_args.get('command_id')!r}",
@@ -275,11 +277,13 @@ def _started_id(result: object) -> str | None:
 
 
 def _saw_end(name: str, result: object) -> bool:
-    """Whether the call's result shows its command stopped or finished."""
-    if not isinstance(result, str) or result.startswith(UNKNOWN_COMMAND):
+    """Whether the call's result shows its command stopped, finished, or gone with its job
+    folder, which a stop cut off before it returned leaves behind."""
+    if not isinstance(result, str):
         return False
     return name == "stop_command" or (
-        name == "check_command" and _FINISHED.search(result) is not None
+        name == "check_command"
+        and (result.startswith(UNKNOWN_COMMAND) or _FINISHED.search(result) is not None)
     )
 
 

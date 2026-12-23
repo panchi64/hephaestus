@@ -36,7 +36,10 @@ class Memory(Table, table=True):
     # and is re-embedded on the importing host. An id is the memory's file name on the
     # exporting host, so an import takes a fresh one and is written out as a file there.
     __backup__: ClassVar[BackupSpec] = BackupSpec(
-        section="memories", natural_key=("content_enc",), fresh_ids=True
+        section="memories",
+        natural_key=("content_enc",),
+        omit=("embedding_enc", "embedding_model", "embedding_dim"),
+        fresh_ids=True,
     )
 
     # The memory's file name in the memory folder (``services/memory_files.py``); a row with

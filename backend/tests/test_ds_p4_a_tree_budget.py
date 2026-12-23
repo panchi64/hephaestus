@@ -175,6 +175,36 @@ async def test_an_operator_turn_in_an_agent_thread_no_longer_cached_clears_the_b
         assert dispatcher.unattended_turns(root) == 0
 
 
+async def test_a_failed_root_lookup_still_dispatches_what_is_queued(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    patch_model_resolution(monkeypatch)
+    async with client_app() as (_client, app):
+        _, threads = await _tree(app)
+        dispatcher = _dispatcher(app)
+        run = Run(
+            id="operator-turn",
+            kind="chat",
+            owner_id=OPERATOR_ID,
+            stream=RunStream(),
+            conversation_id=threads[0],
+        )
+        dispatched: list[str] = []
+
+        async def broken(_self: InboxDispatcher, _conversation_id: str) -> str:
+            raise RuntimeError("database is locked")
+
+        async def dispatch(_self: InboxDispatcher, _owner_id: str, conversation_id: str) -> None:
+            dispatched.append(conversation_id)
+
+        monkeypatch.setattr(InboxDispatcher, "root_of", broken)
+        monkeypatch.setattr(InboxDispatcher, "dispatch", dispatch)
+        dispatcher.observed(run)
+        await dispatcher.settled(run, False)
+
+        assert dispatched == [threads[0]]
+
+
 async def test_a_wake_that_opens_no_turn_spends_nothing(monkeypatch: pytest.MonkeyPatch):
     patch_model_resolution(monkeypatch)
     async with client_app() as (_client, app):

@@ -191,8 +191,6 @@ class InboxDispatcher:
             raise RuntimeError("the inbox dispatcher needs the app to start an operator turn")
         return app
 
-    # -- the tree's budget --------------------------------------------------------------
-
     def remember_root(self, conversation_id: str, root: str) -> None:
         """Note which tree a spawned agent's thread belongs to."""
         if root:
@@ -227,8 +225,6 @@ class InboxDispatcher:
         """Mark the tree's whole unattended-turn budget as used."""
         self._budgets.exhaust(root)
 
-    # -- the run-terminal seam ----------------------------------------------------------
-
     def observed(self, run: Run) -> None:
         """The sync half: an operator turn clears its tree's budget before anything reacts
         to it ending."""
@@ -261,7 +257,7 @@ class InboxDispatcher:
         try:
             if run.conversation_id is None:
                 return
-            root = await self.root_of(run.conversation_id) if run.kind == "chat" else None
+            root = await self._operator_root(run)
             if root is not None and run.id in self._unrooted and root != run.conversation_id:
                 # Before the dispatch, which would otherwise meet the budget still spent.
                 self._budgets.reset(root)
@@ -277,7 +273,16 @@ class InboxDispatcher:
             if ending is not None and not ending.done():
                 ending.set_result(None)
 
-    # -- dispatching --------------------------------------------------------------------
+    async def _operator_root(self, run: Run) -> str | None:
+        """The root of the tree an operator turn ran in; None for any other run, or when it
+        can't be read, which must not keep the thread's own queue from its next turn."""
+        if run.kind != "chat" or run.conversation_id is None:
+            return None
+        try:
+            return await self.root_of(run.conversation_id)
+        except Exception:
+            logger.exception("inbox: could not read the tree of run %s", run.id)
+            return None
 
     def kick(self, owner_id: str, conversation_id: str) -> None:
         """Schedule a dispatch from synchronous code: a claim released with nothing having

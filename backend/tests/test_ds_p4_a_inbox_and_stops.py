@@ -112,6 +112,11 @@ async def test_a_settling_run_does_not_make_an_earlier_stop_look_recent(
         later = time.monotonic()
         await wake.stopped_idle(row, StopCause.parent)
         assert wake.stop_cause(thread) is StopCause.parent
-        assert wake.stopped_since(thread, began) is StopCause.parent
+        assert wake.stopped_since(thread, began) is StopCause.operator
         assert wake.stopped_since(thread, later) is None
+
+        # Stopping what is below a thread leaves who stopped the thread's own agent.
+        _ = await app_state(app).capabilities.get(SubtreeStopper).stop_below(OPERATOR_ID, thread)
+        assert wake.stop_cause(thread) is StopCause.parent
+        assert wake.stopped_since(thread, later) is StopCause.operator
         await settle(app)

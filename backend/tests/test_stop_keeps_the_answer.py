@@ -198,9 +198,6 @@ def _text(messages: Sequence[ModelMessage]) -> list[str]:
     return [m.text for m in messages if isinstance(m, ModelResponse) and m.text]
 
 
-# --- the operator's stop ----------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     "chunks",
     [
@@ -328,12 +325,10 @@ async def test_a_stop_in_a_resumed_turn_keeps_the_text(tmp_path: Path) -> None:
     await thread.store.stop()
 
 
-# --- the other endings ------------------------------------------------------------
-
-
 async def test_an_inactivity_timeout_keeps_the_text(tmp_path: Path) -> None:
     thread = await _Thread.open(tmp_path)
-    run = thread.submit(RunRegistry(inactivity_timeout_s=0.1), "the question", _Cut([_HALF]).model)
+    # Long enough that a busy machine still streams the text before it fires.
+    run = thread.submit(RunRegistry(inactivity_timeout_s=1.0), "the question", _Cut([_HALF]).model)
     await run.wait()
 
     assert run.status is RunStatus.blocked
@@ -409,9 +404,6 @@ async def test_a_stop_while_waiting_to_resend_leaves_out_the_retracted_text(
     await thread.store.stop()
 
 
-# --- what the providers are sent --------------------------------------------------
-
-
 def _capturing(bodies: list[dict[str, JsonValue]]) -> httpx2.AsyncClient:
     """A client that keeps each request body and refuses the request."""
 
@@ -449,9 +441,6 @@ async def test_the_next_request_to_a_provider_carries_the_partial_answer(
     assert _HALF in json.dumps(turns[1])
     assert "work_step" not in json.dumps(turns)
     await thread.store.stop()
-
-
-# --- what is kept of a cut response -----------------------------------------------
 
 
 def _kept(*parts: ModelResponsePart, provider: str | None = None) -> list[ModelResponsePart]:

@@ -29,7 +29,7 @@ class SubagentStopper(SubtreeStopper):
     @override
     async def stop_below(self, owner_id: str, conversation_id: str) -> list[str]:
         """Stop every live agent below a thread, for the operator."""
-        self._wake.note_stop(conversation_id, StopCause.operator)
+        self._wake.note_stop_below(conversation_id, StopCause.operator)
         below = await self._records.descendants(conversation_id, owner_id)
         return await self._stop_live(owner_id, below, caller=conversation_id)
 

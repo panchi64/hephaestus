@@ -123,9 +123,11 @@ class _Outcome:
 
 @dataclass(frozen=True)
 class _Stop:
-    cause: StopCause
-    #: When it was asked for, by monotonic clock; None for a stop known only from a run's end.
-    at: float | None = None
+    #: Who stopped the thread's own agent; None when only the agents below it were stopped.
+    cause: StopCause | None
+    #: Who last asked for a stop reaching the agents below, and when by monotonic clock; None
+    #: for a stop known only from a run's end.
+    asked: tuple[StopCause, float] | None = None
 
 
 class SubagentWake:
@@ -153,7 +155,13 @@ class SubagentWake:
     def note_stop(self, conversation_id: str, cause: StopCause) -> None:
         """Remember who is stopping this thread, for a refusal to name and for launches in
         flight below it."""
-        self._stops[conversation_id] = _Stop(cause, time.monotonic())
+        self._stops[conversation_id] = _Stop(cause, (cause, time.monotonic()))
+
+    def note_stop_below(self, conversation_id: str, cause: StopCause) -> None:
+        """Remember who is stopping the agents below this thread, for launches in flight. Who
+        stopped the thread's own agent stays as it was."""
+        asked = (cause, time.monotonic())
+        self._stops[conversation_id] = _Stop(self.stop_cause(conversation_id), asked)
 
     def stop_cause(self, conversation_id: str) -> StopCause | None:
         """Who stopped the agent in this thread, when this process saw it happen."""
@@ -161,11 +169,13 @@ class SubagentWake:
         return stop.cause if stop is not None else None
 
     def stopped_since(self, conversation_id: str, since: float) -> StopCause | None:
-        """Who asked for this thread to stop at or after ``since``, by monotonic clock."""
+        """Who asked for this thread, or the agents below it, to stop at or after ``since``,
+        by monotonic clock."""
         stop = self._stops.get(conversation_id)
-        if stop is None or stop.at is None or stop.at < since:
+        if stop is None or stop.asked is None:
             return None
-        return stop.cause
+        cause, at = stop.asked
+        return cause if at >= since else None
 
     def file(self, run_id: str, report: FiledReport) -> None:
         """Hold a spawned agent's report until its run ends. A second one replaces it."""
@@ -182,8 +192,6 @@ class SubagentWake:
     def spend_budget(self, root: str) -> None:
         """Mark the tree's whole unattended-turn budget as used."""
         self._dispatcher.spend_budget(root)
-
-    # -- what an agent still waits on -----------------------------------------------
 
     async def working_children(self, owner_id: str, conversation_id: str) -> list[SubagentRecord]:
         """The agents this thread spawned itself whose report is still to come, oldest first."""
@@ -215,8 +223,6 @@ class SubagentWake:
         return any(m.source == "subagent" for m in inbox.deliverable()) or bool(
             await self.working_children(owner_id, conversation_id)
         )
-
-    # -- the run-terminal seam ------------------------------------------------------
 
     def observed(self, run: Run) -> None:
         """The sync half: the agent's report is on its way though its run has ended."""
@@ -264,8 +270,6 @@ class SubagentWake:
             return
         _ = inbox.enqueue(NOBODY_LEFT, source="system", notice="report-due")
         await self._dispatcher.dispatch(owner_id, thread)
-
-    # -- a sub-agent finished -------------------------------------------------------
 
     async def _report(self, run: Run) -> SubagentRecord | None:
         """Report how a spawned agent's turn ended to the thread that spawned it. Returns its
@@ -405,7 +409,7 @@ class SubagentWake:
             # the agent up again and it may be launching agents that stop never meant.
             thread = row.child_conversation_id
             known = self._stops.get(thread)
-            self._stops[thread] = _Stop(outcome.cause, known.at if known is not None else None)
+            self._stops[thread] = _Stop(outcome.cause, known.asked if known is not None else None)
         if outcome.filed is not None and outcome.summary and outcome.status != "cancelled":
             # Before parking, which can outlast the time a shutdown gives this.
             try:
@@ -463,10 +467,8 @@ class SubagentWake:
                 context_window=run.context_window if run is not None else None,
             )
         except Exception:
-            # Guarded alone: closing the row is bookkeeping, delivery is the work. A failed
-            # write (concurrent turns and drainers can hold SQLite's writer lock past its
-            # retries) would otherwise cost the parent a report nothing else holds. The card
-            # stays wrong until a restart reports it again; the thread still hears.
+            # Guarded alone: a write that outlasts SQLite's lock retries must not cost the parent
+            # its report. The card stays wrong until a restart reports it again.
             logger.exception("subagents: could not close out %s", row.id)
 
     @staticmethod
@@ -581,8 +583,6 @@ class SubagentWake:
         slug = (await projects.slugs(row.owner_id)).get(row.project_id, "")
         path = Place("worktrees", child_worktree_name(slug, handle)).path
         return parked_note(handle, path, child_branch_for(holder, delegation), changed)
-
-    # -- delivering it --------------------------------------------------------------
 
     async def deliver(
         self,

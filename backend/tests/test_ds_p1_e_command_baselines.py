@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 import pytest
-from pydantic_ai import RunContext
+from pydantic_ai import ModelRetry, RunContext
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 from pydantic_ai.workspaces import LocalWorkspaceBackend, Workspace
@@ -78,6 +78,15 @@ async def test_the_baseline_goes_with_the_last_background_command(
     assert baselines.get(deps.workspace_key) is not None
 
     _ = await _call(shell, ctx, "stop_command", {"command_id": second})
+
+    assert baselines.get(deps.workspace_key) is None
+
+    # As a stop cut off before it returned leaves it: the job is gone, its end unread.
+    baselines.starting(deps.workspace_key)
+    baselines.set(deps.workspace_key, Baseline({}, 0))
+    baselines.started(deps.workspace_key, second)
+    with pytest.raises(ModelRetry, match="no background command has the ID"):
+        _ = await _call(shell, ctx, "stop_command", {"command_id": second})
 
     assert baselines.get(deps.workspace_key) is None
 

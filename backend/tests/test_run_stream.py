@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Sequence
 
+from core.broadcast import SUBSCRIBER_QUEUE_MAX
 from core.shutdown import begin_shutdown, reset_shutdown
 from runs import Event, RunStream
 from runs.events import AnswerDelta, StepCompleted, ThinkingDelta
@@ -127,8 +128,6 @@ async def test_backlog_then_live_no_gap_no_duplicate():
 async def test_slow_subscriber_is_dropped_not_grown_unbounded():
     # A consumer that never drains is evicted once its queue fills, instead of
     # letting emit() buffer for it without bound.
-    from runs.stream import SUBSCRIBER_QUEUE_MAX
-
     stream = RunStream()
 
     async def stalled():  # registers, then never reads
