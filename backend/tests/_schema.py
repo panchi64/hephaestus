@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import threading
 
+from alembic import command
+from alembic.config import Config
 from sqlalchemy import Engine
 from sqlalchemy.pool import PoolProxiedConnection
 from sqlcipher3 import dbapi2 as sqlite3
@@ -29,6 +31,14 @@ import core.db
 #: The unpatched startup path. Held before `conftest` swaps the fast one in, so the
 #: template below is built by the same code production boots with.
 real_init_db = core.db.init_db
+
+
+def init_db_at(engine: Engine, revision: str) -> None:
+    """Bring an empty database to the schema of an earlier revision, to be upgraded from there."""
+    config = Config(str(core.db.ALEMBIC_INI))
+    config.attributes["connection"] = engine
+    command.upgrade(config, revision)
+
 
 _lock = threading.Lock()
 _template: sqlite3.Connection | None = None

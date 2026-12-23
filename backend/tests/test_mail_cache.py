@@ -19,6 +19,7 @@ from sqlmodel import Session, select
 from core.db import in_session, init_db, make_engine
 from core.vault import Vault
 from plugins.mail.models import MailMessage
+from plugins.mail.services.drafts import KIND_SUGGESTED
 from plugins.mail.services.errors import MailUnavailableError
 from plugins.mail.services.models import MailAddress, MailBody, MailHeader
 from plugins.mail.services.service import AccountView, MailService
@@ -304,6 +305,39 @@ async def test_a_probe_records_operator_facing_health(mail: _Mail):
     broken = await service.probe_account("operator", account.id)
     assert broken.status == "error"
     assert "could not reach" in (broken.error_detail or "")
+
+
+@pytest.mark.parametrize("act", ["move", "delete"])
+async def test_a_message_that_goes_takes_its_suggested_replies_but_no_written_one(
+    mail: _Mail, act: str
+):
+    service, account, transport, _engine, _vault = mail
+    view = (await service.list_messages("operator", account_id=account.id))[0]
+    written = await service.drafts.create(
+        "operator",
+        account.id,
+        in_reply_to_id=view.id,
+        to=[view.from_address],
+        subject=view.subject,
+        body="My own words",
+    )
+    _ = await service.drafts.create(
+        "operator", account.id, in_reply_to_id=view.id, kind=KIND_SUGGESTED, body="Sure!"
+    )
+    if act == "move":
+        await service.move_message("operator", view.id, "Archive")
+    else:
+        await service.delete_message("operator", view.id)
+
+    [left] = await service.drafts.list_drafts("operator")
+    assert left == replace(written, in_reply_to_id=None)
+    edited = await service.drafts.update("operator", left.id, body="My last words")
+    _ = await service.send(
+        "operator", account.id, to=list(edited.to), subject=edited.subject, body=edited.body
+    )
+    await service.drafts.mark_sent("operator", edited.id)
+    assert transport.sent[0].to == (MailAddress(address=view.from_address),)
+    assert await service.drafts.list_drafts("operator") == []
 
 
 async def test_deleting_an_account_cascades_its_cached_mail(mail: _Mail):
