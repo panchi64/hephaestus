@@ -316,6 +316,47 @@ class TestAScriptsCalls:
         script = _script_result(run)
         assert "directly, outside `run_code`" in s(_result_of(script))
 
+    async def test_a_tool_held_in_a_variable_runs_as_a_nested_call(self):
+        calls: list[str] = []
+        model, _ = _script_then_answer('f = x_look\nawait f(name="a")')
+        run, _, _ = await _drive(model, _gated_categories(calls))
+
+        assert calls == ["look:a"]
+        nested = [f for f in _frames(run) if f.parent_tool_call_id == "s"]
+        assert [(f.type, f.name) for f in nested] == [
+            ("tool.started", "x_look"),
+            ("tool.completed", "x_look"),
+        ]
+
+    async def test_a_tool_held_in_a_variable_still_needs_the_operator(self):
+        calls: list[str] = []
+        code = (
+            "f = x_recall\n"
+            'out = ""\n'
+            "try:\n"
+            '    await f(query="q")\n'
+            "except Exception as e:\n"
+            "    out = str(e)\n"
+            "out"
+        )
+        model, _ = _script_then_answer(code)
+        run, _, _ = await _drive(model, _gated_categories(calls))
+
+        assert calls == []
+        failed = next(f for f in _frames(run) if isinstance(f, ToolFailed))
+        assert (failed.name, failed.parent_tool_call_id) == ("x_recall", "s")
+        assert "directly, outside `run_code`" in failed.error
+
+    async def test_a_tool_the_level_does_not_fold_has_no_name_to_hold(self):
+        calls: list[str] = []
+        model, _ = _script_then_answer('f = x_launch\nawait f(text="a")')
+        run, _, _ = await _drive(model, _gated_categories(calls))
+
+        assert calls == []
+        failed = next(f for f in _frames(run) if isinstance(f, ToolFailed))
+        assert failed.tool_call_id == "s"
+        assert "x_launch" in failed.error
+
     async def test_the_same_call_made_directly_still_parks(self):
         calls: list[str] = []
         model, _ = _script_then_answer("", direct=("x_recall", {"query": "q"}))
