@@ -91,6 +91,9 @@ class SubagentRecord(Table, table=True):
     #: The status ``summary_enc`` was filed with while it is still on its way to the parent;
     #: null once it is there. Set at startup, the process ended before handing it over.
     filed_status: str | None = Field(default=None)
+    #: The limit that had cut the agent off before it filed that report (a
+    #: ``runs.stop.StopCause``), which makes it ``stopped`` once the report is there.
+    filed_cause: str | None = Field(default=None)
     #: The status it had ended with, while its current turn owes no report (a message its
     #: parent did not send woke it). A turn that dies with the process goes back to this.
     standing_status: str | None = Field(default=None)

@@ -169,4 +169,4 @@ def _settle_record(record: FileRow, root: str, prompts: set[object]) -> None:
     reported = record.get("filed_status") or record.get("standing_status")
     if reported in _FINISHED:
         record["status"] = reported
-    record["filed_status"] = record["standing_status"] = None
+    record["filed_status"] = record["filed_cause"] = record["standing_status"] = None

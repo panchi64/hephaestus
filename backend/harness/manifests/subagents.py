@@ -39,7 +39,7 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     dispatcher = ctx.services.get(InboxDispatcher)
     wake = SubagentWake(ctx, records, dispatcher)
     runs = ctx.services.get(RunRegistry)
-    stopper = SubagentStopper(records, wake, runs)
+    stopper = SubagentStopper(ctx, records, wake, runs)
     launcher = ConversationSubagents(ctx, records, wake, stopper)
     opened = datetime.now(UTC)
 

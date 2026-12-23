@@ -8,7 +8,7 @@ import random
 import pytest
 from pydantic_ai import ModelRetry
 
-from harness.manifests._subagent_wake import report_text
+from harness.manifests._report_text import report_text
 from models.subagent import SubagentRecord
 from prompts.voice import CLASSES
 from routes.deps import app_state

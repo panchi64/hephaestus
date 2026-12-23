@@ -85,8 +85,9 @@ from services.subagents.models import spawn_model
 from services.subagents.stopper import Stopped
 from services.workspace import DELEGATION_SEP, split_workspace_key
 
+from ._report_text import OPERATOR_STOPPED, RESPAWN_HINT
 from ._subagent_stop import SubagentStopper
-from ._subagent_wake import OPERATOR_STOPPED, RESPAWN_HINT, SubagentWake
+from ._subagent_wake import SubagentWake
 
 logger = logging.getLogger(__name__)
 
@@ -606,7 +607,7 @@ class ConversationSubagents(SubagentLauncher):
             ledger_thread=ledger_thread,
         )
         if not delivered:
-            cause = self._wake.stop_cause(found.conversation_id)
+            cause = self._wake.stops.cause(found.conversation_id)
             hints: list[str] = []
             if cause is StopCause.operator:
                 hints.append(OPERATOR_STOPPED)

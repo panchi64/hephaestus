@@ -18,7 +18,7 @@ from .list_columns import (
     StoredMessages,
     clip_preview,
     fill_list_columns,
-    open_preview,
+    preview_if_readable,
     read_messages,
 )
 from .reading import path_tip
@@ -50,10 +50,11 @@ class ListingMixin(StoreCore):
         else:
             model = conversation.model
             if unfilled is not None:
-                count, preview = unfilled.total, open_preview(self._vault, unfilled.newest_text_enc)
+                count, sealed = unfilled.total, unfilled.newest_text_enc
             else:
-                count = conversation.message_count or 0
-                preview = open_preview(self._vault, conversation.last_preview_enc)
+                count, sealed = conversation.message_count or 0, conversation.last_preview_enc
+            # One damaged message must not take the whole list down.
+            preview = preview_if_readable(self._vault, sealed)
         return ConversationSummaryView(
             id=conversation.id,
             title=self._open_title(conversation),

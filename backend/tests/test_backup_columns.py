@@ -34,6 +34,7 @@ CHANGED: dict[str, dict[str, object]] = {
         "delegation_id": None,
         "base_ref": None,
         "filed_status": None,
+        "filed_cause": None,
         "standing_status": None,
     },
 }

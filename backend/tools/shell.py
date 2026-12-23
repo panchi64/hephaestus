@@ -76,6 +76,9 @@ SHELL_STATE = f"{SESSION.path}/{_STATE_FOLDER}"
 _STARTED_ID = re.compile(r"\nID: ([0-9a-f]{32})\Z")
 _FINISHED = re.compile(r"\n\[status: finished\](?:\n\[exit code: -?\d+\])?\Z")
 
+#: What a check or a stop says of a command it started whose job folder is gone.
+ENDED_WITHOUT_OUTPUT = "This command has ended and its output is gone."
+
 #: The tools that start something new, so a checkpoint is taken first.
 _STARTING_TOOLS = frozenset({"run_command", "start_command"})
 
@@ -163,17 +166,20 @@ class ShellCategory(ShellToolset[RunDeps]):
                 starting.started(key, _started_id(result))
         ended = str(tool_args.get("command_id")) if _saw_end(name, result) else None
         if isinstance(result, str) and result.startswith(UNKNOWN_COMMAND):
-            if baselines is not None and ended is not None:
-                baselines.ended(key, ended)
-            raise ModelRetry(
-                render_tool_error(
-                    f"no background command has the ID {tool_args.get('command_id')!r}",
-                    hints=["pass the ID `start_command` returned"],
+            if baselines is None or ended is None or not baselines.is_unread(key, ended):
+                raise ModelRetry(
+                    render_tool_error(
+                        f"no background command has the ID {tool_args.get('command_id')!r}",
+                        hints=["pass the ID `start_command` returned"],
+                    )
                 )
-            )
+            # Not a failure, which couldn't carry what the command changed to the work log.
+            result = ENDED_WITHOUT_OUTPUT
+        elif isinstance(result, str):
+            result = framed_output(name, result)
         notes = [*await _quarantine_notes(ctx.deps), *_egress_notes(ctx.deps)]
         if isinstance(result, str):
-            result = with_notes(framed_output(name, result), notes)
+            result = with_notes(result, notes)
         diff = await _changed(ctx.deps, watch) if watch is not None else None
         if watch is not None and baselines is not None and ended is not None:
             baselines.ended(key, ended)

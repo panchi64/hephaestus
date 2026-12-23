@@ -12,6 +12,7 @@ from pydantic_ai import ModelResponse, TextPart
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
+from harness.manifest import HarnessContext
 from harness.manifests._inbox_dispatch import InboxDispatcher
 from harness.manifests._subagent_wake import SubagentWake
 from models.subagent import SubagentRecord
@@ -124,11 +125,11 @@ async def test_deleting_a_thread_removes_its_agents_session_folders():
 async def test_a_report_still_on_its_way_starts_nothing_on_the_deleted_thread(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    async def slow_park(_self: SubagentWake, _row: SubagentRecord) -> str | None:
+    async def slow_park(_ctx: HarnessContext, _row: SubagentRecord) -> str | None:
         await asyncio.sleep(0.2)
         return None
 
-    monkeypatch.setattr(SubagentWake, "park", slow_park)
+    monkeypatch.setattr("harness.manifests._subagent_wake.park_worktree", slow_park)
     async with client_app() as (client, app):
         root = await _root(app)
         child = await _spawn_held(app, root)

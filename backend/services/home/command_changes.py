@@ -92,6 +92,10 @@ class CommandBaselines:
             self._unread.setdefault(key, builtins.set()).add(command_id)
         self._drop_if_idle(key)
 
+    def is_unread(self, key: str, command_id: str) -> bool:
+        """Whether this command was started here and its end has not been read."""
+        return command_id in self._unread.get(key, ())
+
     def ended(self, key: str, command_id: str) -> None:
         """A command's end and the changes it left have been read."""
         if key in self._unread:

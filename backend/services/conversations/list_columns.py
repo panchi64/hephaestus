@@ -58,6 +58,14 @@ def open_preview(vault: Vault, text_enc: str | None) -> str | None:
     return clip_preview(text)
 
 
+def preview_if_readable(vault: Vault, text_enc: str | None) -> str | None:
+    """:func:`open_preview`, or None for a text that can't be opened."""
+    try:
+        return open_preview(vault, text_enc)
+    except InvalidTag, ValueError:
+        return None
+
+
 def clip_preview(text: str) -> str | None:
     """A preview's worth of ``text``. Clipping it again gives the same thing."""
     return text[:PREVIEW_CHARS].rstrip() or None

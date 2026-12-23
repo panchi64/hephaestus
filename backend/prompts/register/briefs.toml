@@ -183,7 +183,7 @@ kind = "fact"
 [[boundary]]
 id = "B-225"
 text = "Don't relaunch it or redo its task unless the operator asks."
-source = "harness.manifests._subagent_wake.OPERATOR_STOPPED"
+source = "harness.manifests._report_text.OPERATOR_STOPPED"
 kind = "preference"
 principle = "decision"
 why = "The operator stopped it; relaunching overrules them."
@@ -335,9 +335,15 @@ kind = "fact"
 [[boundary]]
 id = "B-801"
 text = "Its last reply in its own thread, which is not a report:"
-source = "harness.manifests._subagent_wake.STOPPED_LAST_REPLY"
+source = "harness.manifests._report_text.STOPPED_LAST_REPLY"
 kind = "fact"
 why = "A stopped agent's last prose was read by its parent as a filed report."
+
+[[boundary]]
+id = "B-806"
+text = "None of your agents is working any more, and no report from them is on its way."
+source = "harness.manifests._subagent_wake.NOBODY_LEFT"
+kind = "fact"
 
 [[boundary]]
 id = "B-562"

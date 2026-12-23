@@ -18,71 +18,33 @@ a message its parent did not send.
 from __future__ import annotations
 
 import logging
-import time
-from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
-from pathlib import Path
 from uuid import uuid4
 
 from core.bounded import BoundedDict
 from core.diagnostics import plain_error
 from core.exceptions import NotFoundError
-from core.fork import MergeReport
 from core.keyed_locks import KeyedLocks
-from core.untrusted import elide_middle_fenced
 from harness.manifest import HarnessContext
-from harness.manifests._inbox_dispatch import WAKE_CHAIN_LIMIT, WAKE_KIND, InboxDispatcher
+from harness.manifests._inbox_dispatch import InboxDispatcher
+from harness.manifests._report_text import CUT_OFF, report_text
+from harness.manifests._stop_record import StopRecord
 from harness.manifests._subagent_tree import Settling, working_children
+from harness.manifests._worktree_parking import park_worktree
 from models.subagent import SubagentRecord
 from runs import QueuedMessage, Run, RunRegistry, RunStatus
 from runs.events import MessageSource, now_utc
 from runs.lanes import is_attended, is_chat_turn
 from runs.stop import StopCause, stopped_phrase
 from services.conversations import ConversationStore
-from services.home.paths import Place
-from services.home.table import child_worktree_name
-from services.projects import ProjectStore, WorktreeManager
-from services.projects.repo import WorktreeError, branch_for, child_branch_for
 from services.subagent_store import SubagentStore
 from services.subagents import FiledReport
-from services.subagents.callsigns import designation
-from services.subagents.report import report_heading
-from services.vm import ConversationMachines
-from services.workspace import split_workspace_key
 
 logger = logging.getLogger(__name__)
 
-__all__ = [
-    "NO_REPORT",
-    "OPERATOR_STOPPED",
-    "RESPAWN_HINT",
-    "STOPPED_LAST_REPLY",
-    "WAKE_CHAIN_LIMIT",
-    "WAKE_KIND",
-    "SubagentWake",
-    "report_text",
-]
-
-#: How many stopped threads are remembered, with who stopped each.
-_STOPS_CACHED = 512
-
-#: What a parent is told about an agent the operator stopped.
-OPERATOR_STOPPED = (
-    "The operator stopped this agent. Don't relaunch it or redo its task unless the operator asks."
-)
-
-#: What a parent is told about an agent it stopped itself.
-RESPAWN_HINT = "Spawn a new agent if the work still needs doing."
-
-#: How many changed files a parked sub-agent's note names before counting the rest.
-_FILES_LISTED = 20
-
 #: How many filed reports wait for their run to end. One per running sub-agent at most.
 _FILED_CACHED = 256
-
-#: What introduces a stopped agent's last reply, which it never filed as a report.
-STOPPED_LAST_REPLY = "Its last reply in its own thread, which is not a report:"
 
 #: What an unattended turn that ended without filing a report is settled with.
 NO_REPORT = "it ended without reporting"
@@ -121,15 +83,6 @@ class _Outcome:
     filed: str | None = None
 
 
-@dataclass(frozen=True)
-class _Stop:
-    #: Who stopped the thread's own agent; None when only the agents below it were stopped.
-    cause: StopCause | None
-    #: Who last asked for a stop reaching the agents below, and when by monotonic clock; None
-    #: for a stop known only from a run's end.
-    asked: tuple[StopCause, float] | None = None
-
-
 class SubagentWake:
     """Delivers reports and messages between the agents of a delegation tree."""
 
@@ -144,38 +97,14 @@ class SubagentWake:
         # Reports filed by runs still going, by run id. In memory like the runs themselves,
         # which a restart ends anyway.
         self._filed: BoundedDict[str, FiledReport] = BoundedDict(_FILED_CACHED)
-        self._stops: BoundedDict[str, _Stop] = BoundedDict(_STOPS_CACHED)
+        #: Marked by the stopper before it cancels, and here when a stopped agent settles.
+        self.stops: StopRecord = StopRecord()
         # The outcome a limit left, by agent thread, while that agent takes its report turn.
         self._graced: dict[str, _Outcome] = {}
         self._settling: Settling = dispatcher.settling
         # One hand-back at a time per parent, so each names the others truthfully and the
         # last one in names nobody.
         self._handing_back: KeyedLocks[str] = KeyedLocks()
-
-    def note_stop(self, conversation_id: str, cause: StopCause) -> None:
-        """Remember who is stopping this thread, for a refusal to name and for launches in
-        flight below it."""
-        self._stops[conversation_id] = _Stop(cause, (cause, time.monotonic()))
-
-    def note_stop_below(self, conversation_id: str, cause: StopCause) -> None:
-        """Remember who is stopping the agents below this thread, for launches in flight. Who
-        stopped the thread's own agent stays as it was."""
-        asked = (cause, time.monotonic())
-        self._stops[conversation_id] = _Stop(self.stop_cause(conversation_id), asked)
-
-    def stop_cause(self, conversation_id: str) -> StopCause | None:
-        """Who stopped the agent in this thread, when this process saw it happen."""
-        stop = self._stops.get(conversation_id)
-        return stop.cause if stop is not None else None
-
-    def stopped_since(self, conversation_id: str, since: float) -> StopCause | None:
-        """Who asked for this thread, or the agents below it, to stop at or after ``since``,
-        by monotonic clock."""
-        stop = self._stops.get(conversation_id)
-        if stop is None or stop.asked is None:
-            return None
-        cause, at = stop.asked
-        return cause if at >= since else None
 
     def file(self, run_id: str, report: FiledReport) -> None:
         """Hold a spawned agent's report until its run ends. A second one replaces it."""
@@ -192,6 +121,10 @@ class SubagentWake:
     def spend_budget(self, root: str) -> None:
         """Mark the tree's whole unattended-turn budget as used."""
         self._dispatcher.spend_budget(root)
+
+    def reporting(self, conversation_id: str) -> bool:
+        """Whether this thread's run has ended and its report is still on its way."""
+        return conversation_id in self._settling
 
     async def working_children(self, owner_id: str, conversation_id: str) -> list[SubagentRecord]:
         """The agents this thread spawned itself whose report is still to come, oldest first."""
@@ -296,11 +229,6 @@ class SubagentWake:
                 # The operator's own message opened a turn first; what is owed after it is
                 # `_after_the_operator`'s.
                 return None
-            fresh = await self._records.by_child(row.child_conversation_id)
-            if fresh is not None and fresh.status == "cancelled":
-                # Stopped before its report turn could open: the stop is the outcome.
-                cause = self.stop_cause(row.child_conversation_id)
-                outcome = _Outcome("cancelled", outcome.summary, outcome.error, cause=cause)
         await self._close(row, outcome, run)
         return None
 
@@ -383,7 +311,11 @@ class SubagentWake:
             return
         if row.filed_status is not None:
             filed = self._records.view(row).summary
-            await self._close(row, _Outcome(row.filed_status, filed, None, filed=row.filed_status))
+            cause = StopCause(row.filed_cause) if row.filed_cause is not None else None
+            status = row.filed_status if cause is None else "stopped"
+            await self._close(
+                row, _Outcome(status, filed, None, cause=cause, filed=row.filed_status)
+            )
             return
         if row.status != "running":
             return
@@ -405,20 +337,23 @@ class SubagentWake:
     async def _close(self, row: SubagentRecord, outcome: _Outcome, run: Run | None = None) -> None:
         """Hand an agent's outcome to the thread that spawned it and settle its row."""
         if outcome.status == "cancelled" and outcome.cause is not None:
-            # The time stays: a run settles after its stop, when the operator may have taken
-            # the agent up again and it may be launching agents that stop never meant.
-            thread = row.child_conversation_id
-            known = self._stops.get(thread)
-            self._stops[thread] = _Stop(outcome.cause, known.asked if known is not None else None)
+            self.stops.note_settled(row.child_conversation_id, outcome.cause)
         if outcome.filed is not None and outcome.summary and outcome.status != "cancelled":
             # Before parking, which can outlast the time a shutdown gives this.
             try:
                 await self._records.hold_report(
-                    row.id, status=outcome.filed, summary=outcome.summary
+                    row.id, status=outcome.filed, summary=outcome.summary, cause=outcome.cause
                 )
             except Exception:
                 logger.exception("subagents: could not store the report of %s", row.id)
-        parked = await self.park(row)
+        parked: str | None = None
+        try:
+            parked = await park_worktree(self._ctx, row)
+        except Exception:
+            logger.exception("subagents: could not park the worktree of %s", row.id)
+        if outcome.status != "cancelled" and await self._stopped_since_it_ended(row, run):
+            cause = self.stops.cause(row.child_conversation_id)
+            outcome = replace(outcome, status="cancelled", cause=cause)
         if not row.parent_conversation_id:
             # Spawned from a run with no thread of its own.
             await self._settle(row, outcome, parked, run)
@@ -451,6 +386,13 @@ class SubagentWake:
                 self._settling.done(row.child_conversation_id, run.id)
         if queued:
             await self._dispatcher.dispatch(row.owner_id, row.parent_conversation_id)
+
+    async def _stopped_since_it_ended(self, row: SubagentRecord, run: Run | None) -> bool:
+        """Whether the agent was stopped while its report was on its way."""
+        if row.status == "cancelled" and run is not None and is_attended(run.kind):
+            return False  # stopped earlier, then taken up again by the operator
+        fresh = await self._records.by_child(row.child_conversation_id)
+        return fresh is not None and fresh.status == "cancelled"
 
     async def _settle(
         self, row: SubagentRecord, outcome: _Outcome, parked: str | None, run: Run | None
@@ -547,43 +489,6 @@ class SubagentWake:
         except NotFoundError:
             return None
 
-    async def park(self, row: SubagentRecord) -> str | None:
-        """Commit the worktree a sub-agent was spawned into and say where it is, for its
-        parent to review and merge. None for one that worked in its parent's files."""
-        holder, delegation = split_workspace_key(row.workspace_key or "")
-        worktrees = self._ctx.capabilities.get_optional(WorktreeManager)
-        projects = self._ctx.capabilities.get_optional(ProjectStore)
-        if (
-            delegation is None
-            or delegation != row.delegation_id
-            or not row.project_id
-            or worktrees is None
-            or projects is None
-        ):
-            return None
-        # What it left running writes into the worktree being committed, so its VM goes first.
-        machines = self._ctx.capabilities.get_optional(ConversationMachines)
-        if machines is not None and row.workspace_key:
-            await machines.release(row.workspace_key)
-        try:
-            project = await projects.get(row.owner_id, row.project_id)
-        except NotFoundError:
-            return None
-        try:
-            changed = await worktrees.child_changes(
-                project_id=row.project_id,
-                root=Path(project.root_path),
-                conversation_id=holder,
-                delegation_id=delegation,
-                base_ref=row.base_ref or branch_for(holder),
-            )
-        except WorktreeError:
-            return None
-        handle = row.handle or row.spec_name
-        slug = (await projects.slugs(row.owner_id)).get(row.project_id, "")
-        path = Place("worktrees", child_worktree_name(slug, handle)).path
-        return parked_note(handle, path, child_branch_for(holder, delegation), changed)
-
     async def deliver(
         self,
         owner_id: str,
@@ -663,7 +568,7 @@ def status_of(run: Run) -> str:
     if run.status is RunStatus.cancelled:
         return "cancelled"
     # A run a limit ended is unfinished work the parent can continue, not a failure.
-    recoverable = run.stop_cause in _CUT_OFF
+    recoverable = run.stop_cause in CUT_OFF
     return "stopped" if run.status is RunStatus.blocked and recoverable else "failed"
 
 
@@ -678,116 +583,5 @@ def _after_report_turn(outcome: _Outcome, cut_short: _Outcome, *, filed: bool) -
     return outcome
 
 
-#: How each ending that leaves partial work reads, which its parent can continue.
-_CUT_OFF = {
-    StopCause.time_limit: "stopped after going quiet too long",
-    StopCause.turn_limit: "stopped at its turn limit",
-    StopCause.restart: "stopped by a restart",
-}
-
-
-def _status_label(status: str, cause: StopCause | None, *, filed: str | None) -> str:
-    if status not in {"cancelled", "stopped"}:
-        return status
-    after = f"after filing a {filed} report" if filed else "before filing a report"
-    phrase = _CUT_OFF.get(cause) if status == "stopped" and cause is not None else None
-    return f"{phrase or stopped_phrase(cause)}, {after}"
-
-
-def _preview(summary: str, handle: str, limit: int) -> str:
-    """A report over ``limit`` characters as its head and tail, with where to read it all."""
-    shown = elide_middle_fenced(summary, limit)
-    if shown == summary:
-        return summary
-    return (
-        f"{shown}\n\n"
-        + f"This report is long: read the full report with `agents_list` (name `{handle}`), "
-        + "passing each page's `next_start` as `start` for the next."
-    )
-
-
 def _joined(summary: str, parked: str | None) -> str:
     return summary if parked is None else f"{summary}\n\n{parked}"
-
-
-def parked_note(handle: str, path: str, branch: str, changed: MergeReport) -> str:
-    """Where a sub-agent in a worktree of its own left its work, and what to do with it."""
-    files = [*changed.files, *(f"{name} (deleted)" for name in changed.deleted)]
-    listed = ", ".join(files[:_FILES_LISTED]) if files else "nothing"
-    if len(files) > _FILES_LISTED:
-        listed += f", and {len(files) - _FILES_LISTED} more"
-    return (
-        f"Its work is on branch `{branch}` in {path}, not merged. Changed: {listed}.\n"
-        + "  help: review it there with the file tools and fix what needs fixing, then "
-        + f"agents_merge `{handle}` to land it where you work, or agents_discard `{handle}` "
-        + "to drop it"
-    )
-
-
-def _recovery(status: str, handle: str, cause: StopCause | None = None) -> list[str]:
-    """What the parent can do next, for a report that did not end in finished work."""
-    if status == "cancelled" and cause is StopCause.operator:
-        return [OPERATOR_STOPPED]
-    if status == "stopped":
-        return [
-            "its work is partial",
-            f"continue it with `agents_message` to `{handle}`; it picks up where it stopped",
-            "or take the work back and do it yourself",
-        ]
-    if status == "blocked":
-        return [
-            f"answer it with `agents_message` to `{handle}`; it picks up where it stopped",
-            f"or `agents_stop` `{handle}` and take the work back",
-        ]
-    if status == "failed":
-        return [
-            "spawn a fresh agent with a narrower brief that avoids what broke",
-            "or take the work back and do it yourself",
-        ]
-    return []
-
-
-def report_text(
-    status: str,
-    handle: str,
-    spec_name: str,
-    summary: str | None,
-    error: str | None,
-    parked: str | None,
-    *,
-    callsign: str = "",
-    agent_class: str = "",
-    cause: StopCause | None = None,
-    filed: str | None = None,
-    preview_chars: int | None = None,
-    working: Sequence[str] | None = None,
-) -> str:
-    """A sub-agent's hand-back as the launching model reads it: who, how it ended, what went
-    wrong, its report, where its work is, what to do next, and which others still work.
-
-    Named by handle, since several sub-agents may share a spec. Callsign and class follow
-    (the operator may use either); the spec appears only when it differs from the handle.
-    A stop is the heading alone, and its body is the report only when ``filed`` names the
-    status the agent filed it with.
-    """
-    extras = [name for name in (designation(callsign, agent_class),) if name]
-    if spec_name != handle:
-        extras.append(spec_name)
-    stopped = status in {"cancelled", "stopped"}
-    parts = [report_heading(handle, extras, _status_label(status, cause, filed=filed))]
-    if error and not stopped:
-        parts.append(f"error: {error}")
-    if summary:
-        shown = summary if preview_chars is None else _preview(summary, handle, preview_chars)
-        parts.append(shown if filed or not stopped else f"{STOPPED_LAST_REPLY}\n\n{shown}")
-    if parked:
-        parts.append(parked)
-    hints = _recovery(status, handle, cause)
-    if hints:
-        parts.append("\n".join(f"  help: {hint}" for hint in hints))
-    if working:
-        listed = ", ".join(f"`{name}`" for name in working)
-        parts.append(f"Still working when this was filed: {listed}.")
-    elif working is not None:
-        parts.append("None of your other agents is working.")
-    return "\n\n".join(parts)

@@ -225,6 +225,29 @@ async def test_a_delete_onto_an_unreadable_message_still_lands(tmp_path: Path):
     assert _row(store, cid).message_count is None
 
 
+@pytest.mark.parametrize("filled", [False, True])
+async def test_an_unreadable_message_costs_only_its_own_threads_preview(
+    tmp_path: Path, filled: bool
+):
+    store = await _store(tmp_path)
+    damaged = await store.create_conversation(OWNER)
+    sound = await store.create_conversation(OWNER)
+    [_, newest] = store.record(damaged, _turn("q", "a"))
+    _ = store.record(sound, _turn("q", "still here"))
+    await store.flush()
+    with Session(store.engine) as session:
+        if filled:
+            session.get_one(Conversation, damaged).last_preview_enc = "A" * 64
+        else:
+            session.get_one(Message, newest).text = "A" * 64
+        session.commit()
+    if not filled:
+        _forget(store, damaged)
+
+    assert await _listed(store, damaged) == (2, None)
+    assert await _listed(store, sound) == (2, "still here")
+
+
 async def test_a_restored_thread_is_worked_out_here(tmp_path: Path):
     async with host(tmp_path, "source") as source, host(tmp_path, "target") as target:
         cid = await branched_thread(source.store)

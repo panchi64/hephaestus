@@ -37,7 +37,8 @@ from core.parts import (
     subagent_report,
 )
 from harness.manifests._inbox_dispatch import GRACE_REQUESTS, InboxDispatcher
-from harness.manifests._subagent_wake import STOPPED_LAST_REPLY, SubagentWake, report_text
+from harness.manifests._report_text import STOPPED_LAST_REPLY, report_text
+from harness.manifests._subagent_wake import SubagentWake
 from routes.chat import compose_turn
 from routes.deps import app_state
 from runs import QueuedMessage, Run, RunStatus, RunStream

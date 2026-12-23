@@ -145,7 +145,7 @@ class SubagentStore:
                 if row.filed_status is None:
                     self._keep_earlier(row, summary)
                 row.summary_enc = summary_enc
-            row.filed_status = None
+            row.filed_status = row.filed_cause = None
             row.standing_status = None
             if error_enc is not None:
                 row.error_enc = error_enc
@@ -159,9 +159,12 @@ class SubagentStore:
 
         self._changed(await in_session(self._db, work))
 
-    async def hold_report(self, subagent_id: str, *, status: str, summary: str) -> None:
+    async def hold_report(
+        self, subagent_id: str, *, status: str, summary: str, cause: str | None = None
+    ) -> None:
         """Store a filed report that is still to reach the agent's parent, so it outlives this
-        process. :meth:`settle` closes the row once it is there."""
+        process. :meth:`settle` closes the row once it is there. ``cause`` names the limit
+        that had cut the agent off, if one had."""
         summary_enc = self._vault.encrypt_str(summary)
 
         def work(session: Session) -> None:
@@ -171,6 +174,7 @@ class SubagentStore:
             self._keep_earlier(row, summary)
             row.summary_enc = summary_enc
             row.filed_status = status
+            row.filed_cause = cause
             session.add(row)
 
         await in_session(self._db, work)
@@ -257,7 +261,7 @@ class SubagentStore:
                 return frozenset()
             row.run_id = run_id
             row.status = "running"
-            row.filed_status = None
+            row.filed_status = row.filed_cause = None
             row.standing_status = standing
             row.ended_at = None
             session.add(row)
