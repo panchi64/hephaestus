@@ -11,7 +11,10 @@ from pathlib import Path
 import httpx2
 from fastapi import FastAPI, Request
 from pydantic import JsonValue
+from sqlmodel import Session
 
+from core.db import in_session
+from plugins.routines.models import TaskRun
 from plugins.routines.services.store import RoutineStore
 from routes.deps import OPERATOR_ID, AppState, app_state
 from routes.notifications import shown_events
@@ -207,11 +210,22 @@ async def test_a_routines_private_thread_and_runs_stay_shut():
         store = env.state.services.get(RoutineStore)
         await store.attach_thread(task, env.hidden)
 
+        def seed(session: Session) -> None:
+            for thread, outcome in ((env.hidden, "error"), (env.plain, "ok"), (None, "skipped")):
+                session.add(TaskRun(task_id=task, conversation_id=thread, outcome=outcome))
+
+        await in_session(env.state.db_engine, seed)
+
+        def ended(row: JsonValue) -> set[str]:
+            return {s(obj(run)["outcome"]) for run in arr(obj(row)["recentRuns"])}
+
         rows = arr(json_body(await env.client.get("/tasks"))["items"])
         assert obj(rows[0])["conversationId"] is None
+        assert ended(rows[0]) == {"ok", "skipped"}
         await env.unlock()
         rows = arr(json_body(await env.client.get("/tasks"))["items"])
         assert obj(rows[0])["conversationId"] == env.hidden
+        assert ended(rows[0]) == {"error", "ok", "skipped"}
 
 
 async def test_a_channel_link_to_a_private_thread_is_not_listed_while_locked():

@@ -1,6 +1,7 @@
-import { createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { createSettled } from "~/lib/settled";
+import { usePoll } from "~/lib/usePoll";
 import {
   Button,
   EmptyState,
@@ -45,6 +46,14 @@ export function TasksScreen(): JSX.Element {
   const drafts = useRoutineDrafts();
   /** The list once it has been read; a failed read counts nothing. */
   const loaded = () => (listing.failed() ? undefined : listing.value());
+
+  // A run ends on its own schedule, and nothing else tells an open page.
+  const running = createMemo(() =>
+    (loaded() ?? []).some((task) =>
+      task.recentRuns.some((run) => run.outcome === null),
+    ),
+  );
+  usePoll(refreshTasks, 5_000, { while: running, visibleOnly: true });
 
   const [expandedId, setExpandedId] = createSignal<string | null>(null);
   const [formOpen, setFormOpen] = createSignal(false);

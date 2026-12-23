@@ -35,6 +35,7 @@ from tools.catalog import approval_scopes
 from .models import ScheduledTask, ScheduleType
 from .scheduler import SchedulerService
 from .services import (
+    RecentRun,
     Routine,
     RoutineRun,
     RoutineStore,
@@ -103,6 +104,12 @@ class TaskPatch(CamelModel):
     rotate_webhook_token: bool = False
 
 
+class RecentRunOut(CamelModel):
+    started_at: datetime
+    # Null while the run is live.
+    outcome: str | None = None
+
+
 class TaskOut(CamelModel):
     id: str
     kind: str
@@ -123,6 +130,8 @@ class TaskOut(CamelModel):
     next_run_at: datetime | None = None
     # The next few fire times, so the schedule reads as instants.
     upcoming: list[datetime] = []
+    # How the latest runs ended, newest first.
+    recent_runs: list[RecentRunOut] = []
     # The relative webhook path (the frontend composes the absolute URL) — set only
     # for a webhook-type task.
     webhook_url: str | None = None
@@ -212,10 +221,19 @@ def _schedule_out(schedule: Schedule) -> TaskSchedule:
 
 
 async def _task_reply(request: Request, routine: Routine) -> TaskOut:
-    return _task_out(routine, await deps.hidden_threads(request))
+    [reply] = await _task_replies(request, [routine])
+    return reply
 
 
-def _task_out(routine: Routine, hidden: frozenset[str]) -> TaskOut:
+async def _task_replies(request: Request, routines: list[Routine]) -> list[TaskOut]:
+    hidden = await deps.hidden_threads(request)
+    recent = await deps.service(request, RoutineStore).recent_runs(
+        [r.id for r in routines], hidden=hidden
+    )
+    return [_task_out(r, hidden, recent.get(r.id, [])) for r in routines]
+
+
+def _task_out(routine: Routine, hidden: frozenset[str], recent: list[RecentRun]) -> TaskOut:
     is_webhook = routine.schedule.type == ScheduleType.WEBHOOK.value
     return TaskOut(
         id=routine.id,
@@ -234,6 +252,9 @@ def _task_out(routine: Routine, hidden: frozenset[str]) -> TaskOut:
         last_run_at=routine.last_run_at,
         next_run_at=routine.next_run_at,
         upcoming=upcoming(routine.schedule, datetime.now(UTC)) if routine.approved else [],
+        recent_runs=[
+            RecentRunOut(started_at=run.started_at, outcome=run.outcome) for run in recent
+        ],
         webhook_url=(
             f"/tasks/hooks/{routine.webhook_token}"
             if is_webhook and routine.webhook_token
@@ -264,8 +285,7 @@ async def list_tasks(request: Request) -> TaskListOut:
     # what the operator happens to be looking at.
     scope = project_clause(ScheduledTask.project_id, await deps.project_scope(request))
     routines = await deps.service(request, RoutineStore).list(OPERATOR_ID, scope=scope)
-    hidden = await deps.hidden_threads(request)
-    return TaskListOut(items=[_task_out(r, hidden) for r in routines])
+    return TaskListOut(items=await _task_replies(request, routines))
 
 
 @router.post("", status_code=201, response_model=TaskOut)

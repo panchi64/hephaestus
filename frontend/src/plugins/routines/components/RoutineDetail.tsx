@@ -18,7 +18,7 @@ import type { OutputChannel, ScheduledTask } from "../model";
 import { agentLabel, humanizeSchedule, isDraft } from "../schedule";
 import { TaskRunHistory } from "./TaskRunHistory";
 
-export const OUTPUT_LABEL: Record<OutputChannel, string> = {
+const OUTPUT_LABEL: Record<OutputChannel, string> = {
   chat: "Thread",
   notification: "Notification",
 };

@@ -37,6 +37,8 @@ export interface ScheduledTask {
   conversationId: string | null;
   /** Next fire times as ISO instants; empty for drafts and webhooks. */
   upcoming: string[];
+  /** How its latest runs ended, newest first. */
+  recentRuns: RecentRun[];
   /** Tool-name scopes (the same vocabulary `ApprovalGrant.tool_name` uses) this
    *  task's unattended runs are pre-authorized for — seeded into a conversation
    *  grant at each execution so out-of-scope sensitive actions still park. */
@@ -50,6 +52,9 @@ export interface ScheduledTask {
    *  tasks. `data.ts` composes it from the backend's relative path. */
   webhookUrl?: string;
 }
+
+/** A run as its routine's row shows it. */
+export type RecentRun = Pick<TaskRun, "startedAt" | "outcome">;
 
 export interface TaskRun {
   id: string;

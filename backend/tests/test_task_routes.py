@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 
 import httpx2
 import pytest
@@ -431,6 +432,34 @@ async def test_delete_task_cascades_its_runs():
 
         remaining = await in_session(app_state(app).db_engine, work)
         assert remaining == []
+
+
+async def test_a_listed_routine_carries_how_its_latest_runs_ended():
+    async with client_app() as (client, app):
+        busy = s((await create_task(client, title="busy"))["id"])
+        quiet = s((await create_task(client, title="quiet"))["id"])
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+
+        def seed(session: Session) -> None:
+            for hour in range(12):
+                session.add(
+                    TaskRun(
+                        task_id=busy,
+                        started_at=start + timedelta(hours=hour),
+                        # The newest is still going.
+                        outcome=None if hour == 11 else ("error" if hour == 10 else "ok"),
+                    )
+                )
+
+        await in_session(app_state(app).db_engine, seed)
+        rows = {s(obj(r)["id"]): obj(r) for r in response_items(await client.get("/tasks"))}
+        patched = json_body(await client.patch(f"/tasks/{busy}", json={"title": "busier"}))
+
+    runs = [obj(r) for r in arr(rows[busy]["recentRuns"])]
+    assert [r["outcome"] for r in runs] == [None, "error", *["ok"] * 8]
+    assert s(runs[0]["startedAt"]).startswith("2026-01-01T11:00:00")
+    assert rows[quiet]["recentRuns"] == []
+    assert patched["recentRuns"] == rows[busy]["recentRuns"]
 
 
 async def test_webhook_fires_bad_token_404s_and_rotation_invalidates_old(
