@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
-from collections.abc import Awaitable, Callable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from contextlib import suppress
 from enum import Enum
 from functools import partial
@@ -128,6 +128,10 @@ def _queued(run: Run, position: int) -> None:
         _ = run.emit(RunQueued(position=position, endpoint=run.endpoint.name))
 
 
+def _thread_key(run: Run) -> tuple[str, str] | None:
+    return None if run.conversation_id is None else (run.owner_id, run.conversation_id)
+
+
 def _unstarted(task: asyncio.Task[None]) -> bool:
     coro = task.get_coro()
     return inspect.iscoroutine(coro) and inspect.getcoroutinestate(coro) == inspect.CORO_CREATED
@@ -144,6 +148,8 @@ class RunRegistry:
         on_terminal: Callable[[Run], None] | None = None,
     ) -> None:
         self._runs: dict[str, Run] = {}
+        # (owner_id, conversation_id) -> its held runs, in `_runs` order.
+        self._threads: dict[tuple[str, str], dict[str, Run]] = {}
         self._lanes: LaneGate = LaneGate(lanes)
         self._endpoints: EndpointGate = endpoints or EndpointGate()
         self._inactivity: float | None = inactivity_timeout_s
@@ -332,12 +338,8 @@ class RunRegistry:
         runs = self._runs_of(conversation_id, owner_id)
         return max(runs, key=lambda r: r.created_at, default=None)
 
-    def _runs_of(self, conversation_id: str, owner_id: str) -> Iterator[Run]:
-        return (
-            r
-            for r in self._runs.values()
-            if r.owner_id == owner_id and r.conversation_id == conversation_id
-        )
+    def _runs_of(self, conversation_id: str, owner_id: str) -> Iterable[Run]:
+        return self._threads.get((owner_id, conversation_id), {}).values()
 
     def busy(self, owner_id: str) -> bool:
         """Whether any of the owner's runs is live or about to start."""
@@ -379,7 +381,29 @@ class RunRegistry:
     # --- launch ---------------------------------------------------------------
     def register(self, run: Run) -> None:
         """Track an already-built run without launching a task for it."""
+        replaced = self._runs.get(run.id)
         self._runs[run.id] = run
+        key = _thread_key(run)
+        moved = False
+        if replaced is not None and _thread_key(replaced) != key:
+            moved = True
+            self._unindex(replaced)
+        if key is None:
+            return
+        if moved:
+            # The id keeps its place in `_runs`, so appending it would misorder the bucket.
+            self._threads[key] = {i: r for i, r in self._runs.items() if _thread_key(r) == key}
+        else:
+            self._threads.setdefault(key, {})[run.id] = run
+
+    def _unindex(self, run: Run) -> None:
+        key = _thread_key(run)
+        if key is None:
+            return
+        held = self._threads.get(key, {})
+        _ = held.pop(run.id, None)
+        if not held:
+            _ = self._threads.pop(key, None)
 
     def submit(
         self,
@@ -514,10 +538,7 @@ class RunRegistry:
     ) -> None:
         """Wait, at most ``timeout_s``, for work this conversation's runs left running."""
         afterwork = [
-            task
-            for run in self._runs.values()
-            if run.owner_id == owner_id and run.conversation_id == conversation_id
-            for task in run.afterwork
+            task for run in self._runs_of(conversation_id, owner_id) for task in run.afterwork
         ]
         if afterwork:
             _ = await asyncio.wait(afterwork, timeout=timeout_s)
@@ -756,3 +777,4 @@ class RunRegistry:
         terminal.sort(key=lambda r: r.ended_at or r.created_at)
         for run in terminal[:overflow]:
             _ = self._runs.pop(run.id, None)
+            self._unindex(run)

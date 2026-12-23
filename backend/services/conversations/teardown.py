@@ -16,6 +16,7 @@ from runs import ConversationBusyError, InboxDispatch, RunRegistry
 from runs.stop import StopCause
 from services.artifacts import ArtifactStore
 from services.conversations import ConversationStore
+from services.delegation_tree import ThreadTree
 from services.egress import EgressPolicy
 from services.home.changes import ThreadChanges
 from services.home.checkpoints import Checkpoints
@@ -105,11 +106,19 @@ class ConversationTeardown:
         self._deleted_hooks: AsyncCallbacks[str, Collection[str], frozenset[str]] = AsyncCallbacks(
             "threads deleted", describe=lambda _owner, threads, _private: ", ".join(sorted(threads))
         )
+        self._purged_hooks: AsyncCallbacks[str, Collection[str], frozenset[str]] = AsyncCallbacks(
+            "threads purged", describe=lambda _owner, threads, _private: ", ".join(sorted(threads))
+        )
 
     def on_deleted(self, hook: ThreadsDeleted) -> None:
         """Call ``hook`` with the owner, the threads that were deleted together and which of
         them were private, for a feature that keeps something of a thread."""
         self._deleted_hooks.add(hook)
+
+    def on_purged(self, hook: ThreadsDeleted) -> None:
+        """As :meth:`on_deleted`, but once the threads' machines are gone: for what guards a
+        machine while it runs."""
+        self._purged_hooks.add(hook)
 
     async def delete(
         self,
@@ -162,6 +171,7 @@ class ConversationTeardown:
                 await self._release_uploads(owner_id, attached)
             await self._purge_disk_state(conversation_id)
             await self._purge_session_folders(thread_ids - {conversation_id})
+            await self._purged_hooks.fire(owner_id, thread_ids, private)
             if self._checkpoints is not None:
                 # After the purge: a place whose folder is gone has its snapshots dropped.
                 await self._checkpoints.forget(conversation_id)
@@ -180,16 +190,10 @@ class ConversationTeardown:
         private ones unless ``include_private``."""
         summaries = await self._store.list_conversations(owner_id)
         shut = {s.id for s in summaries if s.private and not include_private}
-        parents = {summary.id: summary.parent_id for summary in summaries}
-
-        def root(conversation_id: str) -> str:
-            while (parent := parents.get(conversation_id)) is not None and parent in parents:
-                conversation_id = parent
-            return conversation_id
-
+        tree = ThreadTree.from_links({summary.id: summary.parent_id for summary in summaries})
         attached: set[str] = set()
         deleted = 0
-        skipped: set[str] = {root(conversation_id) for conversation_id in shut}
+        skipped: set[str] = {tree.root_of(conversation_id) for conversation_id in shut}
         try:
             # Top-level threads first: each takes its sub-agent threads with it.
             for summary in summaries:
@@ -202,7 +206,7 @@ class ConversationTeardown:
             # What is left hangs under a skipped thread, which still uses it, or under a
             # parent that is already gone.
             for summary in summaries:
-                if summary.parent_id is not None and root(summary.id) not in skipped:
+                if summary.parent_id is not None and tree.root_of(summary.id) not in skipped:
                     _ = await self._delete_for_clear(owner_id, summary.id, attached)
         finally:
             await self._release_uploads(owner_id, attached)

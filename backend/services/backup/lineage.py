@@ -17,6 +17,7 @@ from models._fields import new_id
 from models.conversation import Conversation, Message
 from models.subagent import SubagentRecord
 from models.upload import select_private_ids
+from services.delegation_tree import ThreadTree
 from services.shapes import as_list
 from services.subagent_store import REPORTED_STATUSES
 
@@ -95,7 +96,11 @@ class LocalThreads:
         released = self._fit_messages(threads, messages, private=private)
         records = parts.get(SubagentRecord.__name__)
         if records is not None:
-            root = str(family[0]["id"]) if anchor is None else self._root(anchor)
+            root = (
+                str(family[0]["id"])
+                if anchor is None
+                else ThreadTree.from_links(self.parents).root_of(anchor)
+            )
             prompts = {message["id"] for message in messages}
             for record in records:
                 if not self._launched(record, threads):
@@ -116,16 +121,6 @@ class LocalThreads:
             raise ValueError("a hidden thread with nothing above it can't be reached")
         head["parent_id"] = None
         return None
-
-    def _root(self, thread: str) -> str:
-        seen: set[str] = set()
-        while thread not in seen:
-            seen.add(thread)
-            parent = self.parents.get(thread)
-            if parent is None or parent not in self.parents:
-                break
-            thread = parent
-        return thread
 
     def _launched(self, record: FileRow, family: Mapping[str, FileRow]) -> bool:
         """Whether the thread a record names really is under the one that carries it."""

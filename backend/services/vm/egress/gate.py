@@ -26,7 +26,7 @@ import ipaddress
 import logging
 import secrets
 import ssl
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Literal, cast
 
@@ -160,8 +160,17 @@ class EgressGate:
         for key, machine in self._machines.items():
             machine.rules = self._capped(key, machine.rules)
 
+    @property
+    def below_full(self) -> frozenset[str]:
+        return frozenset(self._below_full)
+
     def enter_full(self, thread: str) -> None:
         self._below_full.discard(thread)
+
+    async def threads_deleted(
+        self, _owner_id: str, thread_ids: Collection[str], _private: frozenset[str]
+    ) -> None:
+        self._below_full.difference_update(thread_ids)
 
     def _capped(self, key: str, rules: EgressRules) -> EgressRules:
         if rules.uploads_free and key.partition(DELEGATION_SEP)[0] in self._below_full:

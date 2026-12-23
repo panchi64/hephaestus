@@ -15,6 +15,7 @@ from core.exceptions import NotFoundError, gone
 from models.conversation import Conversation
 from models.thread_worktree import ThreadWorktree
 from runs.overhead import TurnOverhead
+from services.delegation_tree import ThreadTree
 from services.permissions import PermissionLevel, permission_level
 from services.reasoning import parse_effort
 from services.sealing import open_sealed
@@ -432,25 +433,12 @@ class MetadataMixin(StoreCore):
 
 
 def _family(session: Session, conversation_id: str) -> list[Conversation]:
-    """The thread's spawn family: walk up to its root, then down every child."""
-    root = session.get(Conversation, conversation_id)
-    seen: set[str] = set()
-    while root is not None and root.parent_id is not None and root.id not in seen:
-        seen.add(root.id)
-        root = session.get(Conversation, root.parent_id)
-    if root is None:
+    """The thread's spawn family: its root and everything below it. A thread whose parent is
+    gone heads its own family, so it can still be filed. Empty when the thread is gone."""
+    links = dict(session.exec(select(Conversation.id, Conversation.parent_id)).all())
+    tree = ThreadTree.from_links(links)
+    root = tree.root_of(conversation_id)
+    if root not in links:
         return []
-    family = [root]
-    seen = {root.id}
-    frontier: list[str] = [root.id]
-    while frontier:
-        children = session.exec(
-            select(Conversation).where(col(Conversation.parent_id).in_(frontier))
-        ).all()
-        frontier = []
-        for child in children:
-            if child.id not in seen:
-                seen.add(child.id)
-                family.append(child)
-                frontier.append(child.id)
-    return family
+    family = [thread for thread in links if thread == root or tree.is_above(root, thread)]
+    return list(session.exec(select(Conversation).where(col(Conversation.id).in_(family))).all())

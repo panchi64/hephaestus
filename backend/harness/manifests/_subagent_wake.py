@@ -18,7 +18,7 @@ a message its parent did not send.
 from __future__ import annotations
 
 import logging
-from collections import OrderedDict
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -64,8 +64,8 @@ __all__ = [
     "report_text",
 ]
 
-#: How many stop causes are remembered, by agent thread, for a later refusal to name.
-_STOPS_CACHED = 256
+#: How many stopped threads are remembered, with who stopped each.
+_STOPS_CACHED = 512
 
 #: What a parent is told about an agent the operator stopped.
 OPERATOR_STOPPED = (
@@ -121,6 +121,13 @@ class _Outcome:
     filed: str | None = None
 
 
+@dataclass(frozen=True)
+class _Stop:
+    cause: StopCause
+    #: When it was asked for, by monotonic clock; None for a stop known only from a run's end.
+    at: float | None = None
+
+
 class SubagentWake:
     """Delivers reports and messages between the agents of a delegation tree."""
 
@@ -135,7 +142,7 @@ class SubagentWake:
         # Reports filed by runs still going, by run id. In memory like the runs themselves,
         # which a restart ends anyway.
         self._filed: BoundedDict[str, FiledReport] = BoundedDict(_FILED_CACHED)
-        self._stops: OrderedDict[str, StopCause] = OrderedDict()
+        self._stops: BoundedDict[str, _Stop] = BoundedDict(_STOPS_CACHED)
         # The outcome a limit left, by agent thread, while that agent takes its report turn.
         self._graced: dict[str, _Outcome] = {}
         self._settling: Settling = dispatcher.settling
@@ -144,15 +151,21 @@ class SubagentWake:
         self._handing_back: KeyedLocks[str] = KeyedLocks()
 
     def note_stop(self, conversation_id: str, cause: StopCause) -> None:
-        """Remember who stopped the agent in this thread, for a refusal to name."""
-        self._stops[conversation_id] = cause
-        self._stops.move_to_end(conversation_id)
-        while len(self._stops) > _STOPS_CACHED:
-            _ = self._stops.popitem(last=False)
+        """Remember who is stopping this thread, for a refusal to name and for launches in
+        flight below it."""
+        self._stops[conversation_id] = _Stop(cause, time.monotonic())
 
     def stop_cause(self, conversation_id: str) -> StopCause | None:
         """Who stopped the agent in this thread, when this process saw it happen."""
-        return self._stops.get(conversation_id)
+        stop = self._stops.get(conversation_id)
+        return stop.cause if stop is not None else None
+
+    def stopped_since(self, conversation_id: str, since: float) -> StopCause | None:
+        """Who asked for this thread to stop at or after ``since``, by monotonic clock."""
+        stop = self._stops.get(conversation_id)
+        if stop is None or stop.at is None or stop.at < since:
+            return None
+        return stop.cause
 
     def file(self, run_id: str, report: FiledReport) -> None:
         """Hold a spawned agent's report until its run ends. A second one replaces it."""
@@ -388,7 +401,11 @@ class SubagentWake:
     async def _close(self, row: SubagentRecord, outcome: _Outcome, run: Run | None = None) -> None:
         """Hand an agent's outcome to the thread that spawned it and settle its row."""
         if outcome.status == "cancelled" and outcome.cause is not None:
-            self.note_stop(row.child_conversation_id, outcome.cause)
+            # The time stays: a run settles after its stop, when the operator may have taken
+            # the agent up again and it may be launching agents that stop never meant.
+            thread = row.child_conversation_id
+            known = self._stops.get(thread)
+            self._stops[thread] = _Stop(outcome.cause, known.at if known is not None else None)
         if outcome.filed is not None and outcome.summary and outcome.status != "cancelled":
             # Before parking, which can outlast the time a shutdown gives this.
             try:
@@ -622,10 +639,13 @@ class SubagentWake:
         taken_up = run is not None and is_attended(run.kind)
         if row is not None and row.status == "cancelled" and not taken_up:
             return False
-        queued = self._runs.inbox(conversation_id, owner_id).enqueue(
-            text, source=source, sender=sender
+        _ = self._runs.inbox(conversation_id, owner_id).enqueue(
+            text,
+            source=source,
+            sender=sender,
+            ledger_prompt_message_id=ledger_prompt_message_id,
+            ledger_thread=ledger_thread,
         )
-        self._dispatcher.note_ledger_prompt(queued.id, ledger_prompt_message_id, ledger_thread)
         if (
             row is not None
             and run is not None

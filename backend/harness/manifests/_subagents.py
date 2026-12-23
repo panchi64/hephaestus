@@ -50,6 +50,7 @@ from services.agents.thread import (
     thread_choice,
 )
 from services.conversations import ConversationBinding, ConversationStore, ModelChoice
+from services.delegation_tree import DelegationTree
 from services.permissions import DEFAULT_PERMISSION, permission_level, stricter_permission
 from services.projects import ProjectStore, WorktreeManager
 from services.projects.repo import WorktreeError, child_branch_for
@@ -558,12 +559,15 @@ class ConversationSubagents(SubagentLauncher):
         elif address == ROOT_HANDLE:
             found = Recipient(position.root, ROOT_HANDLE, None, upward=True)
         else:
-            row = await self._resolve(owner_id, position.root, address)
+            rows = await self._records.tree(position.root, owner_id)
+            row = resolve(address, rows)
             found = Recipient(
                 row.child_conversation_id,
                 row.handle,
                 row.spec_name,
-                upward=await self._is_above(row.child_conversation_id, position.record),
+                upward=DelegationTree.from_rows(rows).is_above(
+                    row.child_conversation_id, conversation_id
+                ),
             )
         if not found.conversation_id or found.conversation_id == conversation_id:
             raise SubagentUnavailableError(
@@ -645,15 +649,20 @@ class ConversationSubagents(SubagentLauncher):
     @override
     async def stop(self, owner_id: str, conversation_id: str, handle: str) -> Stopped:
         position = await self._position(owner_id, conversation_id)
-        row = await self._resolve(owner_id, position.root, handle)
-        if not await self._is_below(row, conversation_id):
+        tree = await self._records.tree_of(conversation_id, owner_id)
+        named = [row for row in tree.by_id.values() if row.root_conversation_id == position.root]
+        row = resolve(handle, named)
+        # A caller outside any thread is the empty parent of the agents it spawned.
+        if row.parent_conversation_id != conversation_id and not tree.is_above(
+            conversation_id, row.child_conversation_id
+        ):
             raise SubagentUnavailableError(
                 f"`{row.handle}` was not spawned by you or by an agent below you, so it is "
                 + "not yours to stop",
                 kind="refused",
                 hints=["message it, or its parent, instead"],
             )
-        rows = [row, *await self._records.descendants(row.child_conversation_id, owner_id)]
+        rows = [row, *tree.newest_below(row.child_conversation_id)]
         return await self._stopper.stop_rows(
             owner_id, rows, StopCause.parent, caller=conversation_id
         )
@@ -755,25 +764,6 @@ class ConversationSubagents(SubagentLauncher):
         root = row.root_conversation_id or row.parent_conversation_id
         self._wake.remember_root(conversation_id, root)
         return _Position(root=root, depth=row.depth, record=row)
-
-    async def _is_above(self, conversation_id: str, sender: SubagentRecord | None) -> bool:
-        """Whether ``conversation_id`` is the thread of an agent above ``sender``."""
-        current = sender
-        while current is not None and current.parent_conversation_id:
-            if current.parent_conversation_id == conversation_id:
-                return True
-            current = await self._records.by_child(current.parent_conversation_id)
-        return False
-
-    async def _is_below(self, row: SubagentRecord, conversation_id: str) -> bool:
-        current: SubagentRecord | None = row
-        while current is not None:
-            if current.parent_conversation_id == conversation_id:
-                return True
-            if not current.parent_conversation_id:
-                return False
-            current = await self._records.by_child(current.parent_conversation_id)
-        return False
 
     async def _resolve(self, owner_id: str, root: str, reference: str) -> SubagentRecord:
         """The agent of this tree a handle or callsign names, or a refusal naming it back."""

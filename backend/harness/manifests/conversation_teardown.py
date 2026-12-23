@@ -13,6 +13,7 @@ from services.egress import EgressPolicy
 from services.home.changes import ThreadChanges
 from services.home.checkpoints import Checkpoints
 from services.home.command_changes import CommandBaselines
+from services.home.git_watch import NestedRepoGuard
 from services.home.scratch import ScratchDirs
 from services.notifications import NotificationService
 from services.plan_mode import PlanMode
@@ -23,6 +24,7 @@ from services.task_list import ConversationTasks
 from services.traces import TraceStore
 from services.uploads import UploadStore
 from services.vm import ConversationMachines
+from services.vm.egress import EgressGate
 from services.workspace_history import WorkspaceHistoryStore
 
 
@@ -56,11 +58,26 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     dispatcher = services.get_optional(InboxDispatcher)
     if dispatcher is not None:
         teardown.on_deleted(dispatcher.threads_deleted)
+    guard = services.get_optional(NestedRepoGuard)
+    if guard is not None:
+        teardown.on_purged(guard.threads_deleted)
+    gate = ctx.capabilities.get_optional(EgressGate)
+    if gate is not None:
+        teardown.on_purged(gate.threads_deleted)
     return FeatureRuntime(services=(teardown,), state={"conversation_teardown": teardown})
 
 
 MANIFEST = FeatureManifest(
     name="conversation-teardown",
-    after=("browser", "inbox", "notifications", "projects", "subagents", "uploads", "views"),
+    after=(
+        "browser",
+        "git-watch",
+        "inbox",
+        "notifications",
+        "projects",
+        "subagents",
+        "uploads",
+        "views",
+    ),
     build=_build,
 )

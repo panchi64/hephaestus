@@ -14,13 +14,15 @@ from datetime import UTC, datetime
 
 from pydantic import TypeAdapter
 from sqlalchemy import Engine
-from sqlmodel import Session, col, or_, select
+from sqlalchemy.orm import aliased
+from sqlmodel import Session, col, func, or_, select
 
 from core.db import in_session
 from core.serde import as_utc
 from core.vault import Vault
 from models.parked_turn import ParkedTurnRecord
 from models.subagent import SubagentRecord
+from services.delegation_tree import DelegationTree
 from services.subagents.launcher import BranchState, SubagentView
 
 #: Statuses a sub-agent is still expected to report from. Both count against the cap: one
@@ -194,6 +196,37 @@ class SubagentStore:
 
         return await in_session(self._db, work)
 
+    async def tree_of(self, conversation_id: str, owner_id: str) -> DelegationTree:
+        """The delegation tree a thread is in, wherever in it the thread sits, read once.
+
+        Rows with no root are always in it, since only their parent links say where they
+        belong. An agent launched outside a thread has no root either, and heads a tree of its
+        own, so an empty ``conversation_id`` reads all of the owner's agents.
+        """
+        spawned = aliased(SubagentRecord)
+        root = select(
+            func.coalesce(
+                func.nullif(spawned.root_conversation_id, ""), spawned.parent_conversation_id
+            )
+        ).where(
+            col(spawned.child_conversation_id) == conversation_id,
+            col(spawned.owner_id) == owner_id,
+        )
+
+        def work(session: Session) -> DelegationTree:
+            query = select(SubagentRecord).where(SubagentRecord.owner_id == owner_id)
+            if conversation_id:
+                query = query.where(
+                    or_(
+                        col(SubagentRecord.root_conversation_id).in_((conversation_id, "")),
+                        col(SubagentRecord.root_conversation_id).in_(root),
+                    )
+                )
+            rows = session.exec(query).all()
+            return DelegationTree.from_rows(sorted(rows, key=lambda row: row.started_at))
+
+        return await in_session(self._db, work)
+
     async def reopen(self, subagent_id: str, run_id: str, *, standing: str | None = None) -> None:
         """Mark an agent working again on a new run, after a message woke it. ``standing`` is
         the status it goes back to when that run owes no report."""
@@ -294,21 +327,7 @@ class SubagentStore:
 
     async def descendants(self, conversation_id: str, owner_id: str) -> list[SubagentRecord]:
         """Every agent below a thread, at any depth, newest first."""
-
-        def work(session: Session) -> list[SubagentRecord]:
-            found: list[SubagentRecord] = []
-            frontier = [conversation_id]
-            while frontier:
-                rows = session.exec(
-                    select(SubagentRecord)
-                    .where(SubagentRecord.owner_id == owner_id)
-                    .where(col(SubagentRecord.parent_conversation_id).in_(frontier))
-                ).all()
-                found.extend(rows)
-                frontier = [row.child_conversation_id for row in rows]
-            return sorted(found, key=lambda row: row.started_at, reverse=True)
-
-        return await in_session(self._db, work)
+        return (await self.tree_of(conversation_id, owner_id)).newest_below(conversation_id)
 
     async def live(
         self, owner_id: str, *, root_conversation_id: str | None = None

@@ -17,7 +17,7 @@ import os
 import stat
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Collection, Iterable
 from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
@@ -29,6 +29,7 @@ from core.tasks import STOP_TIMEOUT_S, cancel_and_wait
 from services.projects.own_git import OWN_GITS
 from services.vm.machines import ConversationMachines
 from services.vm.spec import MachineSpec
+from services.workspace import DELEGATION_SEP
 
 from .paths import HOME
 from .within import (
@@ -368,6 +369,20 @@ class NestedRepoGuard:
     def drain(self, key: str) -> list[Quarantined]:
         """What was quarantined for ``key`` since the last drain, for the agent to hear."""
         return self._pending.pop(key, [])
+
+    async def threads_deleted(
+        self, _owner_id: str, thread_ids: Collection[str], _private: frozenset[str]
+    ) -> None:
+        """Drop what is remembered for deleted threads. A machine is keyed by its thread, or
+        by its thread and an agent under it."""
+        gone = set(thread_ids)
+
+        def deleted(key: str) -> bool:
+            return key.partition(DELEGATION_SEP)[0] in gone
+
+        self._pending = {key: held for key, held in self._pending.items() if not deleted(key)}
+        self._kept = {key: kept for key, kept in self._kept.items() if not deleted(key)}
+        self._moved = {at: held for at, held in self._moved.items() if not deleted(at[0])}
 
     async def stop(self) -> None:
         watches = list(self._watches.values())

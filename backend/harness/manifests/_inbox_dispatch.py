@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections import OrderedDict
 from collections.abc import Collection
 from contextlib import suppress
 from dataclasses import replace
@@ -40,6 +39,7 @@ from core.parts import COMMAND_FINISHED_TOPIC
 from core.tasks import TaskSet
 from harness.manifest import HarnessContext
 from harness.manifests._subagent_tree import Settling
+from harness.manifests._tree_budget import TreeBudgets
 from harness.turns import UnattendedTurns
 from models.subagent import SubagentRecord
 from routes.chat import ConversationBusyError, submit_queued
@@ -91,9 +91,6 @@ _REPORT_ONLY = ToolAccess(allow=frozenset())
 #: How many thread→root mappings are remembered.
 _ROOTS_CACHED = 512
 
-#: How many message-to-ledger-prompt notes are remembered.
-_LEDGER_NOTES_CACHED = 512
-
 #: The longest :meth:`InboxDispatcher.settle` waits. It waits only on its own thread's
 #: dispatches, so reaching this means one is stuck.
 SETTLE_TIMEOUT_S = 10.0
@@ -107,15 +104,8 @@ class InboxDispatcher:
         self._runs: RunRegistry = ctx.services.get(RunRegistry)
         self._conversations: ConversationStore = ctx.services.get(ConversationStore)
         self._locks: KeyedLocks[str] = KeyedLocks()
-        # Consecutive unattended turns per tree root, cleared whenever the operator drives
-        # the tree. In memory on purpose: a rail against a runaway loop, not a fact.
-        self._chain: OrderedDict[str, int] = OrderedDict()
+        self._budgets: TreeBudgets = TreeBudgets(WAKE_CHAIN_LIMIT)
         self._roots: BoundedDict[str, str] = BoundedDict(_ROOTS_CACHED)
-        # The (ledger thread, prompt) a delivered message was sent under, by message id. A
-        # restart drops it and the wake falls back to the prompt stored on the agent's row.
-        self._message_ledger: OrderedDict[str, tuple[str, str]] = OrderedDict()
-        # Threads of each tree left waiting at the ceiling, by root.
-        self._stalled: dict[str, set[tuple[str, str]]] = {}
         self._private: PrivateArea | None = ctx.services.get_optional(PrivateArea)
         if self._private is not None:
             self._private.on_open(self._private_opened)
@@ -126,6 +116,9 @@ class InboxDispatcher:
         # ended run whose dispatch hook hasn't finished (keyed by run id in `_ending`).
         self._work: dict[str, set[asyncio.Future[None]]] = {}
         self._ending: dict[str, asyncio.Future[None]] = {}
+        # Operator turns that ended with their tree's root not cached, so the budget is
+        # still to clear once the root is read.
+        self._unrooted: set[str] = set()
         #: The status each agent had ended with, by the run that woke it since on a message
         #: its parent did not send. Such a turn owes no report: the one it filed stands.
         self.standing: dict[str, str] = {}
@@ -205,22 +198,15 @@ class InboxDispatcher:
         if root:
             self._roots[conversation_id] = root
 
-    def note_ledger_prompt(self, message_id: str, prompt: str | None, thread: str | None) -> None:
-        """Remember which turn's prompt a message's sender was running under, and the
-        thread whose ledger that prompt belongs to."""
-        if prompt is None or thread is None:
-            return
-        self._message_ledger[message_id] = (thread, prompt)
-        while len(self._message_ledger) > _LEDGER_NOTES_CACHED:
-            _ = self._message_ledger.popitem(last=False)
-
-    def _wake_prompt(self, message_id: str, row: SubagentRecord) -> str | None:
+    @staticmethod
+    def _wake_prompt(lead: QueuedMessage, row: SubagentRecord) -> str | None:
         """The prompt a wake of this agent files its changes under: the sender's, when the
         sender files in the ledger this agent does, else the one stored on its row."""
         owner, _ = split_workspace_key(row.workspace_key or "")
-        noted = self._message_ledger.get(message_id)
-        if noted is not None and noted[0] == (owner or row.child_conversation_id):
-            return noted[1]
+        if lead.ledger_prompt_message_id is not None and lead.ledger_thread == (
+            owner or row.child_conversation_id
+        ):
+            return lead.ledger_prompt_message_id
         return row.ledger_prompt_message_id
 
     async def root_of(self, conversation_id: str) -> str:
@@ -235,11 +221,11 @@ class InboxDispatcher:
         return root
 
     def unattended_turns(self, root: str) -> int:
-        return self._chain.get(root, 0)
+        return self._budgets.spent(root)
 
     def spend_budget(self, root: str) -> None:
         """Mark the tree's whole unattended-turn budget as used."""
-        self._chain[root] = WAKE_CHAIN_LIMIT
+        self._budgets.exhaust(root)
 
     # -- the run-terminal seam ----------------------------------------------------------
 
@@ -247,8 +233,10 @@ class InboxDispatcher:
         """The sync half: an operator turn clears its tree's budget before anything reacts
         to it ending."""
         if run.kind == "chat" and run.conversation_id:
-            root = self._roots.get(run.conversation_id, run.conversation_id)
-            _ = self._chain.pop(root, None)
+            root = self._roots.get(run.conversation_id)
+            if root is None:
+                self._unrooted.add(run.id)
+            self._budgets.reset(root or run.conversation_id)
         if (
             run.kind == WAKE_KIND
             and run.stop_cause is StopCause.shutdown
@@ -273,14 +261,18 @@ class InboxDispatcher:
         try:
             if run.conversation_id is None:
                 return
+            root = await self.root_of(run.conversation_id) if run.kind == "chat" else None
+            if root is not None and run.id in self._unrooted and root != run.conversation_id:
+                # Before the dispatch, which would otherwise meet the budget still spent.
+                self._budgets.reset(root)
             await self.dispatch(run.owner_id, run.conversation_id)
-            if run.kind == "chat":
-                root = await self.root_of(run.conversation_id)
-                for owner_id, conversation_id in self._stalled.pop(root, set()):
+            if root is not None:
+                for owner_id, conversation_id in self._budgets.release(root):
                     await self.dispatch(owner_id, conversation_id)
         except Exception:
             logger.exception("inbox: could not dispatch after run %s", run.id)
         finally:
+            self._unrooted.discard(run.id)
             ending = self._ending.pop(run.id, None)
             if ending is not None and not ending.done():
                 ending.set_result(None)
@@ -396,7 +388,18 @@ class InboxDispatcher:
         inbox, so the delivery stays queued."""
         self._runs.claim(conversation_id, owner_id)
         try:
-            _ = await self._open_wake(owner_id, conversation_id, lead)
+            root = await self.root_of(conversation_id)
+            if not self._budgets.spend(root):
+                await self._stall(root, owner_id, conversation_id)
+                return
+            resets = self._budgets.resets(root)
+            opened = False
+            try:
+                opened = await self._open_wake(owner_id, conversation_id, lead)
+            finally:
+                # A failure after the turn was submitted still leaves that turn running.
+                if not opened and self._runs.active_run_for(conversation_id, owner_id) is None:
+                    self._budgets.refund(root, resets)
         finally:
             self._runs.release(conversation_id, owner_id)
 
@@ -433,11 +436,9 @@ class InboxDispatcher:
         *,
         report_only: bool = False,
     ) -> bool:
+        """Compose and submit the turn; False when none could be opened."""
+        # `observed` cannot await, and it resets the budget of the root noted here.
         root = await self.root_of(conversation_id)
-        spent = self._chain.get(root, 0)
-        if spent >= WAKE_CHAIN_LIMIT and not report_only:
-            await self._stall(root, owner_id, conversation_id)
-            return False
         records = self._ctx.services.get_optional(SubagentStore)
         row = await records.by_child(conversation_id) if records is not None else None
         if (report_only and row is None) or (row is not None and row.status == "cancelled"):
@@ -506,7 +507,7 @@ class InboxDispatcher:
                 # thread's ledger as this agent, else to the one that launched the agent. A
                 # wake that took several messages files under its lead message's prompt.
                 ledger_prompt_message_id=(
-                    self._wake_prompt(lead.id, row) if row is not None else None
+                    self._wake_prompt(lead, row) if row is not None else None
                 ),
                 takes_messages=not report_only,
             )
@@ -523,10 +524,6 @@ class InboxDispatcher:
         inbox.take(lead)
         if report_only:
             return True
-        self._chain[root] = spent + 1
-        self._chain.move_to_end(root)
-        while len(self._chain) > 64:
-            _ = self._chain.popitem(last=False)
         if now_owes and row is not None and records is not None:
             await records.owe_report(row.id)
         return True
@@ -543,9 +540,7 @@ class InboxDispatcher:
         """Leave a thread's deliveries waiting for the operator: at the tree's ceiling, or
         with ``reason`` when no turn can be opened on it. The operator is told the first
         time the tree stops so they know it is waiting on them."""
-        waiting = self._stalled.setdefault(root, set())
-        first = not waiting
-        waiting.add((owner_id, conversation_id))
+        first = self._budgets.wait(root, owner_id, conversation_id)
         logger.warning(
             "inbox: deliveries on %s wait for the operator (%s)",
             conversation_id,
@@ -579,20 +574,11 @@ class InboxDispatcher:
         self.forget_threads(set(thread_ids))
 
     def forget_threads(self, thread_ids: set[str]) -> None:
-        """Drop what is noted as waiting on these threads or on a tree rooted at one."""
+        """Drop what is noted as waiting on these threads, and the trees rooted at one."""
         self._locked_away = {entry for entry in self._locked_away if entry[1] not in thread_ids}
-        for root, waiting in list(self._stalled.items()):
-            kept = {entry for entry in waiting if entry[1] not in thread_ids}
-            if root in thread_ids or not kept:
-                del self._stalled[root]
-            else:
-                self._stalled[root] = kept
+        self._budgets.forget(thread_ids)
 
     def stalled(self, conversation_id: str) -> bool:
         """Whether this thread's deliveries wait for the operator's next turn: the tree hit
         its unattended-turn ceiling, or no turn could be opened on the thread."""
-        return any(
-            conversation_id == waiting
-            for threads in self._stalled.values()
-            for _owner, waiting in threads
-        )
+        return self._budgets.is_waiting(conversation_id)

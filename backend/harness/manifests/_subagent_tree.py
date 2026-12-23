@@ -61,19 +61,22 @@ async def working_children(
     failed settle. ``reports`` says whether a run ends in a report: one that reads a note or
     talks with the operator may not. An agent whose row is open also counts while it waits on
     an agent below it, or on a delivery that has not opened its next turn."""
-    working: list[SubagentRecord] = []
-    for row in reversed(await records.children(conversation_id, owner_id)):
+    tree = await records.tree_of(conversation_id, owner_id)
+    checked: set[str] = set()
+
+    def works(row: SubagentRecord) -> bool:
+        if row.id in checked:  # rows that form a cycle
+            return False
+        checked.add(row.id)
         child = row.child_conversation_id
         active = runs.active_run_for(child, owner_id)
         turns = [*settling.runs(child), *([active] if active is not None else [])]
-        if any(reports(run, row) for run in turns) or (
+        return any(reports(run, row) for run in turns) or (
             row.status == "running"
             and (
                 (not turns and runs.inbox(child, owner_id).has_deliverable())
-                or await working_children(
-                    records, runs, child, owner_id, settling=settling, reports=reports
-                )
+                or any(works(below) for below in tree.children_of.get(child, ()))
             )
-        ):
-            working.append(row)
-    return working
+        )
+
+    return [row for row in tree.children_of.get(conversation_id, ()) if works(row)]
