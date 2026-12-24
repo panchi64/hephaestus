@@ -3,6 +3,7 @@ import type { JSX } from "@solidjs/web";
 import {
   Button,
   Collapse,
+  DiffBar,
   DiffView,
   EmptyState,
   Icon,
@@ -24,11 +25,8 @@ import {
 import { threadToast, whileShown } from "../whileShown";
 import { PaneToolbar } from "./PaneFrame";
 
-/**
- * A worktree thread's changes, merged or discarded here.
- * Merge is the only action that writes the operator's checkout, so no agent tool can call it.
- * File order, category and risk come from the backend verbatim: never sort or re-band.
- */
+/** Merge is the only action that writes the operator's checkout, so no agent tool can call it.
+ *  File order, category and risk come from the backend verbatim: never sort or re-band. */
 
 // The maps fall back to the raw slug: a value the backend adds later must not render blank.
 const RISK_BAND: Record<string, { label: string; tone: TextTone }> = {
@@ -109,14 +107,10 @@ function FileRow(props: {
               </Text>
             }
           >
-            <Text variant="code" class="shrink-0 tabular-nums">
-              <Text variant="code" tone="nominal">
-                +{props.file.insertions}
-              </Text>{" "}
-              <Text variant="code" tone="alert">
-                −{props.file.deletions}
-              </Text>
-            </Text>
+            <DiffBar
+              added={props.file.insertions}
+              removed={props.file.deletions}
+            />
           </Show>
           <Icon
             name={open() ? "chevron-down" : "chevron-right"}
@@ -142,7 +136,7 @@ function FileRow(props: {
             {props.file.category}
           </Text>
           <Text
-            variant="micro"
+            variant="caption"
             tone={deleted() ? "alert" : "dim"}
             class="min-w-0 flex-1"
           >
@@ -268,8 +262,6 @@ export function DiffSurface(props: {
   const [busy, setBusy] = createSignal(false);
   const [tab, setTab] = createSignal<"files" | "patch">("files");
 
-  const stat = (b: BranchState): string => `+${b.insertions} −${b.deletions}`;
-
   /** `files` is absent from older backends. */
   const files = (b: BranchState): FileChange[] => b.files ?? [];
 
@@ -333,9 +325,9 @@ export function DiffSurface(props: {
         <div class="flex h-full min-h-0 flex-col">
           <div class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
             <Text variant="micro" tone="dim" class="min-w-0 truncate">
-              {b().filesChanged} file{b().filesChanged === 1 ? "" : "s"} against{" "}
-              {b().baseRef} · {stat(b())}
+              {plural(b().filesChanged, "file")} against {b().baseRef}
             </Text>
+            <DiffBar added={b().insertions} removed={b().deletions} />
 
             <Show when={b().ahead}>
               {(ahead) => (
@@ -430,7 +422,7 @@ export function DiffSurface(props: {
             >
               Discard
             </Button>
-            <Text variant="micro" tone="dim">
+            <Text variant="caption" tone="dim">
               Only Merge writes to your own copy of the project.
             </Text>
           </div>

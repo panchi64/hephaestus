@@ -9,14 +9,15 @@ export interface ListRowProps {
    *  own label typography; pass JSX when the label needs a composite look
    *  (e.g. a secondary tone/size alongside the main text). */
   label: string | JSX.Element;
+  /** The label is something a person or a model wrote, such as an event's title. */
+  content?: boolean;
   /** Leading icon. */
   leading?: IconProps["name"];
   /** Right-aligned content: status flag, meta, icon. */
   right?: JSX.Element;
-  /** Secondary line under the label (§6.1 — a dim `micro` value beneath its
-   *  label). Turns the single-line row into a two-line one; use it where the
-   *  label alone doesn't say what the row is. */
-  description?: string;
+  /** A sentence under the label, for a row whose label alone doesn't say what it is.
+   *  Pass a `micro` `Text` for a value, such as a time. */
+  description?: JSX.Element;
   selected?: boolean;
   /** Render a leading selection checkbox (driven by `selected`). The row's
    *  `onClick` should toggle selection. Replaces the `leading` icon. */
@@ -26,19 +27,16 @@ export interface ListRowProps {
   locked?: boolean;
   href?: string;
   onClick?: () => void;
-  /** Draw a bottom hairline. Off by default (§7): a list is already read as a
-   *  list by its rhythm and its hover fill, and a rule under every row is the
-   *  single largest source of line-noise in a dense screen. Turn it on only for
-   *  a genuine ruled data grid, where the rule aligns columns across rows. */
+  /** Draw a bottom hairline (§7). Off by default; only for a ruled data grid, where the
+   *  rule aligns columns across rows. */
   divided?: boolean;
   /** `nav`: the rail's footer destination (see the branch below). */
   variant?: "default" | "nav";
   class?: string;
 }
 
-/** Single-line row: label left, optional status/icon right (§10.7). Separation
- *  comes from rhythm and the hover fill, not from a rule. Locked rows are dim
- *  with a lock glyph. */
+/** Single-line row: label left, optional status or icon right (§10.7). Locked rows are
+ *  dim with a lock glyph. */
 export function ListRow(props: ListRowProps): JSX.Element {
   const interactive = () => !props.locked && (props.href || props.onClick);
   // The rail's footer destination: a 16px icon, the label, its meta, on a ruled row
@@ -57,7 +55,7 @@ export function ListRow(props: ListRowProps): JSX.Element {
         <Icon name={props.leading!} size={16} />
       </Show>
       <Text
-        variant="body"
+        variant="label"
         tone={props.selected ? "bright" : "default"}
         class="truncate"
       >
@@ -66,9 +64,8 @@ export function ListRow(props: ListRowProps): JSX.Element {
       <span class="flex shrink-0 items-center gap-2">{props.right}</span>
     </Dynamic>
   );
-  // Selectable rows stay a <div> (with the matching semantics) so their `right`
-  // slot can hold real interactive content — a Menu, a copy button — without
-  // nesting a <button> inside a <button> (invalid HTML / hydration warnings).
+  // Selectable rows stay a <div> so their `right` slot can hold controls without nesting
+  // a <button> inside a <button> (invalid HTML, hydration warnings).
   const tag = () =>
     props.locked || props.selectable
       ? "div"
@@ -134,7 +131,7 @@ export function ListRow(props: ListRowProps): JSX.Element {
         </Show>
         <span class="flex min-w-0 flex-col gap-1">
           <Text
-            variant="label"
+            variant={props.content ? "name" : "label"}
             tone={props.locked ? "dim" : props.selected ? "bright" : "default"}
             class="truncate"
           >
@@ -150,10 +147,8 @@ export function ListRow(props: ListRowProps): JSX.Element {
       <span
         class="flex shrink-0 items-center gap-2"
         onClick={(e) => {
-          // The right slot can hold its own controls (Menu, copy). On any
-          // interactive row their clicks must not trigger the row itself —
-          // stop the bubble so a selectable row doesn't toggle, and cancel the
-          // default so a link row doesn't navigate out from under an open menu.
+          // Clicks on the right slot's controls must not toggle a selectable row or
+          // navigate a link row.
           if (!interactive()) return;
           e.stopPropagation();
           if (props.href) e.preventDefault();

@@ -9,7 +9,6 @@ import {
   DirectoryScreen,
   HIDDEN_FILE_INPUT,
   InfoHint,
-  InstrumentBand,
   Icon,
   ListRow,
   Menu,
@@ -18,7 +17,7 @@ import {
   Text,
   Tooltip,
   useFileDrop,
-  type BandCell,
+  type HeaderReadout,
   type IconName,
   type MenuItem,
 } from "~/ui";
@@ -45,8 +44,7 @@ export interface LibraryDirectoryProps<T extends LibraryEntry> {
   sorts: Record<string, SortDef<T>>;
   initialSort: string;
   initialDir: SortDir;
-  /** Cells after the shared Total / Published / Draft. */
-  bandExtra?: BandCell[];
+  readouts?: HeaderReadout[];
   /** Text of the info hint beside the tabs. */
   draftHint: string;
   /** What Import accepts, shown on the button's tooltip. */
@@ -71,9 +69,8 @@ export interface LibraryDirectoryProps<T extends LibraryEntry> {
   children?: JSX.Element;
 }
 
-/** The directory both Skills and Agents render: header with Import / New,
- *  instrument band, All / Published / Draft tabs, search + sort, and a row list,
- *  flat or grouped. What differs between them arrives as props and render slots. */
+/** The directory Skills, Agents and Plugins share: Import / New, counted All / Published /
+ *  Draft tabs, search and sort, and a row list, flat or grouped. */
 export function LibraryDirectory<T extends LibraryEntry>(
   props: LibraryDirectoryProps<T>,
 ): JSX.Element {
@@ -98,6 +95,7 @@ export function LibraryDirectory<T extends LibraryEntry>(
       header={
         <SettingsPageHeader
           section={props.section}
+          readouts={props.readouts}
           actions={
             <Row gap={2}>
               <input
@@ -130,27 +128,13 @@ export function LibraryDirectory<T extends LibraryEntry>(
       }
       items={() => filterByTab(props.items, tab())}
       onRetry={props.onRetry}
-      band={() => {
-        const published = () => props.items.filter((i) => i.published).length;
-        return (
-          <InstrumentBand
-            items={[
-              { label: "Total", value: String(props.items.length) },
-              { label: "Published", value: String(published()) },
-              {
-                label: "Draft",
-                value: String(props.items.length - published()),
-                tone: "dim",
-              },
-              ...(props.bandExtra ?? []),
-            ]}
-          />
-        );
-      }}
       panelHeader={
-        <div class="flex items-center justify-between gap-3 pr-3">
+        <div class="flex items-center justify-between gap-3 border-b border-line pr-3">
           <Tabs
-            items={[...LIBRARY_TABS]}
+            items={LIBRARY_TABS.map((t) => ({
+              value: t.value,
+              label: `${t.label} ${filterByTab(props.items, t.value).length}`,
+            }))}
             value={tab()}
             onChange={(v) => setTab(v as LibraryTab)}
           />
@@ -191,7 +175,7 @@ export function LibraryDirectory<T extends LibraryEntry>(
                 <section>
                   <div class="flex items-baseline gap-3 px-3 pt-4 pb-1">
                     <Text variant="plate">{group().label}</Text>
-                    <Text variant="micro" tone="dim" class="truncate">
+                    <Text variant="caption" tone="dim" class="truncate">
                       {group().note}
                     </Text>
                   </div>

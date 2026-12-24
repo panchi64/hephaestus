@@ -1,18 +1,10 @@
 import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { StatusFlag, Text } from "~/ui";
-import {
-  agentState,
-  agentStateFlag,
-  agentStateLabel,
-  isAwaitingPublish,
-  type Agent,
-} from "../model";
+import { StatusFlag } from "~/ui";
+import { agentState, isAwaitingPublish, type Agent } from "../model";
 
-/** The agent's published / draft state, a SHADOWED marker when a published
- *  agent's name resolves to a higher-precedence one, and — where `awaiting` is
- *  set — the plain statement that an agent-authored draft is waiting on the
- *  operator. */
+/** What sets an agent apart from a published, working one. `awaiting` also flags an
+ *  agent-authored draft that is waiting on the operator. */
 export function AgentStateFlags(props: {
   agent: Agent;
   awaiting?: boolean;
@@ -21,17 +13,13 @@ export function AgentStateFlags(props: {
   return (
     <>
       <Show when={props.awaiting && isAwaitingPublish(props.agent)}>
-        <StatusFlag status="info">AWAITING PUBLISH</StatusFlag>
+        <StatusFlag status="info">Awaiting publish</StatusFlag>
       </Show>
-      <StatusFlag
-        status={agentStateFlag(props.agent.published ? "published" : "draft")}
-      >
-        {agentStateLabel(props.agent.published ? "published" : "draft")}
-      </StatusFlag>
+      <Show when={state() === "draft"}>
+        <StatusFlag>Draft</StatusFlag>
+      </Show>
       <Show when={state() === "shadowed"}>
-        <Text variant="micro" tone="dim">
-          SHADOWED
-        </Text>
+        <StatusFlag>Shadowed</StatusFlag>
       </Show>
     </>
   );

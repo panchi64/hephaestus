@@ -47,7 +47,7 @@ export function CalendarSidebar(props: {
                         </Row>
                       }
                       right={
-                        <Text variant="caption" tone={syncTone(sync().tone)}>
+                        <Text variant="micro" tone={syncTone(sync().tone)}>
                           {sync().label}
                         </Text>
                       }
@@ -87,10 +87,15 @@ export function CalendarSidebar(props: {
               {(evt) => (
                 <ListRow
                   label={evt.title}
-                  description={evt.allDay ? "All day" : clockTime(evt.start)}
+                  content
+                  description={
+                    <Text variant="micro" tone="dim">
+                      {evt.allDay ? "All day" : clockTime(evt.start)}
+                    </Text>
+                  }
                   onClick={() => props.onEvent(evt)}
                   right={
-                    <Text variant="caption" tone="dim">
+                    <Text variant="micro" tone="dim">
                       {dayOf(evt)}
                     </Text>
                   }

@@ -1,0 +1,10 @@
+/* The station bar: one strip across the foot of the window. */
+.heph-station {
+  flex: none;
+  height: var(--station-h);
+  background: var(--surface);
+  overflow: hidden;
+}
+.heph-station .heph-status-cell {
+  height: calc(var(--station-h) - var(--line-w));
+}

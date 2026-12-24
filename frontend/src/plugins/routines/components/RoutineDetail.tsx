@@ -18,7 +18,7 @@ import type { OutputChannel, ScheduledTask } from "../model";
 import { agentLabel, humanizeSchedule, isDraft } from "../schedule";
 import { TaskRunHistory } from "./TaskRunHistory";
 
-export const OUTPUT_LABEL: Record<OutputChannel, string> = {
+const OUTPUT_LABEL: Record<OutputChannel, string> = {
   chat: "Thread",
   notification: "Notification",
 };
@@ -40,11 +40,10 @@ export function RoutineDetail(props: { task: ScheduledTask }): JSX.Element {
         <Stack gap={3}>
           <Show when={isDraft(props.task)}>
             <Row gap={3} align="center" class="flex-wrap">
-              <StatusFlag status="warn" dot>
+              <StatusFlag status="warn">
                 Draft, waiting for your approval
               </StatusFlag>
               <Button
-                variant="primary"
                 size="sm"
                 leading="check"
                 pending={approving()}
@@ -94,7 +93,7 @@ export function RoutineDetail(props: { task: ScheduledTask }): JSX.Element {
               </Text>
               <For each={props.task.upcoming}>
                 {(at) => (
-                  <Text variant="micro" tone="dim" class="font-mono">
+                  <Text variant="micro" tone="dim">
                     {dateTime(at)}
                   </Text>
                 )}
@@ -122,7 +121,7 @@ export function RoutineDetail(props: { task: ScheduledTask }): JSX.Element {
                 Webhook URL
               </Text>
               <Row gap={2} align="center" class="flex-wrap">
-                <Text variant="micro" tone="dim" class="break-all font-mono">
+                <Text variant="micro" tone="dim" class="break-all">
                   {props.task.webhookUrl ?? "—"}
                 </Text>
                 <Show when={props.task.webhookUrl}>

@@ -15,7 +15,7 @@ from typing import cast
 
 from sqlalchemy import Engine, or_
 from sqlalchemy.sql.elements import ColumnElement
-from sqlmodel import Session, col, select
+from sqlmodel import Session, col, func, select
 
 from core.callbacks import Callbacks
 from core.db import in_session
@@ -79,6 +79,18 @@ class RoutineRun:
     summary: str | None
     #: What :func:`private_runs` says of it.
     private: bool
+
+
+#: How many of a routine's runs its row shows.
+RECENT_RUNS = 10
+
+
+@dataclass(frozen=True)
+class RecentRun:
+    """How one run ended, for a routine's row; ``outcome`` is null while it is live."""
+
+    started_at: datetime
+    outcome: str | None
 
 
 def private_runs(session: Session, owner_id: str) -> frozenset[str]:
@@ -221,6 +233,45 @@ class RoutineStore:
             )
             for run in rows
         ]
+
+    async def recent_runs(
+        self,
+        routine_ids: Collection[str],
+        *,
+        hidden: Collection[str] = (),
+        limit: int = RECENT_RUNS,
+    ) -> dict[str, list[RecentRun]]:
+        """How each routine's latest runs ended, newest first, in one query. Runs in the
+        ``hidden`` threads are left out before the limit applies, so nothing shows a gap."""
+        nth = (
+            func.row_number()
+            .over(partition_by=col(TaskRun.task_id), order_by=col(TaskRun.started_at).desc())
+            .label("nth")
+        )
+        visible = select(TaskRun.id, nth).where(col(TaskRun.task_id).in_(routine_ids))
+        if hidden:
+            visible = visible.where(
+                or_(
+                    col(TaskRun.conversation_id).is_(None),
+                    col(TaskRun.conversation_id).not_in(hidden),
+                )
+            )
+        ranked = visible.subquery()
+
+        def work(session: Session) -> list[tuple[str, datetime, str | None]]:
+            return list(
+                session.exec(
+                    select(TaskRun.task_id, TaskRun.started_at, TaskRun.outcome)
+                    .join(ranked, col(TaskRun.id) == ranked.c.id)
+                    .where(ranked.c.nth <= limit)
+                    .order_by(col(TaskRun.task_id), ranked.c.nth)
+                ).all()
+            )
+
+        recent: dict[str, list[RecentRun]] = {}
+        for task_id, started_at, outcome in await in_session(self._engine, work):
+            recent.setdefault(task_id, []).append(RecentRun(started_at, outcome))
+        return recent
 
     # --- writes -----------------------------------------------------------------------
 

@@ -185,7 +185,7 @@ function RestoreReport(props: { report: BackupImportReport }): JSX.Element {
   return (
     <Stack gap={3}>
       <Row gap={2} align="center">
-        <StatusFlag status={partial() ? "warn" : "nominal"} dot>
+        <StatusFlag status={partial() ? "warn" : "nominal"}>
           {partial() ? "Partly restored" : "Restored"}
         </StatusFlag>
       </Row>

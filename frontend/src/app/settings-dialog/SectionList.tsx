@@ -66,6 +66,10 @@ function unfoldGroup(id: string): void {
   });
 }
 
+/** The part that scrolls, under a strip that stays in line with the pane's. */
+const LIST_CLASS =
+  "scrollbar-thin flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 py-2";
+
 /** A search field over every section, with the sections grouped under collapsible
  *  headings, or flat and ranked while searching. */
 export function SectionList(props: {
@@ -141,41 +145,48 @@ export function SectionList(props: {
         nav = el;
       }}
       class={cx(
-        "scrollbar-thin flex flex-col gap-2 overflow-y-auto p-2",
-        props.fill
-          ? "min-h-0 flex-1"
-          : iconsOnly()
-            ? "w-12 shrink-0 items-center"
-            : "w-56 shrink-0",
+        "flex min-h-0 flex-col border-line",
+        !props.fill && "border-r",
+        props.fill ? "flex-1" : iconsOnly() ? "w-12 shrink-0" : "w-56 shrink-0",
       )}
       aria-label="Settings sections"
     >
       <Show when={iconsOnly()}>
-        <NavToggle />
-        <RailIconButton
-          icon="search"
-          label="Search settings"
-          onClick={toggleNav}
-        />
-        <For each={settingsGroups()}>
-          {(group) => (
-            <div class="flex flex-col gap-0.5 border-t border-line pt-2">
-              <For each={group.sections}>
-                {(section) => (
-                  <RailIconButton
-                    icon={section.icon}
-                    label={section.label}
-                    active={section.id === props.active?.id}
-                    onClick={() => props.onSelect(section.id)}
-                  />
-                )}
-              </For>
-            </div>
-          )}
-        </For>
+        <div
+          data-strip=""
+          class="flex h-strip shrink-0 items-center justify-center border-b border-line-strong"
+        >
+          <NavToggle />
+        </div>
+        <div class={cx(LIST_CLASS, "items-center")}>
+          <RailIconButton
+            icon="search"
+            label="Search settings"
+            onClick={toggleNav}
+          />
+          <For each={settingsGroups()}>
+            {(group) => (
+              <div class="flex flex-col gap-0.5 border-t border-line pt-2">
+                <For each={group.sections}>
+                  {(section) => (
+                    <RailIconButton
+                      icon={section.icon}
+                      label={section.label}
+                      active={section.id === props.active?.id}
+                      onClick={() => props.onSelect(section.id)}
+                    />
+                  )}
+                </For>
+              </div>
+            )}
+          </For>
+        </div>
       </Show>
       <Show when={!iconsOnly()}>
-        <div class="flex items-center gap-1 px-1 pt-1">
+        <div
+          data-strip=""
+          class="flex h-strip shrink-0 items-center gap-1 border-b border-line-strong px-2"
+        >
           <div class="min-w-0 flex-1">
             <Input
               leading="search"
@@ -202,10 +213,10 @@ export function SectionList(props: {
           </Show>
         </div>
 
-        <Show
-          when={searching()}
-          fallback={
-            <div class="flex flex-col gap-2">
+        <div class={LIST_CLASS}>
+          <Show
+            when={searching()}
+            fallback={
               <For each={settingsGroups()}>
                 {(group) => (
                   <Disclosure
@@ -219,26 +230,24 @@ export function SectionList(props: {
                   </Disclosure>
                 )}
               </For>
-            </div>
-          }
-        >
-          <Show
-            when={hits().length}
-            fallback={
-              <div class="px-3 py-2">
-                <Text variant="caption" tone="dim">
-                  Nothing matches “{query().trim()}”.
-                </Text>
-              </div>
             }
           >
-            <div class="flex flex-col gap-0.5">
-              <For each={hits()}>
-                {(hit) => row(hit.section, hit.group.label)}
-              </For>
-            </div>
+            <Show
+              when={hits().length}
+              fallback={
+                <Text variant="caption" tone="dim" class="px-3 py-2">
+                  Nothing matches “{query().trim()}”.
+                </Text>
+              }
+            >
+              <div class="flex flex-col gap-0.5">
+                <For each={hits()}>
+                  {(hit) => row(hit.section, hit.group.label)}
+                </For>
+              </div>
+            </Show>
           </Show>
-        </Show>
+        </div>
       </Show>
     </nav>
   );

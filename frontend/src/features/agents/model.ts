@@ -1,13 +1,7 @@
-/** Custom-agent data contracts and the pure rules around them.
- *
- *  An agent is a named bundle of instructions, a tool allow-list, a permission
- *  ceiling and a workspace posture that a thread can run as. The backend owns
- *  every validation rule; the helpers here only shape what the screens send and
- *  show.
- */
+/** Custom-agent data contracts. The backend owns every validation rule; the helpers here
+ *  only shape what the screens send and show. */
 
 import type { LibraryGroup } from "~/features/library";
-import type { Status } from "~/ui";
 
 export type AgentSource = "builtin" | "project" | "user" | "agent" | "plugin";
 export type PermissionCeiling = "plan" | "auto" | "full";
@@ -138,10 +132,8 @@ export function compareAgentsBySource(a: Agent, b: Agent): number {
 
 /* ── Classes and the delegation tree ──────────────────────────────────────── */
 
-/** Agents under their class, in hierarchy order: Talos (with `default` first) at the
- *  root, then each sub-agent class. Classes with no agent are left out; an agent whose
- *  class the table doesn't know goes last under its raw key. Order within a group is
- *  otherwise the caller's. */
+/** Agents grouped by class in hierarchy order, `default` first in the root one. Empty classes
+ *  are left out, unknown ones go last under their raw key, else the caller's order holds. */
 export function agentHierarchy<T extends Pick<Agent, "name" | "agentClass">>(
   agents: readonly T[],
   classes: readonly AgentClass[],
@@ -212,15 +204,6 @@ export function agentState(agent: Agent): AgentState {
   return agent.active ? "published" : "shadowed";
 }
 
-export function agentStateLabel(state: AgentState): string {
-  return state.toUpperCase();
-}
-
-/** A draft or a shadowed agent is merely inactive, never a warning. */
-export function agentStateFlag(state: AgentState): Status {
-  return state === "published" ? "nominal" : "idle";
-}
-
 /** An agent-authored draft is waiting on the operator to read and publish it. */
 export function isAwaitingPublish(agent: Agent): boolean {
   return agent.source === "agent" && !agent.published;
@@ -247,11 +230,8 @@ export function agentDisplayName(name: string): string {
   return name === DEFAULT_AGENT_NAME ? "Talos" : name;
 }
 
-/**
- * What goes in the `agent` field of a chat send, if anything. Nothing unless the
- * operator picked one that has not been sent yet; a new thread also omits the
- * default, which is what an omitted field already means.
- */
+/** The `agent` field of a chat send: only a pick not yet sent. A new thread also omits
+ *  the default, which is what an omitted field means. */
 export function agentToSend(args: {
   choice: string | undefined;
   sent: string | undefined;

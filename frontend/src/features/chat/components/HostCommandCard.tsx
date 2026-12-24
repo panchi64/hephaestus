@@ -27,18 +27,8 @@ const PHASE_TONE: Record<HostCommandPhase, TextTone> = {
   stale: "dim",
 };
 
-/**
- * Commands rendered as persistent terminals: the exact command, gated behind
- * APPROVE/DENY, then the same block shows stdout/stderr/exit once it has run.
- *
- * More than one tool lands here (the sandboxed host command and the worktree shell), so
- * each command carries its own `name`: a conversation grant is recorded against the tool
- * and the command it ran, and keying on the tool alone would make one tick a standing yes
- * to everything the thread tries.
- *
- * The backend resumes the parked run only on a decision covering every pending command,
- * so decisions are submitted as one batch once all are answered.
- */
+/** A conversation grant keys on each command's `name` and command line, not the tool alone. The
+ *  backend resumes only on decisions for every pending command, so they go as one batch. */
 export function HostCommandCard(props: {
   commands: HostCommand[];
   onSubmit: (decisions: ApprovalDecision[]) => void | Promise<void>;
@@ -171,7 +161,7 @@ function Terminal(props: {
         <Show
           when={!decidedPending()}
           fallback={
-            <Text variant="micro" tone="dim">
+            <Text variant="caption" tone="dim">
               {props.decided ? "Approved" : "Denied"}.{" "}
               {props.held ? "Decide the others to go on." : "Sending…"}
             </Text>

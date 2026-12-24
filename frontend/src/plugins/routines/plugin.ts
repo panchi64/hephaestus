@@ -19,6 +19,7 @@ export const routinesPlugin: BuiltinPluginUi = {
     name: "routines",
     icon: "clock",
     preparing: "Preparing a routine",
+    work: "run",
   },
   envelopes: {
     [PREVIOUS_RUN_SOURCE]: { label: "Previous run" },

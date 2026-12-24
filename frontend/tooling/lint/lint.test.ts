@@ -209,7 +209,61 @@ const CASES: [bad: string, good: string, says: string][] = [
     `void discardThen(dirty(), props.onClose);`,
     "createFormSave",
   ],
+  [
+    `x = <p class="px-3 font-mono">{id}</p>;`,
+    `x = <Text variant="micro" class="px-3 font-medium text-bright">{id}</Text>;`,
+    "variant",
+  ],
+  [
+    `x = <p class={cx("px-3", on() ? "md:text-[10px]" : "")} />;`,
+    `x = <p class={cx("text-right", on() ? "text-info" : "text-dim")} />;`,
+    "variant",
+  ],
+  [`x = <b class="uppercase" />;`, `x = <b class="truncate" />;`, "variant"],
+  [`x = <div class="rounded-md" />;`, `x = <div class="border" />;`, "square"],
+  [`x = <div class="hover:shadow-1" />;`, `x = <Panel />;`, "flat"],
+  [
+    `x = <Page title="Email" actions={<Button size="sm">Compose</Button>} />;`,
+    `x = <Page title="Email" actions={<Button>Compose</Button>}><Button size="sm" /></Page>;`,
+    "one size",
+  ],
+  [
+    `x = <Text>+{diff.added} −{diff.removed}</Text>;`,
+    `x = <DiffBar added={diff.added} removed={diff.removed} />;`,
+    "DiffBar",
+  ],
+  [
+    "stat = `+${diff.added} −${diff.removed}`;",
+    "more = `+${hidden} more`;",
+    "DiffBar",
+  ],
+  [`x = <span>⠿</span>;`, `x = <WorkPattern kind="read" />;`, "WorkPattern"],
 ];
+
+/** Mono for something to read, and the same thing set right. */
+const VOICE: [bad: string, good: string][] = [
+  [
+    `x = <Text variant="micro">Runs when the server starts again</Text>;`,
+    `x = <Text variant="caption">Runs when the server starts again</Text>;`,
+  ],
+  [
+    `x = <Text variant="label">{on() ? "Kept here." : "Not set"}</Text>;`,
+    `x = <Text variant="label">{on() ? "Kept here" : "Not set"}</Text>;`,
+  ],
+  [
+    `x = <Text variant="micro">{plugin.description}</Text>;`,
+    `x = <Text variant="micro">{plugin.version}</Text>;`,
+  ],
+];
+
+test.each(VOICE)("rejects a sentence in mono: %s", async (bad, good) => {
+  const sentences = async (code: string) => {
+    const [result] = await eslint.lintText(code, { filePath: SCREEN });
+    return result!.messages.filter((m) => m.ruleId === "hephaestus/voice");
+  };
+  expect(await sentences(bad)).toHaveLength(1);
+  expect(await sentences(good)).toEqual([]);
+});
 
 test.each(CASES)("rejects %s", async (bad, good, says) => {
   const found = await broken(bad, SCREEN);

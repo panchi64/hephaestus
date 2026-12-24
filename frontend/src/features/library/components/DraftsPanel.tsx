@@ -30,9 +30,8 @@ interface DraftsPanelProps<T extends DraftRow> {
   errorMessage: (err: unknown, fallback: string) => string;
 }
 
-/** Drafts Talos wrote for the operator to read and publish. Publishing is what lets
- *  the agent use one; until then it is a file in its drafts folder and nothing more.
- *  Publish goes through a review, and publishes only the bytes that review showed. */
+/** Drafts Talos wrote; the agent can use one only once published. Publish goes through a
+ *  review and publishes only the bytes that review showed. */
 export function DraftsPanel<T extends DraftRow>(
   props: DraftsPanelProps<T>,
 ): JSX.Element {
@@ -104,18 +103,18 @@ export function DraftsPanel<T extends DraftRow>(
       >
         <For each={props.drafts}>
           {(draft) => (
-            <div class="flex items-center gap-3 px-4 py-2">
+            <div class="flex items-center gap-3 px-3 py-2">
               <span class="flex min-w-0 flex-1 flex-col overflow-hidden">
                 <Text variant="body" tone="bright" class="block truncate">
                   {draft.name}
                 </Text>
-                <Text variant="label" tone="dim" class="block truncate">
+                <Text variant="caption" tone="dim" class="block truncate">
                   {draft.description ?? draft.problem}
                 </Text>
               </span>
               <Show
                 when={draft.problem === null}
-                fallback={<StatusFlag status="alert">INVALID</StatusFlag>}
+                fallback={<StatusFlag status="alert">Invalid</StatusFlag>}
               >
                 <Button size="sm" onClick={() => void openReview(draft)}>
                   Publish

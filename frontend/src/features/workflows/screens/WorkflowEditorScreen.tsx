@@ -28,8 +28,6 @@ import {
   charCount,
   draftOf,
   hasDraftChanges,
-  workflowStatusFlag,
-  workflowStatusLabel,
   WORKFLOW_BODY_MAX,
   type Workflow,
   type WorkflowDraft,
@@ -217,9 +215,9 @@ function WorkflowEditor(props: {
             </Text>
           }
           status={
-            <StatusFlag status={workflowStatusFlag(w().enabled)}>
-              {workflowStatusLabel(w().enabled)}
-            </StatusFlag>
+            <Show when={!w().enabled}>
+              <StatusFlag>Hidden</StatusFlag>
+            </Show>
           }
           actions={
             <Button
@@ -235,7 +233,7 @@ function WorkflowEditor(props: {
           aside={toolsPanel}
         >
           <Stack gap={2} class="h-full">
-            <Text variant="micro" tone="dim">
+            <Text variant="caption" tone="dim">
               This goes in front of the model for the turn it is invoked on, and
               is not kept in the thread afterwards, so editing it changes what
               the next invocation does rather than rewriting history.
@@ -248,7 +246,8 @@ function WorkflowEditor(props: {
                 })
               }
               rows={28}
-              class="h-full w-full resize-none font-mono text-body"
+              code
+              class="h-full w-full resize-none"
             />
           </Stack>
         </EditorShell>

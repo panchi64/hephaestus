@@ -24,8 +24,7 @@ import {
 } from "~/lib/stores/models";
 import type { ComparePane } from "./data";
 
-/** One column of the compare: a model picker and that model's transcript, rendered with
- *  the chat turn renderer. A pane is too narrow for a View beside it, so View is an
+/** One column of the compare. A pane is too narrow for a View beside it, so View is an
  *  overlay. */
 export function ComparePaneView(props: {
   pane: ComparePane;
@@ -126,7 +125,6 @@ export function ComparePaneView(props: {
         </div>
         <StatusFlag
           status={stream().sending() ? "info" : "idle"}
-          dot={stream().sending()}
           pulse={stream().sending()}
         >
           {stream().sending() ? runStateSpec("running").word : "Idle"}

@@ -30,8 +30,8 @@ export function ServiceDrawer(props: {
       <Show when={props.svc}>
         {(svc) => (
           <Stack gap={4}>
-            <StatusFlag status={healthFlag[svc().status]} dot>
-              {svc().status.toUpperCase()}
+            <StatusFlag status={healthFlag[svc().status]}>
+              {svc().status}
             </StatusFlag>
             <Text variant="body">{svc().detail}</Text>
             <Show when={svc().checkedAt}>

@@ -25,12 +25,7 @@ import { TaskRows } from "./TaskRows";
 
 type Section = "transcript" | "brief" | "tasks" | "report" | "changes";
 
-/**
- * One sub-agent: what it was asked, what it is doing, what came of it, and a line to it.
- *
- * What it asks of the operator and the message box stay at the foot whichever section is
- * open, so answering never means finding the right one first.
- */
+/** Its ask and the message box stay at the foot whichever section is open. */
 export function SubagentDetail(props: {
   agent: Subagent;
   /** Every sub-agent of the thread, for going from one to the next. */
@@ -128,17 +123,22 @@ export function SubagentDetail(props: {
               aria-current={each().id === agent().id ? "true" : undefined}
               onClick={() => props.onSelect(each().id)}
               class={cx(
-                "flex shrink-0 items-center gap-1.5 px-2 py-1 font-mono text-micro",
+                "flex shrink-0 items-center gap-1.5 px-2 py-1",
                 each().id === agent().id
-                  ? "heph-selected-edge-b bg-raised text-bright"
-                  : "text-dim hover:bg-raised hover:text-text",
+                  ? "heph-selected-edge-b bg-raised"
+                  : "hover:bg-raised",
               )}
             >
               <span
                 aria-hidden="true"
                 class={cx("size-2 shrink-0", stateSpec(each()).glyph)}
               />
-              {subagentShortName(each())}
+              <Text
+                variant="micro"
+                tone={each().id === agent().id ? "bright" : "dim"}
+              >
+                {subagentShortName(each())}
+              </Text>
             </button>
           )}
         </For>
@@ -265,7 +265,7 @@ export function SubagentDetail(props: {
             onSend={send}
           />
         </div>
-        <Text variant="micro" tone="dim" class="block px-3 pb-2">
+        <Text variant="caption" tone="dim" class="block px-3 pb-2">
           {parent()} hears only what {subagentShortName(agent())} reports.
         </Text>
       </div>

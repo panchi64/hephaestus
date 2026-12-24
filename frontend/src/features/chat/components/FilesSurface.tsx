@@ -34,21 +34,12 @@ const NO_TEXT: WorktreeFileText = {
   unreadable: false,
 };
 
-/** Below this the tree and a file cannot share a row, so the pane shows one at a
- *  time. `w-56` of tree against a 320px pane leaves ~96px for the file.
- *
- *  Measured rather than a container class, because the width decides behaviour and
- *  not only layout: whether a file is auto-selected, and whether picking one replaces
- *  the tree. CSS can hide a box; it cannot tell the effect below which arm is on. */
+/** Below this the tree and a file show one at a time. Measured, not a container class,
+ *  because it also decides behaviour, such as whether a file is auto-selected. */
 const SIDE_BY_SIDE = 560;
 
-/**
- * The thread's worktree as it is now, from the listing the composer's `@` picker reads. The
- * View's Code tab is the one that compares captured versions. A row's change mark is the
- * backend's, from `BranchState.files`, joined by path.
- *
- * Below `SIDE_BY_SIDE`, picking a file replaces the list and a back control returns to it.
- */
+/** The worktree as it is now; the View's Code tab is what compares captured versions.
+ *  A row's change mark is joined by path from `BranchState.files`. */
 export function FilesSurface(props: {
   /** The thread's branch — the source of both the ids to read by and the change marks. */
   branch: () => BranchState | null | undefined;
@@ -185,11 +176,10 @@ export function FilesSurface(props: {
               <Show
                 when={!file().unreadable}
                 fallback={
-                  // The listing and the read disagree by design — git lists a symlink
-                  // pointing out of the tree and the containment check refuses to open it.
-                  // Said in a sentence rather than left as a spinner.
+                  // git lists a symlink pointing out of the tree, and the containment
+                  // check refuses to open it.
                   <div class="px-3 py-2">
-                    <Text variant="micro" tone="dim">
+                    <Text variant="caption" tone="dim">
                       This file is in the listing but cannot be opened from
                       here.
                     </Text>
@@ -204,11 +194,8 @@ export function FilesSurface(props: {
                 />
               </Show>
               <Show when={file().truncated}>
-                {/* The backend cut the file at its ceiling and said so in a header. A
-                    viewer showing the first part of a file has to repeat that, or it
-                    reads as the whole file. */}
                 <div class="px-3 py-2">
-                  <Text variant="micro" tone="dim">
+                  <Text variant="caption" tone="dim">
                     This file is longer than the viewer will load.
                   </Text>
                 </div>
@@ -227,8 +214,6 @@ export function FilesSurface(props: {
     setWidth(el.clientWidth);
     const observer = new ResizeObserver(() => setWidth(el.clientWidth));
     observer.observe(el);
-    // A surface is closed and reopened as often as the operator likes, and an
-    // observer left running holds its detached element for the life of the tab.
     return () => observer.disconnect();
   });
 
@@ -244,9 +229,6 @@ export function FilesSurface(props: {
           />
         }
       >
-        {/* The name is the pane frame's; these are controls over this surface's
-            own state rather than figures about it, lent to the frame's header
-            instead of spending a row of their own. */}
         <PaneToolbar>
           <Button
             variant="ghost"

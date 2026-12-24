@@ -17,13 +17,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Protocol
 
 from core.exceptions import DegradedCapabilityError, NotFoundError
 from core.tasks import STOP_TIMEOUT_S, cancel_and_wait
-from services.embeddings import EmbeddingSpecSource
+from services.embeddings import EmbeddingSpecSource, ProgressReport
 
 logger = logging.getLogger(__name__)
 
@@ -38,18 +38,32 @@ class ReindexStatus:
     chunks: int = 0  # corpus chunks re-embedded in the current/last run
     detail: str | None = None
     completed_at: datetime | None = None
+    #: How far a running reindex is: rows dealt with, of the rows it found to do.
+    done: int = 0
+    total: int = 0
 
 
 class MemoryReembedder(Protocol):
     """The slice of the memory store a reindex heals."""
 
+    async def count_stale(self, owner_id: str, *, current_model: str | None = None) -> int: ...
+
     async def reembed(
-        self, owner_id: str, *, current_model: str | None = None, batch_size: int = 64
+        self,
+        owner_id: str,
+        *,
+        current_model: str | None = None,
+        batch_size: int = 64,
+        on_progress: ProgressReport | None = None,
     ) -> int: ...
 
 
 class MessageReindexer(Protocol):
     """The slice of the conversation store a reindex heals."""
+
+    async def count_stale(
+        self, owner_id: str, *, current_model: str | None = None, include_private: bool = True
+    ) -> int: ...
 
     async def reindex_embeddings(
         self,
@@ -58,11 +72,16 @@ class MessageReindexer(Protocol):
         current_model: str | None = None,
         batch_size: int = 64,
         include_private: bool = True,
+        on_progress: ProgressReport | None = None,
     ) -> int: ...
 
 
 class ChunkReembedder(Protocol):
     """The slice of the corpus chunk store a reindex heals."""
+
+    async def count_stale(
+        self, owner_id: str, *, current_model: str | None = None, include_private: bool = True
+    ) -> int: ...
 
     async def reembed(
         self,
@@ -73,6 +92,7 @@ class ChunkReembedder(Protocol):
         current_model: str | None = None,
         batch_size: int = 64,
         include_private: bool = True,
+        on_progress: ProgressReport | None = None,
     ) -> int: ...
 
 
@@ -122,15 +142,34 @@ class EmbeddingReindexer:
                 detail="no Search & memory model configured",
             )
             return
+        model = spec.model
         try:
-            memories = await self._memory.reembed(owner_id, current_model=spec.model)
             # The status is read whether or not the Private area is open, so its counts
             # never include private rows.
+            progress = _Progress(
+                self._show,
+                await self._memory.count_stale(owner_id, current_model=model),
+                await self._conversations.count_stale(
+                    owner_id, current_model=model, include_private=False
+                ),
+                await self._chunks.count_stale(
+                    owner_id, current_model=model, include_private=False
+                ),
+            )
+            memories = await self._memory.reembed(
+                owner_id, current_model=model, on_progress=progress.stage(0)
+            )
             messages = await self._conversations.reindex_embeddings(
-                owner_id, current_model=spec.model, include_private=False
+                owner_id,
+                current_model=model,
+                include_private=False,
+                on_progress=progress.stage(1),
             )
             chunks = await self._chunks.reembed(
-                owner_id, current_model=spec.model, include_private=False
+                owner_id,
+                current_model=model,
+                include_private=False,
+                on_progress=progress.stage(2),
             )
         except asyncio.CancelledError:
             raise
@@ -146,6 +185,8 @@ class EmbeddingReindexer:
             messages=messages,
             chunks=chunks,
             completed_at=datetime.now(UTC),
+            done=self._status.done,
+            total=self._status.total,
         )
         logger.info(
             "embedding reindex: re-embedded %d memories, %d messages, %d chunks",
@@ -153,3 +194,25 @@ class EmbeddingReindexer:
             messages,
             chunks,
         )
+
+    def _show(self, done: int, total: int) -> None:
+        self._status = replace(self._status, done=done, total=total)
+
+
+class _Progress:
+    """One running total over a reindex's stages, whose share done never falls."""
+
+    def __init__(self, show: ProgressReport, *counted: int) -> None:
+        self._show: ProgressReport = show
+        self._due: list[int] = list(counted)
+        self._done: list[int] = [0] * len(counted)
+        show(0, sum(counted))
+
+    def stage(self, index: int) -> ProgressReport:
+        def report(embedded: int, due: int) -> None:
+            # The count included blank rows, so it is only ever put down.
+            self._due[index] = min(due, self._due[index])
+            self._done[index] = min(embedded, self._due[index])
+            self._show(sum(self._done), sum(self._due))
+
+        return report

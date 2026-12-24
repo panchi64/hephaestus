@@ -1,7 +1,12 @@
 /** What the page walk's checks catch and what they let through, on small pages of their own.
  *  Excluded from `bun run test`; `bun run test:smoke` runs it. */
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { brokenLayout, failedReads, inPage } from "./pageProbe";
+import {
+  brokenConsole,
+  brokenLayout,
+  failedReads,
+  inPage,
+} from "./pageProbe";
 
 let view: Bun.WebView;
 beforeAll(() => {
@@ -37,6 +42,41 @@ test.each([
   expect(details).toHaveLength(expected.length);
   for (const [i, start] of expected.entries())
     expect(details[i]).toStartWith(start);
+});
+
+const strips = (first: number, second: number): string =>
+  `<div style="display: flex; align-items: start"><p data-strip style="height: ${first}px">A</p><p data-strip style="height: ${second}px">B</p></div>`;
+
+test.each([
+  ["strips that meet", 900, strips(48, 48), []],
+  ["strips that don't", 900, strips(48, 52), ["strips out of line"]],
+  ["strips that don't, on a phone", 420, strips(48, 52), []],
+  [
+    "a dialog's own strip",
+    900,
+    `${strips(48, 48)}<div role="dialog"><p data-strip>C</p></div>`,
+    [],
+  ],
+  [
+    "one primary button",
+    900,
+    `<button data-primary>A</button><button>B</button><button data-primary hidden>C</button>`,
+    [],
+  ],
+  [
+    "two primary buttons",
+    900,
+    `<button data-primary>A</button><button data-primary>B</button>`,
+    ["two primary buttons"],
+  ],
+])("a console with %s", async (_, width, body, expected) => {
+  await view.resize(width, 600);
+  await show(body);
+  const checks = (await inPage(view, brokenConsole, "main")).map(
+    ({ check }) => check,
+  );
+  await view.resize(420, 600);
+  expect<string[]>(checks).toEqual(expected);
 });
 
 test.each([

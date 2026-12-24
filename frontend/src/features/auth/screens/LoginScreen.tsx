@@ -14,13 +14,8 @@ import {
   toast,
 } from "~/ui";
 
-/**
- * Unlock the workspace. The vault key is password-derived and memory-only, so
- * "sign in" is really "unlock" — one password, no username, no 2FA.
- *
- * Rendered by the auth gate (`~/lib/guards`), not by a route: unlocking flips the
- * session signal and the gate swaps this screen for the app in the same tick.
- */
+/** Rendered by the auth gate (`~/lib/guards`), not by a route: unlocking flips the session
+ *  signal and the gate swaps in the app. The vault key is password-derived and memory-only. */
 export function LoginScreen(): JSX.Element {
   const session = useSession();
 
@@ -54,9 +49,8 @@ export function LoginScreen(): JSX.Element {
     }
   }
 
-  /** Start over on a workspace whose database is gone. Everything the key protects
-   *  goes with it, so the confirmation names it rather than saying "cannot be
-   *  undone" and leaving the operator to guess what "it" covers. */
+  /** For a workspace whose database is gone. Everything the key protects goes with it, so
+   *  the confirmation must name what that is. */
   async function handleReset() {
     const ok = await confirm({
       title: "Start fresh?",
@@ -97,22 +91,17 @@ export function LoginScreen(): JSX.Element {
     <form onSubmit={handleUnlock}>
       <Stack gap={3}>
         <Stack gap={1}>
-          <StatusFlag status="idle" dot>
-            Workspace locked
-          </StatusFlag>
+          <StatusFlag status="idle">Workspace locked</StatusFlag>
           <Text variant="caption" tone="dim">
             Enter the operator password to unlock encrypted storage.
           </Text>
         </Stack>
 
-        {/* The key outlived its database. Both readings of that are legitimate —
-            carry on in an empty workspace, or start over — so both are offered
-            rather than one being chosen on the operator's behalf. */}
+        {/* The key outlived its database: carrying on empty and starting over are both
+            legitimate, so neither is chosen for the operator. */}
         <Show when={session.dbMissing}>
           <Stack gap={1}>
-            <StatusFlag status="warn" dot>
-              Database missing
-            </StatusFlag>
+            <StatusFlag status="warn">Database missing</StatusFlag>
             <Text variant="caption" tone="dim">
               The workspace database is gone, but its encryption key is still
               here. Unlock with your existing password to carry on in an empty

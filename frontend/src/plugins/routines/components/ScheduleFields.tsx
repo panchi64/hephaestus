@@ -182,7 +182,7 @@ export function ScheduleFields(props: {
           </Text>
           <For each={props.form.upcoming}>
             {(at) => (
-              <Text variant="micro" tone="dim" class="font-mono">
+              <Text variant="micro" tone="dim">
                 {dateTime(at)}
               </Text>
             )}

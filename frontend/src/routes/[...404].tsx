@@ -1,9 +1,8 @@
+import { useAmbientField } from "~/lib/stores/ambient";
 import { ASSET_IDS, Button, Plate, Text } from "~/ui";
 
-/** A path with no route. The surfaces that became settings sections used to
- *  forward through here into `?settings=…`; nothing is deployed anywhere that
- *  could be holding a link to one, so a dead path reads as dead. */
 export default function NotFound() {
+  useAmbientField();
   return (
     // No fill: the ambient field (§11.1) is this screen's ground.
     <div class="relative flex h-screen items-center justify-center overflow-hidden text-text">

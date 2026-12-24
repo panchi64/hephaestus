@@ -96,7 +96,7 @@ export function Tabs(props: TabsProps): JSX.Element {
                   props.onContextMenu?.(tab().value, e as MouseEvent)
                 }
                 class={cx(
-                  "py-1.5 text-body font-sans whitespace-nowrap transition-colors",
+                  "py-2 text-label font-mono whitespace-nowrap",
                   "outline-none focus-visible:shadow-focus",
                   props.dense ? "px-2" : "px-3",
                   props.fill && "min-w-0 flex-1",

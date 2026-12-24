@@ -14,11 +14,8 @@ export interface ExpandableTextProps {
   class?: string;
 }
 
-/**
- * Inline truncation with a MORE/LESS toggle — the reusable answer to "detail
- * is cut off and unreachable" (run output, long memories, tool descriptions).
- * For very large content prefer a Drawer/Modal; this is for a sentence or two.
- */
+/** Inline truncation with a More/Less toggle, for a sentence or two; very large content
+ *  belongs in a Drawer or Modal. */
 export function ExpandableText(props: ExpandableTextProps): JSX.Element {
   const [open, setOpen] = createSignal(false);
   const limit = () => props.limit ?? 160;
@@ -37,7 +34,7 @@ export function ExpandableText(props: ExpandableTextProps): JSX.Element {
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
-          class="text-label font-sans font-medium text-dim transition-colors hover:text-bright"
+          class="text-label font-mono font-medium text-dim hover:text-bright"
         >
           {open() ? "Less" : "More"}
         </button>

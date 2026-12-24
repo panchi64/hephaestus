@@ -1,7 +1,7 @@
 import { createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { createSettled } from "~/lib/settled";
-import { StatusFlag, Text, toast } from "~/ui";
+import { Text, toast } from "~/ui";
 import {
   compareByName,
   compareByUpdated,
@@ -16,20 +16,15 @@ import {
   setSkillPublishedWithToast,
 } from "../actions";
 import { importSkill, refreshSkills, useSkills } from "../data";
-import {
-  PIN_DRAFT_HINT,
-  skillSourceFlag,
-  skillStatusFlag,
-  skillStatusLabel,
-} from "../model";
+import { PIN_DRAFT_HINT } from "../model";
 import { BuiltInSkillsSection } from "../components/BuiltInSkillsSection";
 import { NewSkillDialog } from "../components/NewSkillDialog";
 import { SkillDraftsSection } from "../components/SkillDraftsSection";
+import { SkillStateFlags } from "../components/SkillStateFlags";
 
 export function SkillsDirectoryScreen(props: {
-  /** Open a skill's read view. The directory lives inside the settings dialog,
-   *  which owns that second level, so where "open" goes is the caller's
-   *  business rather than a route this component hard-codes. */
+  /** Where "open" goes is the caller's: the settings dialog owns that second level,
+   *  so there is no route to hard-code. */
   onOpen: (id: string) => void;
   /** Open a skill straight into editing. */
   onEdit: (id: string) => void;
@@ -78,7 +73,9 @@ export function SkillsDirectoryScreen(props: {
       }}
       initialSort="recent"
       initialDir="desc"
-      bandExtra={[{ label: "Bundles", value: bytes(totalBytes()) }]}
+      readouts={
+        totalBytes() ? [{ label: "Bundles", value: bytes(totalBytes()) }] : []
+      }
       importHint="Accepts an Agent Skills bundle (.zip) or a lone SKILL.md. The bundle keeps its supporting files, and anything unusual about it is reported as a warning."
       draftHint="Talos never sees a draft. Publishing is what makes a skill's instructions something Talos will follow. Imported bundles always land as drafts so you can read them first."
       importAccept=".zip,.md"
@@ -97,17 +94,7 @@ export function SkillsDirectoryScreen(props: {
               {bytes(skill.sizeBytes)}
             </Text>
           </Show>
-          <Show when={skill.source !== "authored"}>
-            <StatusFlag status={skillSourceFlag[skill.source]}>
-              {skill.source.toUpperCase()}
-            </StatusFlag>
-          </Show>
-          <StatusFlag status={skillStatusFlag(skill.published)}>
-            {skillStatusLabel(skill.published)}
-          </StatusFlag>
-          <Show when={skill.pinned}>
-            <StatusFlag status="idle">PINNED</StatusFlag>
-          </Show>
+          <SkillStateFlags skill={skill} />
           <Text variant="micro" tone="dim">
             {relativeTime(skill.updatedAt)}
           </Text>

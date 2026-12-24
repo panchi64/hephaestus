@@ -16,7 +16,9 @@ export const mailPlugin: BuiltinPluginUi = {
     name: "mail",
     icon: "mail",
     preparing: "Preparing a mail action",
+    work: "read",
   },
+  toolWork: { mail_mark: "write", mail_send: "send" },
   tools: {
     mail_list: {
       icon: "mail",

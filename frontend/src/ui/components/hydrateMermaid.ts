@@ -1,6 +1,6 @@
 import { createSignal, type Accessor, type Setter } from "solid-js";
 import { insert, render, type JSX } from "@solidjs/web";
-import { ConsoleGroup } from "./ConsoleGroup";
+import { Panel } from "./Panel";
 import { Lightbox } from "./Lightbox";
 import { LoadingText } from "./LoadingText";
 import { Reveal } from "./Reveal";
@@ -19,38 +19,9 @@ import {
   type DiagramTheme,
 } from "./mermaidTheme";
 
-/**
- * Draw the diagrams an answer contained.
- *
- * `markdownMermaid` emits an **empty** placeholder carrying its source in a data
- * attribute, precisely so nothing is drawn at parse time; this is the pass that
- * picks those up afterwards. It is a DOM pass rather than a component for the
- * same reason `hydrateRemoteImages` is: the prose around it is parsed markdown
- * injected as HTML, so there is no JSX seam to hang a component off. It is
- * idempotent per node (a placeholder already mounted is skipped), which is what
- * makes it safe to re-run on every streaming delta.
- *
- * Three things are load-bearing here:
- *
- * **Mermaid is imported on the first diagram and never before.** It is a layout
- * engine with a parser generator behind it — larger than everything else in the
- * markdown path put together — and most threads never contain a diagram. The
- * `import("mermaid")` below is the only reference to it in the app, so the
- * bundler keeps it in a chunk of its own.
- *
- * **A diagram is a console group.** The frame is that shell, reused rather than
- * rebuilt: `plate` legend at the left of the header band, a readout at the
- * right, and the drawing set into the body. That is the one shell allowed to be
- * a box, and it is allowed because its content is a readout — which a diagram
- * is. Arrival goes through `Reveal`, opening large through `Lightbox`.
- *
- * **The SVG is sanitized before it is adopted.** Mermaid renders under
- * `securityLevel: "strict"` with labels as SVG text, which is the first fence;
- * the walk in `sanitize` is the second. Model-authored source reaching a layout
- * engine that emits markup is exactly the shape that wants two.
- */
+// Model-authored source reaches an engine that emits markup, so two fences guard it:
+// mermaid's `securityLevel: "strict"` with SVG-text labels, then `sanitize`.
 
-/** What a mounted diagram is currently showing. */
 type DiagramState =
   | { kind: "waiting" }
   | { kind: "drawing" }
@@ -65,39 +36,23 @@ interface Diagram {
   partial: boolean;
   state: Accessor<DiagramState>;
   setState: Setter<DiagramState>;
-  /** The signature of the theme the current drawing was made with, so a theme
-   *  change can be told from a re-entrant pass. */
+  /** Theme signature of the current drawing, so a redraw can skip an unchanged theme. */
   drawnWith: string;
   dispose: () => void;
 }
 
-/** Every mounted diagram on the page. Swept on each pass (below) rather than by
- *  a per-node observer: the pass already runs on every delta, and a `Set` walk
- *  of a handful of entries is cheaper than a `MutationObserver` per diagram. */
+/** Every mounted diagram, swept on each pass. */
 const live = new Set<Diagram>();
 
-/** Rendered SVG by theme signature + source. A streaming answer re-parses its
- *  trailing block on every delta, and the block *above* the one being written
- *  keeps its node — but a theme flip re-renders all of them, and an answer
- *  reopened from history renders from scratch. Capped, oldest-first. */
+/** Rendered SVG by theme signature and source, evicted oldest-first. */
 const SVG_CACHE_CAP = 60;
 const svgCache = new Map<string, string>();
 
 let themeObserverInstalled = false;
 let renderSeq = 0;
 
-/* -------------------------------------------------------------------------- */
-/* Sanitizing                                                                  */
-/* -------------------------------------------------------------------------- */
-
-/** Elements dropped outright from a rendered diagram.
- *
- *  `script` and the event-bearing SMIL elements are the obvious half. `image`
- *  and `foreignObject` are the less obvious half and matter just as much: an
- *  `<image href="https://…">` fetches the instant it is in the document, which
- *  would be a request leaving the operator's browser to a host named by a model
- *  that had just read a web page — the same thing `markdownLinks` refuses to let
- *  an `<img>` do. */
+/** Elements that execute or fetch. `image` and `foreignObject` count: an `<image href>`
+ *  fetches on insertion, sending a request to a host a model may have read off a web page. */
 const DROPPED_TAGS = new Set([
   "script",
   "foreignobject",
@@ -117,13 +72,8 @@ const DROPPED_TAGS = new Set([
   "handler",
 ]);
 
-/** Strip everything from a parsed diagram that could act rather than draw.
- *
- *  Written as a denylist rather than an element allowlist deliberately: mermaid
- *  emits a different vocabulary per diagram family and grows new ones between
- *  versions, so an allowlist would silently blank a sequence diagram the first
- *  time it learned a new shape. The things that can *execute* or *fetch*, on the
- *  other hand, are a closed and short list. */
+/** Strips what could act rather than draw. A denylist, because mermaid's vocabulary varies
+ *  by diagram family and version, so an element allowlist would silently blank drawings. */
 function sanitize(svg: SVGSVGElement): void {
   for (const node of Array.from(svg.querySelectorAll("*"))) {
     if (DROPPED_TAGS.has(node.localName.toLowerCase())) {
@@ -157,9 +107,7 @@ function sanitize(svg: SVGSVGElement): void {
   }
 }
 
-/** Let the drawing take the width it is given and keep its aspect. Mermaid sizes
- *  the root element in absolute px; inside prose capped at 72ch that overflows
- *  on anything wider than a handful of nodes. */
+/** Mermaid sizes the root in absolute px, which overflows the prose column. */
 function makeResponsive(svg: SVGSVGElement): void {
   svg.removeAttribute("width");
   svg.removeAttribute("height");
@@ -170,19 +118,11 @@ function makeResponsive(svg: SVGSVGElement): void {
   svg.style.display = "block";
 }
 
-/** How many boxes the diagram drew, across the families that have boxes. Reported
- *  in the header band's readout, which is what a console group's right-hand slot
- *  is for — the frame says what this is, the readout says how big it got. */
 function countNodes(svg: SVGSVGElement): number {
   return svg.querySelectorAll("g.node, g.actor-top").length;
 }
 
-/* -------------------------------------------------------------------------- */
-/* Rendering                                                                   */
-/* -------------------------------------------------------------------------- */
-
-/** Mermaid's config is global and its renders share a document, so two diagrams
- *  drawn at once would race over whose theme is installed. One at a time. */
+// Mermaid's config is global, so concurrent renders would race over the installed theme.
 let queue: Promise<unknown> = Promise.resolve();
 
 function enqueue<T>(job: () => Promise<T>): Promise<T> {
@@ -208,6 +148,7 @@ async function drawOnce(
   source: string,
   theme: DiagramTheme,
 ): Promise<SVGSVGElement | null> {
+  // Keep this the app's only runtime import of mermaid, so it stays in its own chunk.
   const { default: mermaid } = await import("mermaid");
   mermaid.initialize(diagramMermaidConfig(theme));
   const css = diagramThemeCss(
@@ -222,15 +163,12 @@ async function drawOnce(
       const { svg } = await mermaid.render(`heph-mmd-${++renderSeq}`, text);
       const element = await toSvgElement(svg);
       if (!element) continue;
-      // The transform is allowed to be wrong, but never allowed to be *visibly*
-      // wrong: a diagram that rendered with the markup on screen is discarded
-      // and redrawn from the source the model actually wrote.
+      // A transform that leaves literal markup on screen is discarded for the raw source.
       if (index === 0 && showsLiteralBreak(element)) continue;
       styleDiagram(element, css);
       return element;
     } catch {
-      // Falls through to the untransformed source, and past it to the caller's
-      // quiet "not a diagram" frame.
+      // Falls through to the raw source, then to the "unreadable" frame.
     }
   }
   return null;
@@ -239,8 +177,7 @@ async function drawOnce(
 async function draw(diagram: Diagram): Promise<void> {
   const theme = readDiagramTheme();
   const signature = themeSignature(theme);
-  // A NUL between the two halves: a diagram source can contain anything, and
-  // a separator it could itself contain is a key collision waiting to happen.
+  // A NUL separator, so a source can't collide the key.
   const key = `${signature}\u0000${diagram.source}`;
 
   const cached = svgCache.get(key);
@@ -280,12 +217,6 @@ async function draw(diagram: Diagram): Promise<void> {
   });
 }
 
-/* -------------------------------------------------------------------------- */
-/* The frame                                                                   */
-/* -------------------------------------------------------------------------- */
-
-/** The header band's right-hand readout. Mono, so it snaps — the machine
- *  register, which is what a count of drawn boxes is. */
 function readout(state: DiagramState): JSX.Element {
   const label =
     state.kind === "drawn"
@@ -302,10 +233,6 @@ function readout(state: DiagramState): JSX.Element {
  *  the prose's own size. */
 const MAX_ENLARGEMENT = 1.5;
 
-/** The body of the frame. A drawn diagram is wrapped in a button rather than
- *  given a separate "open" control: the drawing *is* the affordance, it gets
- *  keyboard focus and Enter for free by being the element it actually is, and
- *  the header band stays a legend and a readout. */
 function body(
   state: DiagramState,
   legend: string,
@@ -325,11 +252,8 @@ function body(
   }
   const holder = document.createElement("div");
   holder.className = "flex min-h-16 items-center justify-center p-2";
-  // `insert`, not `appendChild`: a Solid component called as a function returns
-  // the framework's own renderable — for `Text`, a memo rather than a `Node` —
-  // and `appendChild` throws on it. `insert` is the runtime helper compiled JSX
-  // uses for exactly this, and it is what makes reusing the real components
-  // from a DOM pass work at all rather than re-styling a `<span>` by hand.
+  // `insert`, not `appendChild`: a Solid component called as a function returns a renderable
+  // that need not be a `Node` (`Text` returns a memo).
   insert(holder, () =>
     state.kind === "unreadable"
       ? Text({
@@ -362,10 +286,7 @@ function mount(diagram: Diagram): () => void {
     const state = diagram.state();
     if (state.kind !== "drawn") return;
     release();
-    // Re-tagged as `image/svg+xml` and handed to an `<img>`, the way every other
-    // SVG in the product is shown full screen: an `<img>` cannot execute what it
-    // is pointed at, which keeps the second fence up in the one place the markup
-    // leaves this document.
+    // Shown full screen through an `<img>`, which cannot execute what it is pointed at.
     setObjectUrl(
       URL.createObjectURL(new Blob([state.markup], { type: "image/svg+xml" })),
     );
@@ -383,11 +304,12 @@ function mount(diagram: Diagram): () => void {
         motion: "fade",
         get children() {
           return [
-            ConsoleGroup({
+            Panel({
+              dense: true,
               get label() {
                 return diagram.legend;
               },
-              get right() {
+              get meta() {
                 return readout(diagram.state());
               },
               get children() {
@@ -418,10 +340,6 @@ function mount(diagram: Diagram): () => void {
   };
 }
 
-/* -------------------------------------------------------------------------- */
-/* The pass                                                                    */
-/* -------------------------------------------------------------------------- */
-
 function sweep(): void {
   for (const diagram of Array.from(live))
     if (!diagram.host.isConnected) {
@@ -431,19 +349,8 @@ function sweep(): void {
 }
 
 /**
- * Tear down every diagram mounted under `root`.
- *
- * `sweep()` alone is not enough, and the gap is the whole reason this exists: it
- * runs at the *start of the next* `hydrateMermaid`, so a `Markdown` that unmounts
- * with nothing rendering after it — the operator leaves the thread for Settings —
- * leaves its diagrams' roots alive for the rest of the session. Each one holds a
- * `render()` scope, its signals, the detached SVG, and any lightbox object URL that
- * `release()` never got to revoke.
- *
- * So the owner disposes them, rather than the next caller inheriting the job.
- * Called from `Markdown`'s teardown, which runs while `root` still contains its
- * children — hence `contains` rather than an `isConnected` test, which is what the
- * hosts would already fail if the DOM had gone first.
+ * Tears down every diagram under `root`; `Markdown` calls it on unmount, since `sweep`
+ * runs only on a later pass and would leave render scopes and object URLs alive.
  */
 export function disposeMermaid(root: HTMLElement): void {
   for (const diagram of Array.from(live))
@@ -453,10 +360,8 @@ export function disposeMermaid(root: HTMLElement): void {
     }
 }
 
-/** Redraw everything on screen. The palette a diagram is drawn with is baked
- *  into its SVG as literals — it has to be, since the same markup is handed to
- *  an `<img>` in the lightbox, where no cascade reaches it — so a theme, session
- *  mode or operator-override change is a re-render rather than a repaint. */
+/** The palette is baked into each SVG as literals for the lightbox `<img>`, so a theme
+ *  change is a re-render. */
 function redrawAll(): void {
   const signature = themeSignature(readDiagramTheme());
   for (const diagram of live) {
@@ -466,10 +371,8 @@ function redrawAll(): void {
 }
 
 /**
- * Draw every diagram placeholder under `root` that is not already mounted.
- *
- * Marks each host before doing anything asynchronous, so a re-run mid-flight
- * (the next streaming delta) does not start a second render for the same node.
+ * Draws every diagram placeholder under `root` not already mounted. Hosts are marked
+ * before any async work, so the next delta can't start a second render.
  */
 export function hydrateMermaid(root: HTMLElement): void {
   if (typeof document === "undefined") return;
@@ -503,10 +406,7 @@ export function hydrateMermaid(root: HTMLElement): void {
     };
     diagram.dispose = mount(diagram);
     live.add(diagram);
-    // A fence the model has not closed yet is not a broken diagram, it is an
-    // unfinished one. It gets the frame and a quiet readout, and mermaid is not
-    // asked to parse it — which is what keeps a parse error from flashing on
-    // screen for the whole time the model is writing.
+    // An unclosed fence is left unparsed, so no parse error flashes while the model writes.
     if (!partial) void draw(diagram);
   });
 }

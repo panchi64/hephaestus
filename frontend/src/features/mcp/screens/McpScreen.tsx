@@ -76,16 +76,6 @@ export function McpScreen(): JSX.Element {
   const connectedCount = (list: McpServer[]) =>
     list.filter((s) => s.status === "connected").length;
 
-  const registerButton = (variant: "default" | "primary") => (
-    <Button
-      variant={variant}
-      leading="plus"
-      onClick={() => setRegisterOpen(true)}
-    >
-      Register server
-    </Button>
-  );
-
   return (
     <DirectoryScreen
       header={
@@ -96,12 +86,19 @@ export function McpScreen(): JSX.Element {
               {(list) => (
                 <StatusFlag
                   status={countStatus(connectedCount(list()))}
-                  dot
                 >{`${connectedCount(list())} connected`}</StatusFlag>
               )}
             </Show>
           }
-          actions={registerButton("default")}
+          actions={
+            <Button
+              variant="primary"
+              leading="plus"
+              onClick={() => setRegisterOpen(true)}
+            >
+              Register server
+            </Button>
+          }
         />
       }
       items={serverIds}
@@ -133,8 +130,7 @@ export function McpScreen(): JSX.Element {
       empty={{
         icon: "plug",
         message: "No servers",
-        hint: "Model Context Protocol (MCP) lets Talos call external tools — file access, search, custom APIs — exposed by a server. Register one to get started.",
-        action: registerButton("default"),
+        hint: "Model Context Protocol (MCP) lets Talos call external tools — file access, search, custom APIs — exposed by a server. To add one, choose Register server.",
       }}
       noMatch={{
         icon: "search",

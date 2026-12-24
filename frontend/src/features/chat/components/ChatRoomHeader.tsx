@@ -51,25 +51,28 @@ export interface ChatRoomHeaderProps {
 export function ChatRoomHeader(props: ChatRoomHeaderProps): JSX.Element {
   return (
     // `items-center`: the title block can be two lines tall.
-    <header class="flex items-center justify-between gap-3 pb-1">
+    <header
+      data-strip=""
+      class="flex h-strip items-center justify-between gap-3 border-b border-line-strong px-6"
+    >
       <span class="flex min-w-0 flex-col">
         <span class="flex min-w-0 items-center gap-2">
           <Show
             when={props.reveal()}
             fallback={
-              <Text variant="body" tone="bright" class="truncate font-medium">
+              <Text as="h1" variant="title" tone="bright" truncate>
                 {props.title()}
               </Text>
             }
           >
             {(title) => (
               <TypewriterText
-                variant="body"
+                variant="title"
                 tone="bright"
                 text={title()}
                 speed={REVEAL_SPEED_MS}
                 // Clamped like the static title, or a long name overflows while typing out.
-                class="truncate font-medium"
+                class="truncate"
               />
             )}
           </Show>

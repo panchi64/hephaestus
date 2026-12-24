@@ -1,5 +1,6 @@
 import { For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
+import { useAmbientField } from "~/lib/stores/ambient";
 import { ErrorState, Text } from "~/ui";
 import type { Command } from "../commands/model";
 
@@ -35,18 +36,14 @@ function Fact(props: { label: string; children: JSX.Element }): JSX.Element {
   );
 }
 
-/** What a thread with nothing said yet shows: what the first message will run with,
- *  and a few commands to start from. Everything here is also a control in the
- *  composer below; this says the values out loud before the first send. */
+/** An empty thread's plate, saying what the first message will run with. */
 export function NewThreadPlate(props: NewThreadPlateProps): JSX.Element {
+  useAmbientField();
   const offered = () =>
     props.commands.filter((c) => !c.shadowedBy).slice(0, COMMAND_LIMIT);
   return (
     <div class="flex max-w-xl flex-col px-4 py-3">
-      <Text variant="meta" tone="dim">
-        New thread
-      </Text>
-      <Text variant="body" tone="bright" as="h2" class="mt-1 font-medium">
+      <Text variant="body" tone="bright" as="h2" class="font-medium">
         Message {props.speaker}
       </Text>
       <Show
@@ -86,7 +83,7 @@ export function NewThreadPlate(props: NewThreadPlateProps): JSX.Element {
               <Text variant="code" tone="bright">
                 /{command.name}
               </Text>
-              <Text variant="label" tone="dim" class="truncate">
+              <Text variant="caption" tone="dim" class="truncate">
                 {command.description}
               </Text>
             </button>

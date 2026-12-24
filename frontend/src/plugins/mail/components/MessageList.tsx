@@ -60,7 +60,7 @@ function MessageRow(props: {
     >
       <Row justify="between" align="start" gap={2}>
         <Text
-          variant="label"
+          variant="name"
           tone={props.message.read ? "dim" : "bright"}
           truncate
         >
@@ -77,7 +77,7 @@ function MessageRow(props: {
       >
         {props.message.subject}
       </Text>
-      <Text variant="micro" tone="dim" truncate>
+      <Text variant="caption" tone="dim" truncate>
         {props.message.snippet}
       </Text>
       <Row gap={1} wrap>

@@ -3,6 +3,7 @@ import tseslint from "typescript-eslint";
 import solid from "eslint-plugin-solid/configs/v2";
 import { banConfigs } from "./tooling/lint/bans.ts";
 import { vocabulary } from "./tooling/lint/vocabulary.ts";
+import { voice } from "./tooling/lint/voice.ts";
 
 export default defineConfig(
   {
@@ -29,7 +30,7 @@ export default defineConfig(
   // Every ban and its exceptions live in `tooling/lint/bans.ts`; inline ones do nothing.
   {
     linterOptions: { noInlineConfig: true },
-    plugins: { hephaestus: { rules: { vocabulary } } },
+    plugins: { hephaestus: { rules: { vocabulary, voice }} },
   },
   ...banConfigs(),
   {

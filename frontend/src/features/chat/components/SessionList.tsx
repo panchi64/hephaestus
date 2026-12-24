@@ -106,7 +106,7 @@ export function SessionList(props: SessionListProps): JSX.Element {
       pinned: pinnedIds(),
       now: new Date(today()),
     });
-    // To a search, a project with no match is a heading in the way of an answer.
+    // A search drops projects with no match.
     return {
       all,
       shown: view.isFiltered() ? all.filter((g) => g.sessions.length) : all,
@@ -264,11 +264,7 @@ function RecencySection(props: {
 }): JSX.Element {
   return (
     <>
-      <ListGroupHeader
-        variant="plate"
-        label={props.group.label}
-        count={props.group.sessions.length}
-      />
+      <ListGroupHeader variant="plate" label={props.group.label} />
       <SessionRows
         nesting={props.group.nesting}
         currentId={props.currentId}

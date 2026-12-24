@@ -20,7 +20,12 @@ import { createFieldLoop, type FieldState } from "../theme/dither-loop";
 import type { FromWorker, ToWorker } from "../theme/dither.worker";
 import { useTheme } from "../theme/useTheme";
 
+/** `--motion-slow`: how long the field takes to come and go. */
+const FADE_MS = 240;
+
 export interface DitherFieldProps {
+  /** Whether the field is on screen. Off, it fades out and then draws nothing. */
+  shown: Accessor<boolean>;
   /** Live runs, with waiting-on-the-operator counted double. Turns the clouds faster. */
   load: Accessor<number>;
   /** Live sub-agents: one aurora curtain each. */
@@ -80,15 +85,8 @@ interface Sink {
 }
 
 /**
- * The ambient field (§11.1): a gas giant in the bottom-right corner, ordered-dithered
- * on 2px cells. The canvas covers only the planet's box, one canvas pixel per cell,
- * scaled up hard. Opaque objects occlude it; dialogs sit over it.
- *
- * It draws in a worker on an OffscreenCanvas, so neither the compile nor a draw ever
- * lands on the page's thread; where a worker can't (no WebGL2 there), on the page.
- * Pacing lives in `createFieldLoop`. Without WebGL2 it draws nothing.
- *
- * Decorative, so `aria-hidden` and `pointer-events: none`.
+ * The decorative ambient field (§11.1): a dithered gas giant in the bottom-right corner.
+ * It draws in an OffscreenCanvas worker, falling back to the page; without WebGL2, nothing.
  */
 export function DitherField(props: DitherFieldProps): JSX.Element {
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
@@ -97,13 +95,16 @@ export function DitherField(props: DitherFieldProps): JSX.Element {
     workerCapable() ? "worker" : "page",
   );
   let sink: Sink | null = null;
+  /** On screen, or still fading out. */
+  let drawing = false;
+  const hidden = (): boolean => document.hidden || !drawing;
 
   const state = (): FieldState => ({
     load: props.load(),
     aurora: props.aurora(),
     strikes: props.strikes(),
     reduced: reduced(),
-    hidden: document.hidden,
+    hidden: hidden(),
     focused: document.hasFocus(),
   });
 
@@ -184,7 +185,7 @@ export function DitherField(props: DitherFieldProps): JSX.Element {
       place(canvas);
       sink?.resize(window.innerWidth, window.innerHeight);
     };
-    const onVisibility = () => sink?.state({ hidden: document.hidden });
+    const onVisibility = () => sink?.state({ hidden: hidden() });
     // Focus moving into an iframe blurs the window first; `hasFocus` read once focus
     // settles counts the iframe.
     let settle: ReturnType<typeof setTimeout> | undefined;
@@ -217,6 +218,7 @@ export function DitherField(props: DitherFieldProps): JSX.Element {
       <canvas
         ref={canvas}
         class="heph-dither-field"
+        data-shown={props.shown() ? "" : undefined}
         style={{ visibility: "hidden" }}
         aria-hidden="true"
       />
@@ -243,6 +245,18 @@ export function DitherField(props: DitherFieldProps): JSX.Element {
   createForward("aurora", () => props.aurora());
   createForward("strikes", () => props.strikes());
   createForward("reduced", reduced);
+  createEffect(
+    () => props.shown(),
+    (shown) => {
+      const settle = (next: boolean): void => {
+        drawing = next;
+        sink?.state({ hidden: hidden() });
+      };
+      if (shown) return settle(true);
+      const timer = setTimeout(() => settle(false), FADE_MS);
+      return () => clearTimeout(timer);
+    },
+  );
 
   return (
     <Show when={where()} keyed>

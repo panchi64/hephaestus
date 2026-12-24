@@ -1,6 +1,6 @@
 import { createMemo, createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { cx, StatusCell } from "~/ui";
+import { cx, StatusCell, TickStrip } from "~/ui";
 import type { TaskItem } from "~/lib/stream";
 import type { ContextUsage, ConversationStats } from "../model";
 import {
@@ -9,7 +9,7 @@ import {
   statsDialog,
 } from "~/features/observability";
 import { ContextBar } from "./ContextBar";
-import { taskSummary, tasksAt } from "../taskItems";
+import { MARKED_TASKS, tasksAt, taskSummary, taskTicks } from "../taskItems";
 import { TaskRows } from "./TaskRows";
 
 export interface ConversationStatusProps {
@@ -49,6 +49,7 @@ export function createConversationStatus(
   const [tasksOpen, setTasksOpen] = createSignal(false);
   const tasks = createMemo(() => tasksAt(props.tasks(), props.live()));
   const summary = createMemo(() => taskSummary(tasks()));
+  const marked = () => summary().total <= MARKED_TASKS;
   const hasTasks = () => props.tasks().length > 0;
 
   const tasksCell = (visibility: string): JSX.Element => (
@@ -56,27 +57,28 @@ export function createConversationStatus(
       <StatusCell
         active={tasksOpen()}
         aria-expanded={tasksOpen() ? "true" : "false"}
-        aria-label={tasksOpen() ? "Hide the tasks" : "Show the tasks"}
+        aria-label={`${tasksOpen() ? "Hide" : "Show"} the tasks, ${summary().done} of ${summary().total} done`}
         onClick={() => setTasksOpen((v) => !v)}
-        class={cx("tabular-nums", visibility)}
+        class={cx("gap-2 tabular-nums", visibility)}
       >
         {/* A narrow composer keeps the count, tinted info while a task runs. */}
         <span class="@max-composer-tight/composer:hidden">Tasks</span>
+        <Show when={marked()}>
+          <TickStrip
+            shape="square"
+            ticks={taskTicks(tasks())}
+            aria-label={`${summary().done} of ${summary().total} done`}
+            class="@max-composer-tight/composer:hidden"
+          />
+        </Show>
         <span
-          class={
-            summary().active
-              ? "@max-composer-tight/composer:text-info"
-              : undefined
-          }
+          class={cx(
+            summary().active && "text-info",
+            marked() && "@min-composer-tight/composer:hidden",
+          )}
         >
           {summary().done}/{summary().total}
         </span>
-        {/* Info blue, not warn amber: a running task is live data. */}
-        <Show when={summary().active}>
-          <span class="text-info @max-composer-tight/composer:hidden">
-            · active
-          </span>
-        </Show>
       </StatusCell>
     </Show>
   );

@@ -8,9 +8,7 @@ import { EmptyState, Text } from "~/ui";
 import type { ViewLiveRef } from "../model";
 import { SandboxedFrame } from "./SandboxedFrame";
 
-/** How often to ask the backend whether this head is still running, while the tab
- *  is visible. Well under the sandbox's own idle window, so a warm foregrounded
- *  tab notices a reap in a bounded time rather than only on its next reload. */
+/** Well under the sandbox's idle window, so a foregrounded tab notices a reap. */
 const STATUS_POLL_MS = 5_000;
 
 /** The `token` segment of a live head's proxied URL (`/previews/{token}/…`) — the
@@ -20,25 +18,8 @@ function tokenFromUrl(url: string): string | null {
   return match ? match[1] : null;
 }
 
-/**
- * Mounts the View's live head — a server the agent started in its sandbox. The
- * backend reverse-proxies it under a token-gated path on the API origin; the token
- * *is* the credential, so the iframe needs no auth header. Sandboxed without
- * `allow-same-origin` so the framed (model-generated) app runs in an opaque origin
- * and can't act as the operator against the API. `live.url` already carries the
- * entry path, so the page renders rather than a directory listing.
- *
- * The sandbox's idle reaper can kill this server out from under the iframe with no
- * event to catch (no run is active at reap time) — the proxy just starts 404ing.
- * Rather than render a dead frame forever, this polls the head's own status (keyed
- * off the token already in `live.url`, no extra plumbing) and swaps to a plain
- * stopped notice the moment the backend confirms it's gone. Polling only runs
- * while the tab is visible (paused when backgrounded) and re-checks immediately on
- * refocus, so a warm tab left open in another window doesn't burn a poll every 5s
- * for nothing and still catches up the moment the operator looks back. A network
- * hiccup (as opposed to a confirmed "stopped" verdict) doesn't tear the iframe
- * down — it surfaces a small non-blocking strip above the frame instead.
- */
+/** The URL token is the credential. Sandboxed without `allow-same-origin`, so the generated app
+ *  can't act as the operator. Polled because the idle reaper kills the server with no event. */
 export function ViewLiveContent(props: {
   live: ViewLiveRef;
   /** Manual reload nonce — bumping it reloads the running server's page in place. */
@@ -62,9 +43,7 @@ export function ViewLiveContent(props: {
       setUnreachable(null);
       if (res.status !== "running") setStopped(true);
     } catch {
-      // A transient/backend hiccup isn't a verdict — keep the iframe up, surface
-      // a dim strip, and retry on the next tick rather than flashing a false
-      // "stopped" state.
+      // A failed request isn't a "stopped" verdict, so the iframe stays up.
       if (asked === token()) setUnreachable(clockTimeSeconds(new Date()));
     }
   };
@@ -102,7 +81,7 @@ export function ViewLiveContent(props: {
         <Show when={unreachable()}>
           {(t) => (
             <div class="shrink-0 px-2 py-1">
-              <Text variant="micro" tone="dim">
+              <Text variant="caption" tone="dim">
                 Couldn't reach the live preview. Last checked {t()}
               </Text>
             </div>

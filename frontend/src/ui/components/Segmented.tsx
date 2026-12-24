@@ -22,47 +22,19 @@ export interface SegmentedProps<T extends string> {
   /** Required: a radiogroup with no name is a set of buttons to a screen
    *  reader. */
   "aria-label": string;
-  /** Segments share the width equally. **Defaults to on** — a set of mutually
-   *  exclusive choices is usually a control that owns its row; pass `false` for
-   *  one sized by its labels. */
+  /** Segments share the width equally. Default on; pass `false` to size them by their
+   *  labels. */
   fill?: boolean;
   class?: string;
 }
 
-/**
- * A row of mutually exclusive choices — one is always picked (§10.8 Controls).
- *
- * **Not `Tabs`, and the difference is what the control means.** A tab strip picks
- * which of several panels to *show*; this picks a value, and the thing it changes
- * may be nowhere near it. That is why it is a `radiogroup` and not a `tablist`,
- * and the distinction is not pedantry — it is what a screen reader announces, and
- * "tab 1 of 3" is a lie about a control that is not revealing anything.
- *
- * **The picked segment is an inverted cell** (`text-bright` fill, ground-coloured
- * text) — the console's selection for a segmented control, and never a coloured
- * pill, which would spend the accent on a control whose whole job may be
- * *choosing* the accent. Every segment carries the same 1px border (bright on the
- * picked one, transparent on the rest), so picking shifts nothing by a pixel.
- * Hover is the raised fill alone, so it can never be mistaken for the selection.
- * No radius, no shadow, no track behind the set.
- *
- * **`shadow-focus` is left to mean focus.** Focus and selection are always the
- * same segment — the roving tabindex parks on the picked one and the arrows
- * *select* as they move.
- *
- * **Roving tabindex, because a radiogroup is one stop.** Tab reaches the control
- * and the arrow keys move within it; every segment being separately tabbable is
- * the wrong model and makes a three-option control cost three tabs to pass.
- */
+/** Mutually exclusive choices (§10.8), a `radiogroup` rather than `Tabs` as it picks a value.
+ *  The picked segment is inverted, never the accent: it may be choosing the accent. */
 export function Segmented<T extends string>(
   props: SegmentedProps<T>,
 ): JSX.Element {
-  /** The default lives here rather than at each use, so the two places that size
-   *  a segment cannot disagree about what an omitted `fill` means. */
   const fills = (): boolean => props.fill !== false;
 
-  /** Move the selection by `step`, wrapping — standard radiogroup behaviour, and
-   *  it *selects* rather than merely focusing, which is what a radiogroup does. */
   const move = (step: number): void => {
     const items = props.options;
     if (items.length === 0) return;
@@ -93,23 +65,13 @@ export function Segmented<T extends string>(
               type="button"
               role="radio"
               aria-checked={active() ? "true" : "false"}
-              // One stop for the whole group: the picked segment is the one Tab
-              // lands on, and the arrows do the rest.
               tabindex={active() ? 0 : -1}
               onClick={() => props.onChange(option.value)}
               class={cx(
-                // The border is on every segment — coloured on the picked one,
-                // transparent on the rest — so the geometry is identical in
-                // both states and nothing reflows when the choice moves. The
-                // height is pinned to the 32px `md` control step rather than
-                // left to fall out of the padding, so the edge grows inward and
-                // the row does not gain 2px for wearing it (§4).
-                "flex h-8 items-center justify-center gap-1.5 border px-3 text-body font-sans whitespace-nowrap transition-colors",
-                // Focus is neutral and carried by a shadow, so it shifts no
-                // layout and never competes with the accent (§10.8).
+                // Every segment has a border and a pinned height, so picking reflows nothing (§4).
+                "flex h-8 items-center justify-center gap-1.5 border px-3 text-label font-mono whitespace-nowrap",
                 "outline-none focus-visible:shadow-focus",
                 fills() && "min-w-0 flex-1",
-                // Inverted when picked, raised fill on hover; no hue, no shadow.
                 active()
                   ? "border-bright bg-bright text-bg font-medium"
                   : "border-transparent font-normal text-dim hover:bg-raised hover:text-text",

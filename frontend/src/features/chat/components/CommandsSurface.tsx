@@ -21,14 +21,8 @@ const iconTone: Record<HostCommandPhase, string> = {
   stale: "text-dim",
 };
 
-/**
- * Every command a thread has run, in one column: what it did to the machine, and what
- * failed. Failed commands rest open and the rest shut, since a failure's output is what
- * the operator came for.
- *
- * Read-only. A command is approved in the dock over the composer, and a second place to
- * answer would disagree with it once either went stale.
- */
+/** Read-only: commands are approved in the composer's dock, and a second place to answer
+ *  would disagree with it once either went stale. */
 export function CommandsSurface(props: {
   commands: () => HostCommand[];
   speaker: string;
@@ -94,16 +88,14 @@ function CommandRow(props: { command: HostCommand }): JSX.Element {
               {duration(c().elapsedMs!)}
             </Text>
           </Show>
-          <StatusFlag status={flag().status} dot>
-            {flag().label}
-          </StatusFlag>
+          <StatusFlag status={flag().status}>{flag().label}</StatusFlag>
         </>
       }
     >
       <Show
         when={hasBody()}
         fallback={
-          <Text variant="micro" tone="dim">
+          <Text variant="caption" tone="dim">
             Nothing to show yet.
           </Text>
         }

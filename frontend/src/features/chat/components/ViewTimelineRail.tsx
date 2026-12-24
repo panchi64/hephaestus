@@ -8,12 +8,8 @@ import {
   viewItemVersionLabel,
 } from "./ViewChip";
 
-/** A dense, horizontal strip of every View item in chronological order, between
- *  the panel header and the stage — a scrubber for the whole conversation's View.
- *  Clicking a cell pins it (or clears the pin when the clicked cell is already the
- *  latest, mirroring the version dropdown); the followed/pinned cell is brightest
- *  and auto-scrolls into view. Hidden with fewer than two items — a single item
- *  has nothing to scrub between. Mechanical, dense, monochrome. */
+/** A scrubber over the conversation's View items. Clicking the latest cell clears the pin, as
+ *  the version dropdown does. */
 export function ViewTimelineRail(props: {
   items: ViewItem[];
   /** The item actually shown (pinned, or the latest when following). */
@@ -88,7 +84,7 @@ export function ViewTimelineRail(props: {
                     </Text>
                   </Show>
                   <Show when={item.isLatest && props.followingLatest}>
-                    <Text variant="micro" tone="dim" class="tracking-label">
+                    <Text variant="meta" tone="dim">
                       Latest
                     </Text>
                   </Show>

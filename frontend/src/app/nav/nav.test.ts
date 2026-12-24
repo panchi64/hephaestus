@@ -1,14 +1,5 @@
-/**
- * The nav model's derivations. Everything here is pure — `areas` is injectable
- * on every function precisely so the rules can be exercised against a fixture
- * rather than against whatever the real rail happens to contain today.
- *
- * Two kinds of test live here, and the split is deliberate:
- *  - Behaviour, against `FIXTURE`, so a test fails when a rule changes rather
- *    than when a page is added.
- *  - Invariants, against the real `AREAS` / surface lists, because those are claims the
- *    rail's documentation makes about the actual data and nothing else checks.
- */
+/** Behaviour runs against `FIXTURE`, so it fails when a rule changes and not when a page is
+ *  added; invariants run against the real `AREAS`, which nothing else checks. */
 import { describe, expect, test } from "bun:test";
 import {
   AREAS,
@@ -17,7 +8,6 @@ import {
   areaForPath,
   flattenNav,
   isConnectedRoute,
-  isFlushRoute,
   itemForPath,
 } from "./index";
 import type { NavArea, NavItem } from "./types";
@@ -35,10 +25,8 @@ const item = (
   ...(opts.connected === undefined ? {} : { connected: opts.connected }),
 });
 
-/** Shaped so each rule is exercised by data that would break if the rule were
- *  dropped — a fixture that merely resembles the real rail passes either way.
- *  The real rail has no prefix pair at all today, so `/docs` + `/docs/drafts`
- *  exist only here. */
+/** Shaped so dropping any rule breaks a test. The real rail has no prefix pair, so `/docs` and
+ *  `/docs/drafts` exist only here. */
 const FIXTURE: NavArea[] = [
   {
     id: "alpha",
@@ -46,9 +34,8 @@ const FIXTURE: NavArea[] = [
     icon: "file",
     description: "alpha area",
     items: [
-      // Declared BEFORE its own parent, deliberately: declaration order and
-      // longest-match disagree about /docs/drafts, so first-wins and last-wins
-      // both resolve it differently than longest-wins does.
+      // Declared BEFORE its parent: first-wins and last-wins would both resolve
+      // /docs/drafts differently than longest-wins does.
       item("Drafts", "/docs/drafts", { connected: true }),
       item("Docs", "/docs", { connected: true }),
       item("Mock", "/mock"),
@@ -62,9 +49,8 @@ const FIXTURE: NavArea[] = [
     items: [
       item("Other", "/other", { connected: true }),
       item("Archive", "/archive", { connected: true }),
-      // Nothing owns the bare /group segment, mirroring how /settings is only
-      // ever a redirect into its first section. The parent-of-connected-children
-      // branch is the ONLY thing that can resolve it.
+      // Nothing owns the bare /group segment, so only the parent-of-connected-children
+      // branch can resolve it.
       item("Section", "/group/section", { connected: true }),
     ],
   },
@@ -113,10 +99,8 @@ describe("flattenNav", () => {
 });
 
 describe("the map and the rail are separate", () => {
-  /** The bug this separation exists for: the rail's rows and the app's list of
-   *  surfaces were one declaration, so deleting Chat's row deleted `/chat` from
-   *  the map — and `isConnectedRoute` then painted NOT CONNECTED over the whole
-   *  of chat. Placement must never decide existence. */
+  /** Placement must never decide existence: `/chat` off the map would paint NOT CONNECTED
+   *  over the whole of chat. */
   test("a surface with no rail row is still a connected route", () => {
     const drawn = new Set(RAIL_ROWS.map((r) => r.item.href));
     expect(drawn.has("/chat")).toBe(false);
@@ -132,26 +116,6 @@ describe("the map and the rail are separate", () => {
     for (const surface of LOOSE_SURFACES) {
       expect(isConnectedRoute(surface.href)).toBe(Boolean(surface.connected));
     }
-  });
-});
-
-describe("isFlushRoute", () => {
-  test("the chat room frames itself", () => {
-    expect(isFlushRoute("/chat")).toBe(true);
-  });
-
-  test("every other surface keeps the inset its registration marks sit against", () => {
-    expect(isFlushRoute("/")).toBe(false);
-    expect(isFlushRoute("/knowledge")).toBe(false);
-    // Not a prefix match on the string: a route that merely *starts* with a flush
-    // one's path is a different surface and must not inherit its framing.
-    expect(isFlushRoute("/chatter")).toBe(false);
-  });
-
-  test("a child route of the chat room stays flush", () => {
-    // Whatever hangs off it is still the chat room, so the framing has to follow —
-    // which is why this asks `matchesHref` rather than comparing strings.
-    expect(isFlushRoute("/chat/anything")).toBe(true);
   });
 });
 
@@ -211,11 +175,8 @@ describe("the real nav data", () => {
   });
 
   test("every remaining nav surface is wired to the backend", () => {
-    // Health was the one exception, and it is no longer a route: it is a section
-    // of the settings dialog, which renders its own inline NOT CONNECTED overlay
-    // (see HealthScreen). Nothing reachable from the rail is on fixtures, so
-    // this list is empty — and if an unwired surface is ever added to the nav,
-    // this is what says so.
+    // Nothing reachable from the rail is on fixtures; an unwired surface added to
+    // the nav fails here.
     const unconnected = flattenNav()
       .filter((m) => !m.item.connected)
       .map((m) => m.item.href);

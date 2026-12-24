@@ -1,9 +1,5 @@
-/** Renders a CSV artifact as a sortable table: a hand-rolled parser (quoted
- *  fields, escaped quotes, CRLF), the first row as the header, click-to-sort
- *  columns (numeric-aware when every cell in the column parses as a number),
- *  and a hard cap on how many rows actually mount — with an honest banner and
- *  a download escape hatch for the full file. Presentation-only: the blob's
- *  bytes are parsed here, nothing is sent anywhere. */
+/** A CSV artifact as a sortable table, first row as header. The blob is parsed here and
+ *  nothing is sent anywhere. */
 
 import { createMemo, createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
@@ -16,9 +12,7 @@ import { fontStepStyle } from "./fontStep";
 
 const ROW_CAP = 5_000;
 
-/** Hand-rolled CSV parser: quoted fields, `""` escaped quotes inside a quoted
- *  field, and CRLF/LF line endings. No dependency — the format is simple
- *  enough that a lightweight state machine is more honest than a library. */
+/** Handles quoted fields, `""` escapes and CRLF/LF endings. */
 function parseCsv(text: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
@@ -144,7 +138,7 @@ function CsvView(props: RendererProps & { text: string }): JSX.Element {
     <div class="flex h-full min-h-0 flex-col">
       <Show when={truncated()}>
         <div class="flex shrink-0 items-center justify-between gap-2 px-2 py-1.5">
-          <Text variant="micro" tone="warn">
+          <Text variant="caption" tone="warn">
             {`Showing the first ${exactCount(ROW_CAP)} of ${exactCount(sortedBody().length)} rows. Download for the full file.`}
           </Text>
           <Button

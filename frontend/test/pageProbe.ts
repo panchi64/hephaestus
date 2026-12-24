@@ -7,7 +7,9 @@ export interface Finding {
     | "reason left out"
     | "sideways scroll"
     | "overlap"
-    | "current row out of view";
+    | "current row out of view"
+    | "strips out of line"
+    | "two primary buttons";
   detail: string;
 }
 
@@ -42,9 +44,8 @@ export function picture(region: string): string {
   return `${root.innerText.replaceAll(/[.…]/g, "")}${boxes.join(" ")}`;
 }
 
-/** What in `region` hides that its reads failed: nothing offers Retry, or some of it still
- *  loads, looks empty or counts zero. An error also has to give `reason`, the backend's
- *  own words. */
+/** What in `region` hides that its reads failed: no Retry, or something still loading, empty
+ *  or zero. An error also has to give `reason`, the backend's own words. */
 export function failedReads(region: string, reason: string): Finding[] {
   const root = document.querySelector<HTMLElement>(region);
   if (!root) return [{ check: "failed read", detail: "nothing on screen" }];
@@ -73,16 +74,35 @@ export function failedReads(region: string, reason: string): Finding[] {
   ];
 }
 
-/**
- * What in `region` scrolls sideways, is cut off at the window's edge, or sits on top of
- * something else, and a navigation list that has its current row scrolled out of sight.
- *
- * A `pre` and anything with the class `overflow-x-auto` scroll sideways on purpose. Two
- * controls overlap when the parts of them that can be seen share more than 2px both ways,
- * neither holds the other, and they are in the same layer. A layer is the nearest box taken
- * out of the flow (absolute, fixed or sticky): a clear button in a search field, a badge or
- * a menu is in a layer of its own, and is meant to lie on top.
- */
+/** Top strips (`data-strip`) that don't line up, or a second primary button in `region`.
+ *  Below 768px columns take turns and a strip may wrap, so only buttons are counted. */
+export function brokenConsole(region: string): Finding[] {
+  const root = document.querySelector<HTMLElement>(region);
+  if (!root) return [];
+  const found: Finding[] = [];
+  const dialog = root.closest("[role=dialog]");
+  const strips = [...document.querySelectorAll<HTMLElement>("[data-strip]")]
+    .filter((el) => el.closest("[role=dialog]") === dialog)
+    .filter((el) => el.checkVisibility())
+    .map((el) => Math.round(el.getBoundingClientRect().bottom * 2) / 2);
+  if (window.innerWidth >= 768 && new Set(strips).size > 1)
+    found.push({
+      check: "strips out of line",
+      detail: `they end at ${strips.join(", ")}px`,
+    });
+  const primary = [
+    ...root.querySelectorAll<HTMLElement>("[data-primary]"),
+  ].filter((el) => el.checkVisibility());
+  if (primary.length > 1)
+    found.push({
+      check: "two primary buttons",
+      detail: primary.map((el) => el.innerText.trim()).join(", "),
+    });
+  return found;
+}
+
+/** Sideways scroll (`pre` and `.overflow-x-auto` excepted), clipping, overlap, a hidden current
+ *  nav row. Overlap ignores other layers (absolute/fixed/sticky), which are meant to lie on top. */
 export function brokenLayout(region: string): Finding[] {
   const root = document.querySelector<HTMLElement>(region);
   if (!root) return [];

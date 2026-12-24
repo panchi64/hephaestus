@@ -57,21 +57,17 @@ function SearchRow(props: {
     <div class="flex flex-col">
       <div class="flex min-w-0 items-center gap-3 px-3 py-3">
         <div class="flex min-w-0 flex-col gap-0.5">
-          <Text variant="body" tone="bright">
+          <Text variant="label" tone="bright">
             Web search
           </Text>
-          <Text variant="micro" tone="dim">
+          <Text variant="caption" tone="dim">
             {readout().source === "own"
               ? "Searches go to your SearXNG instance."
               : "Searches go to the built-in SearXNG. Add your own, with JSON output on, to use it instead."}
           </Text>
         </div>
         <div class="ml-auto flex shrink-0 items-center gap-2 pt-0.5">
-          <Text
-            variant="micro"
-            tone={readout().tone}
-            class="font-mono uppercase"
-          >
+          <Text variant="meta" tone={readout().tone}>
             {readout().label}
           </Text>
           <Show when={readout().source === "built-in"}>

@@ -62,12 +62,7 @@ export function Modal(props: ModalProps): JSX.Element {
           >
             <Show when={props.title}>
               <header class="flex items-center justify-between gap-4 px-4 pt-4 pb-1">
-                <Text
-                  id={titleId}
-                  variant="body"
-                  tone="bright"
-                  class="font-medium"
-                >
+                <Text id={titleId} variant="title" tone="bright">
                   {props.title}
                 </Text>
                 <Show when={props.dismissible !== false}>

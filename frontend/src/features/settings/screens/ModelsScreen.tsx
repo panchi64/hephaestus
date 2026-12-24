@@ -9,16 +9,8 @@ import { EndpointsSection } from "../components/EndpointsSection";
 import { FallbackChainsSection } from "../components/FallbackChainsSection";
 import { ModelAssignments } from "../components/ModelAssignments";
 
-/** The one home for "which model does what".
- *
- *  Every model is reached through an **endpoint** — an OpenAI-compatible URL the
- *  operator points at, whether a server on this machine or a lab's API. What a model
- *  runs on is decided where it runs; Hephaestus serves nothing itself.
- *
- *  **Two tabs, not a disclosure.** Adding an endpoint is the first thing anyone does
- *  here, so ENDPOINTS is a named half of the pane rather than a collapsed control. The
- *  tab rides in the URL (`?models=endpoints`), so a link can point at the endpoint list
- *  directly and the back button undoes a switch. */
+/** Every model is reached through an endpoint; Hephaestus serves none itself. The tab rides in
+ *  the URL (`?models=endpoints`), so it can be linked to and the back button undoes a switch. */
 const TABS = ["assignments", "endpoints"] as const;
 
 export function ModelsScreen(): JSX.Element {
@@ -39,7 +31,7 @@ export function ModelsScreen(): JSX.Element {
       <SettingsPageHeader
         section="models"
         actions={
-          <Button size="sm" onClick={() => void runWalkthrough()}>
+          <Button onClick={() => void runWalkthrough()}>
             Run setup walkthrough
           </Button>
         }

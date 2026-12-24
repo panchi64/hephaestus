@@ -4,6 +4,7 @@ import {
   Button,
   errorText,
   Frames,
+  ProgressBar,
   Row,
   Stack,
   StatusFlag,
@@ -26,6 +27,10 @@ export function EmbeddingRoleControls(
   const reindex = useReindexStatus();
 
   const running = createMemo(() => reindex()?.state === "running");
+  const progress = () => {
+    const r = reindex();
+    return r && running() && r.total > 0 ? r : null;
+  };
 
   const reembed = async () => {
     try {
@@ -58,9 +63,8 @@ export function EmbeddingRoleControls(
 
       <Row align="center" justify="between" gap={2}>
         <Row align="center" gap={2}>
-          {/* The throbber makes the background re-embed legible as live work —
-              so the operator can tie an unexpected GPU spike to this action. */}
-          <Show when={running()}>
+          {/* Until it has counted what there is to do. */}
+          <Show when={running() && progress() === null}>
             <Frames class="text-warn" />
           </Show>
           <Text variant="micro" tone={running() ? "warn" : "dim"}>
@@ -77,6 +81,14 @@ export function EmbeddingRoleControls(
           Re-embed
         </Button>
       </Row>
+      <Show when={progress()}>
+        {(at) => (
+          <ProgressBar
+            value={(at().done / at().total) * 100}
+            aria-label="Re-indexing"
+          />
+        )}
+      </Show>
     </Stack>
   );
 }

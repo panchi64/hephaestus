@@ -27,7 +27,7 @@ from itertools import batched
 from typing import override
 
 import numpy as np
-from sqlalchemy import Engine, func, or_
+from sqlalchemy import Engine, func
 from sqlmodel import Session, col, delete, select, update
 
 from core.db import in_session
@@ -36,7 +36,13 @@ from models.corpus import CorpusChunk
 from models.upload import select_private_ids
 from services.chunking import Chunk
 from services.corpus.adapter import CorpusHit
-from services.embeddings import Embedder, decode_vector, embed_and_seal_rows
+from services.embeddings import (
+    Embedder,
+    ProgressReport,
+    decode_vector,
+    embed_and_seal_rows,
+    needs_embedding,
+)
 from services.recall_index import ID_BATCH, Doc, Loaded, Query, RecallIndex
 from services.recall_index import Collection as RecallCollection
 
@@ -179,13 +185,8 @@ class CorpusChunkStore:
         ]
 
         def work(session: Session) -> int:
-            # Scoped to *this item*, not the whole source. The hash set exists to stop a
-            # re-crawl re-inserting a chunk it already holds for the same file; widened to
-            # the source it also swallows a different file that happens to be byte-identical
-            # — the second file is then never indexed at all, and every retrieval hit on the
-            # shared text is cited against the first path that claimed it. `autoescape`
-            # matters: a prefix goes into a LIKE, and paths are full of `_` (`__init__.py`
-            # is the collision case), which would otherwise match any character.
+            # By item, not by source, or a byte-identical second file is never indexed.
+            # `autoescape`: the prefix goes into a LIKE, where the `_` in a path is a wildcard.
             existing = set(
                 session.exec(
                     select(CorpusChunk.content_hash).where(
@@ -225,28 +226,15 @@ class CorpusChunkStore:
         live_refs: Collection[str],
         live_hashes: Mapping[str, set[str]],
     ) -> int:
-        """Reconcile a source down to what its origin still holds — the *delete* half of a
-        re-index, which the insert-only :meth:`upsert` cannot do on its own.
+        """Delete what a source's origin no longer holds: rows whose item is absent from
+        ``live_refs``, and rows whose content hash is absent from their item's
+        ``live_hashes``. Returns how many went.
 
-        Two kinds of row go. One whose item is absent from ``live_refs``: the file was
-        deleted, renamed, grew past the crawler's size cap, or stopped being text-like, so
-        nothing behind it exists any more and leaving it in means recall keeps quoting
-        content the operator removed. And one whose item *is* live but whose content hash
-        is absent from ``live_hashes`` for it: the file was edited, so that slice is
-        superseded and would otherwise sit alongside the new text as a second, stale
-        version of the same passage.
-
-        An item in ``live_refs`` with **no** ``live_hashes`` entry is left entirely alone.
-        That is the "seen but unreadable" case — the crawler knows the file is there but
-        couldn't open it — and a transient permission error must never erase a file's
-        index. Callers pass hashes only for items they actually read.
-
-        Returns how many chunks were removed."""
+        An item in ``live_refs`` with no ``live_hashes`` entry was seen but couldn't be read,
+        and is left alone: a passing permission error must never erase a file's index."""
         live = set(live_refs)
 
         def work(session: Session) -> int:
-            # Only the three structural columns — the sealed text and vector are never
-            # needed to decide this, and they are by far the widest columns in the row.
             rows = session.exec(
                 select(CorpusChunk.id, CorpusChunk.external_ref, CorpusChunk.content_hash).where(
                     CorpusChunk.owner_id == owner_id,
@@ -298,6 +286,26 @@ class CorpusChunkStore:
 
         await in_session(self._engine, work)
 
+    async def count_stale(
+        self, owner_id: str, *, current_model: str | None = None, include_private: bool = True
+    ) -> int:
+        """The most chunks the global :meth:`reembed` would report embedding: it skips the
+        blank ones, which can't be told apart without opening them."""
+
+        def work(session: Session) -> int:
+            query = (
+                select(func.count())
+                .select_from(CorpusChunk)
+                .where(
+                    CorpusChunk.owner_id == owner_id, needs_embedding(CorpusChunk, current_model)
+                )
+            )
+            if not include_private:
+                query = query.where(col(CorpusChunk.source_id).not_in(select_private_ids(owner_id)))
+            return session.exec(query).one()
+
+        return await in_session(self._engine, work)
+
     async def reembed(
         self,
         owner_id: str,
@@ -307,30 +315,21 @@ class CorpusChunkStore:
         current_model: str | None = None,
         batch_size: int = 64,
         include_private: bool = True,
+        on_progress: ProgressReport | None = None,
     ) -> int:
-        """Embed chunks whose vector is missing, or was produced by a model other than
-        ``current_model`` (the EMB-2 heal path after an embedding-model change). Scoped
-        to one ``source_id`` or one ``source_kind`` when given, else the owner's whole
-        chunk store (the global heal). A per-surface heal passes its ``source_kind`` so
-        it touches only its own chunks, not every other surface's. Reuses the one shared
-        embed→seal loop. Returns how many chunks were embedded; without
-        ``include_private`` private uploads are embedded all the same but not counted."""
+        """Embed chunks with no vector, or one from a model other than ``current_model``, in
+        one ``source_id`` or ``source_kind`` when given, else in the whole store. Returns how
+        many were embedded; without ``include_private`` private uploads are embedded all the
+        same but not counted."""
 
         def pending(session: Session) -> list[tuple[str, str, str]]:
-            query = select(CorpusChunk).where(CorpusChunk.owner_id == owner_id)
+            query = select(CorpusChunk).where(
+                CorpusChunk.owner_id == owner_id, needs_embedding(CorpusChunk, current_model)
+            )
             if source_id is not None:
                 query = query.where(CorpusChunk.source_id == source_id)
             if source_kind is not None:
                 query = query.where(CorpusChunk.source_kind == source_kind)
-            if current_model is None:
-                query = query.where(col(CorpusChunk.embedding_enc).is_(None))
-            else:
-                query = query.where(
-                    or_(
-                        col(CorpusChunk.embedding_enc).is_(None),
-                        col(CorpusChunk.embedding_model) != current_model,
-                    )
-                )
             rows = session.exec(query).all()
             return [(row.id, self._vault.decrypt_str(row.text_enc), row.source_id) for row in rows]
 
@@ -353,6 +352,7 @@ class CorpusChunkStore:
             pending=items,
             batch_size=batch_size,
             uncounted=uncounted,
+            on_progress=on_progress,
         )
 
     # --- read path --------------------------------------------------------

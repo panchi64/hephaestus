@@ -190,10 +190,8 @@ function ChatRoom(): JSX.Element {
       sending: stream.sending(),
       subagents: subagents.latest(),
     });
-  // Cancels on the backend and aborts the local stream; `cancel()` reports its own error.
-  // A correction typed into the composer rides the same act, so it isn't retyped or
-  // overtaken by a restoring queued message. The stopped turn is kept intact and the
-  // correction opens the next turn against it.
+  // A typed correction rides the Stop, so no restoring queued message overtakes it. It opens
+  // the next turn; `cancel()` reports its own error.
   const stopRun = async (correction?: string, attachmentIds: string[] = []) => {
     const which = route();
     if (which === "none") return;
@@ -390,9 +388,8 @@ function ChatRoom(): JSX.Element {
     return project ? directoryLabel(project) : summary.workspace;
   };
 
-  // Derived once for both menus: the `@` files and `/` commands must come from the same
-  // checkout. A memo, or each refresh of the thread list would read the commands again.
-  // A thread just created has no row yet, only the project it was sent with.
+  // Shared so `@` and `/` read the same checkout; a memo, or each thread-list refresh would
+  // re-read the commands. A just-created thread has no row yet.
   const composerProjectId = createMemo<string | null>(() => {
     const summary = currentSummary();
     if (summary) return summary.projectId ?? null;
@@ -440,11 +437,8 @@ function ChatRoom(): JSX.Element {
     onClear: commands.clear,
   };
 
-  /** Sends after both staged sets are checked against the typed text. An action sends
-   *  nothing to the model (a fully typed command counts too; `consume` reads it off the
-   *  text). Resolves `false` when the backend refused the turn and the composer it came
-   *  from is still up to restore the text and attachments; otherwise they are returned to
-   *  that thread's draft here. An action resolves `true`. */
+  /** Resolves `false` only for a refused turn whose composer is still up to restore it;
+   *  otherwise the text is returned to that thread's draft here. Actions resolve `true`. */
   const sendTurn = async (
     text: string,
     attachmentIds: string[],
@@ -653,10 +647,9 @@ function ChatRoom(): JSX.Element {
                     remove: () => void actions.removeConversation(),
                   }}
                 />
-                {/* Pinned under the title, not in the scroll. It is part of the measured
-                  overlay, so the transcript's mask hides everything under it;
-                  `flow-root` keeps the panel's bottom margin inside. */}
-                <div class="flow-root">
+                {/* Inside the measured overlay, so the transcript's mask hides what is
+                  under it; `flow-root` keeps the panel's bottom margin inside. */}
+                <div class="flow-root px-6">
                   <ThreadRecap
                     summary={recapSummary}
                     streaming={stream.sending}
@@ -667,9 +660,8 @@ function ChatRoom(): JSX.Element {
             </div>
           </div>
 
-          {/* No top padding: the transcript's fade band is its bottom inset. `pb-4` is the whole
-            bottom margin (`isFlushRoute`) and clears the ticks 6px outside the composer. */}
-          <div class="sticky bottom-0 px-4 max-sm:px-0">
+          {/* No top padding: the transcript's fade band is its bottom inset. */}
+          <div class="sticky bottom-0 px-10 max-sm:px-6">
             <div class={cx("relative pb-4", MEASURE)}>
               {status.taskRows()}
               {/* A parked run takes the composer's slot and offers only what it waits for. */}
@@ -723,9 +715,6 @@ function ChatRoom(): JSX.Element {
                   onShiftTab={cyclePermission}
                   headerStart={
                     <ComposerHeaderStatus
-                      title={() =>
-                        currentId() === null ? null : headerTitle()
-                      }
                       streaming={stream.sending}
                       stopping={stream.stopping}
                       compacting={stream.compacting}

@@ -1,10 +1,21 @@
-/**
- * What the ambient field (§11.1) is showing: the platform's load, its live sub-agents
- * and the lightning still flashing. State only; `~/app/ambient` decides what counts as
- * an event and where on the planet it strikes.
- */
-import { createSignal } from "solid-js";
+/** The ambient field's state (§11.1). `~/app/ambient` decides what counts as an event and
+ *  where on the planet it strikes. */
+import { createSignal, onSettled } from "solid-js";
 import { STRIKE_LIFE_MS, type Strike, type StrikeTone } from "~/ui";
+
+const [holds, setHolds] = createSignal(0);
+
+/** Whether a quiet screen is up for the field to stand behind. */
+export const ambientShown = (): boolean => holds() > 0;
+
+/** Shows the field while the calling screen is mounted. Only a screen with little on it
+ *  asks: home, sign-in, a dead address, a thread with nothing said yet. */
+export function useAmbientField(): void {
+  onSettled(() => {
+    setHolds((n) => n + 1);
+    return () => setHolds((n) => n - 1);
+  });
+}
 
 const [load, setLoad] = createSignal(0);
 const [aurora, setAurora] = createSignal(0);

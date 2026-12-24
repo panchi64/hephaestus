@@ -8,7 +8,7 @@ export function DetachedNotice(props: {
   return (
     <div class="flex items-center gap-2 text-alert">
       <Icon name="warning" size={12} />
-      <Text variant="micro" tone="alert">
+      <Text variant="caption" tone="alert">
         Connection lost. The reply may still be running.
       </Text>
       <Button variant="ghost" size="sm" onClick={() => props.onReconnect()}>

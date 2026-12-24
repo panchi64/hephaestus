@@ -4,11 +4,8 @@ import { isApiError } from "~/lib/api";
 import { useSession } from "~/lib/stores/session";
 import { Button, Input, Reveal, Stack, StatusFlag, Text } from "~/ui";
 
-/**
- * First-run setup: choose the operator password. This derives the vault key and
- * unlocks the workspace — there is exactly one operator, so this runs once. The gate
- * then shows the first-run walkthrough.
- */
+/** First-run setup: the password derives the vault key and unlocks the workspace.
+ *  There is exactly one operator, so this runs once; the walkthrough follows. */
 export function SignupScreen(): JSX.Element {
   const session = useSession();
 
@@ -51,10 +48,8 @@ export function SignupScreen(): JSX.Element {
     <form onSubmit={handleCreate}>
       <Stack gap={3}>
         <Stack gap={1}>
-          <StatusFlag status="info" dot>
-            First-run setup
-          </StatusFlag>
-          <Text variant="micro" tone="dim">
+          <StatusFlag status="info">First-run setup</StatusFlag>
+          <Text variant="caption" tone="dim">
             Choose the operator password. It derives the encryption key for all
             stored data and is never recoverable, so store it safely.
           </Text>

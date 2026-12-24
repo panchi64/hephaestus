@@ -13,39 +13,18 @@ import {
 import { LastRequestPanel } from "./LastRequestPanel";
 import { StackedBar } from "./StackedBar";
 
-/** The same severity the ring carries, on the panel's headline figure. It differs from
- *  the ring's map in one place: at rest the ring is `dim` (a gauge with nothing to say
- *  should recede) but the headline is `bright`, because a panel the operator
- *  deliberately opened is not competing for attention — they are already looking at it,
- *  and dimming the one number they opened it to read would be restraint pointed at the
- *  wrong thing. */
+/** The ring's severity tones, except `bright` at rest: an opened panel needn't recede. */
 const HEADLINE_TONE = {
   nominal: "bright",
   warn: "warn",
   alert: "alert",
 } as const;
 
-/** What the window is holding, and what is left of it.
- *
- *  The ring outside answers *how full*; this answers *full of what*, and the answers
- *  lead to different actions — a thread heavy with messages wants a compaction, one
- *  heavy with tool schemas wants fewer tools switched on, one heavy with tool *results*
- *  wants the tools that return too much. That is the whole reason the split is worth a
- *  click rather than a tooltip.
- *
- *  **Three rows, then as many as the operator asks for.** The groups are the reading;
- *  the itemisation beneath each is the decision, and it stays folded until it is wanted
- *  because a dozen rows at rest is a panel to study rather than one to glance at. Which
- *  rows exist at all is the backend's: it emits a segment only once it weighs something,
- *  so a fresh thread shows two lines and a long tool-heavy one grows the rest as they
- *  start costing the window. Nothing here renders a placeholder for a row that did not
- *  arrive. */
+/** The backend emits a segment only once it weighs something, so a row that didn't arrive
+ *  gets no placeholder. */
 export function ContextBreakdown(props: {
   usage: ContextUsage;
-  /** The last model request on its own, when the thread has produced one. Rendered
-   *  beneath the split rather than on the composer's line, for the reason
-   *  `LastRequestPanel` states: those figures are per-request and that line is
-   *  cumulative. */
+  /** Per request, unlike the composer line's cumulative figures. */
   lastRequest?: LastRequest | null;
 }): JSX.Element {
   const rows = () => contextRows(props.usage);
@@ -55,10 +34,6 @@ export function ContextBreakdown(props: {
     <>
       <div class="flex items-baseline justify-between gap-3">
         <div class="flex items-baseline gap-2">
-          {/* The hero value: sans and tabular, per the readout rule — a headline figure
-              is the interface speaking, not the machine listing. The only thing that
-              varies is its tone, and it carries the same severity the ring does, so the
-              hue means here exactly what it means out there. */}
           <Text
             variant="readout"
             tone={HEADLINE_TONE[props.usage.level]}
@@ -78,10 +53,9 @@ export function ContextBreakdown(props: {
 
       <Bar rows={rows()} fold={fold()} />
 
-      {/* What the mark on the bar means, in words. */}
       <Show when={fold()}>
         {(mark) => (
-          <Text variant="micro" tone="dim">
+          <Text variant="caption" tone="dim">
             <Show
               when={mark().active}
               fallback={`Auto-compaction is off for this thread. It would compact at ${pct(mark().pct)}.`}
@@ -110,9 +84,6 @@ export function ContextBreakdown(props: {
         </Text>
       </Show>
 
-      {/* The one place the exact number lives. Everything above is rounded, because a
-          gauge is read for its magnitude — but the operator deciding whether to compact
-          wants the real figure, and it costs one dim line to give it to them. */}
       <Text variant="micro" tone="dim">
         {exactCount(props.usage.used)} of {exactCount(props.usage.window)}{" "}
         tokens
@@ -125,21 +96,13 @@ export function ContextBreakdown(props: {
   );
 }
 
-/** The fullness bar, split by what fills it.
- *
- *  Every row is drawn against the **window**, free space included, so the bar *is* the
- *  window: the filled run is the fraction the ring draws and the pale tail is the room
- *  left. A bar normalised to what's used would show a full-width strip on a 5%-full
- *  thread, which says the opposite of what the ring beside it says. */
+/** Rows are shares of the whole window, not of what is used, so the bar agrees with the ring. */
 function Bar(props: {
   rows: ContextRow[];
   /** Where this thread folds, when the backend reported a policy. */
   fold: FoldMarker | null;
 }): JSX.Element {
   return (
-    // `relative` so the fold mark can sit at its own fraction of the window. The
-    // mark is a sibling of the bar rather than a child, which is what lets it be
-    // taller than the bar and cross it — see below.
     <div class="relative w-full">
       <StackedBar
         segments={props.rows.map((row) => ({
@@ -150,18 +113,8 @@ function Bar(props: {
       />
       <Show when={props.fold}>
         {(mark) => (
-          // Taller than the bar and crossing it, so it reads against the fill and against
-          // the free tail alike — a notch *inside* the bar would have to be the panel's
-          // own background colour to be visible, and would vanish the moment the fill
-          // reached it. The bar is `h-1` (4px), so an 8px mark lifted 2px straddles it
-          // evenly, on the spacing scale.
-          //
-          // `-translate-x-1/2` centres the mark *on* its fraction rather than starting it
-          // there: at 100% a left-edge-aligned mark falls entirely outside the track, and
-          // everywhere else it sits half its width late.
-          //
-          // Luminance carries active/paused, never hue: hue is severity here and a fold
-          // is not a severity.
+          // Taller than the bar so it shows over fill and free tail alike.
+          // Luminance marks active or paused, since hue means severity here.
           <div
             aria-hidden="true"
             class={[
@@ -176,11 +129,6 @@ function Bar(props: {
   );
 }
 
-/** One group: its swatch, its figures, and — where the backend itemised it — the rows
- *  it is made of, one click away.
- *
- *  A row with no detail is rendered as a plain line rather than an inert button, so the
- *  chevron never promises something that isn't there. */
 function Row(props: { row: ContextRow }): JSX.Element {
   const [open, setOpen] = createSignal(false);
   const expandable = () => props.row.detail.length > 0;
@@ -193,9 +141,7 @@ function Row(props: { row: ContextRow }): JSX.Element {
         onClick={() => setOpen(!open())}
         class="group flex w-full items-center gap-2 py-1 text-left enabled:cursor-pointer"
       >
-        {/* The swatch is square, like `StatusDot`'s 8px block: at this size the
-            control radius is 37% of the mark and turns a legend swatch into a
-            blob. */}
+        {/* Square: at 8px the control radius turns a swatch into a blob. */}
         <span class="flex size-3 shrink-0 items-center justify-center">
           <Show
             when={expandable()}
@@ -218,9 +164,6 @@ function Row(props: { row: ContextRow }): JSX.Element {
           <Text variant="micro" tone="dim" class="tabular-nums">
             ~{compactCount(props.row.tokens, true)}
           </Text>
-          {/* Fixed-width so the column reads down as a column: a breakdown is scanned
-              vertically, and shares that start at different x-positions have to be
-              read one at a time. */}
           <Text variant="micro" tone="dim" class="w-11 text-right tabular-nums">
             {pct(props.row.share, 1)}
           </Text>
@@ -236,9 +179,6 @@ function Row(props: { row: ContextRow }): JSX.Element {
   );
 }
 
-/** One line item inside a group. Dimmer and countable: the figures are already ranked
- *  by size, so what the operator needs beside them is the population behind the number
- *  — 22K of schemas is a lot of text, 22K across 68 tools is a catalog to prune. */
 function Detail(props: { item: ContextDetail }): JSX.Element {
   return (
     <div class="flex items-baseline gap-3 py-1">
@@ -254,10 +194,7 @@ function Detail(props: { item: ContextDetail }): JSX.Element {
         <Text variant="micro" tone="default" class="tabular-nums">
           ~{compactCount(props.item.tokens, true)}
         </Text>
-        {/* The empty column the group row spends on its share, so a child's figure
-            sits directly under its parent's rather than under the percentage beside
-            it — the two columns mean different things and reading down a column is
-            the only reason to have columns. */}
+        {/* Stands in for the group row's share column, so token figures line up. */}
         <span class="w-11" aria-hidden="true" />
       </span>
     </div>

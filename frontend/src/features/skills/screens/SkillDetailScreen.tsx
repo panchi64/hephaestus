@@ -1,6 +1,6 @@
-import { For, Show } from "solid-js";
+import { For } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { StatusFlag, Chip, confirm } from "~/ui";
+import { Chip, confirm } from "~/ui";
 import {
   LibraryDetail,
   LibraryDetailResource,
@@ -28,14 +28,8 @@ import {
   refreshSkillDetail,
   useSkillDetail,
 } from "../data";
-import {
-  PIN_DRAFT_HINT,
-  PIN_HINT,
-  skillSourceFlag,
-  skillStatusFlag,
-  skillStatusLabel,
-  type Skill,
-} from "../model";
+import { SkillStateFlags } from "../components/SkillStateFlags";
+import { PIN_DRAFT_HINT, PIN_HINT, type Skill } from "../model";
 
 const MAIN_FILE = "SKILL.md";
 
@@ -132,21 +126,7 @@ export function SkillDetailScreen(props: {
           icon="note"
           name={s().name}
           meta={`${s().source} · updated ${relativeTime(s().updatedAt)}`}
-          flags={
-            <>
-              <Show when={s().source !== "authored"}>
-                <StatusFlag status={skillSourceFlag[s().source]}>
-                  {s().source.toUpperCase()}
-                </StatusFlag>
-              </Show>
-              <StatusFlag status={skillStatusFlag(s().published)}>
-                {skillStatusLabel(s().published)}
-              </StatusFlag>
-              <Show when={s().pinned}>
-                <StatusFlag status="idle">PINNED</StatusFlag>
-              </Show>
-            </>
-          }
+          flags={<SkillStateFlags skill={s()} />}
           published={s().published}
           onTogglePublished={() =>
             void setSkillPublishedWithToast(s(), !s().published, false)

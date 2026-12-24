@@ -1,7 +1,7 @@
 import { createMemo, Match, Show, Switch } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { createSettled } from "~/lib/settled";
-import { FramedOverlay, Icon, Panel, Resource, Tabs, Text } from "~/ui";
+import { FramedOverlay, Icon, Resource, Tabs, Text } from "~/ui";
 import type { ConversationStats } from "~/features/chat/model";
 import { fetchConversationTurns } from "../data";
 import type { TurnSummary } from "../model";
@@ -23,9 +23,8 @@ const TABS: { value: StatsTab; label: string }[] = [
   { value: "background", label: "Background" },
 ];
 
-/** The thread's figures, each turn's call trace, and the workspace's background
- *  work, in one overlay. Mounted once beside the composer; `openStatsDialog` opens it
- *  from wherever the operator asked. */
+/** The thread's stats, call traces and background work. Mounted once beside the composer;
+ *  `openStatsDialog` opens it from anywhere. */
 export function StatsDialog(props: {
   conversationId: () => string | null;
   stats: () => ConversationStats | null | undefined;
@@ -53,76 +52,72 @@ export function StatsDialog(props: {
       labelledBy={TITLE_ID}
       class="h-[80vh] max-w-5xl"
     >
-      <Panel bare flush fill class="h-full">
-        <div class="flex h-full min-h-0 flex-col">
-          <header class="flex items-start justify-between gap-4 px-5 pt-4 pb-1">
-            <span id={TITLE_ID}>
-              <Text variant="meta" tone="dim">
-                STATS · THIS THREAD
-              </Text>
-            </span>
-            <button
-              type="button"
-              onClick={closeStatsDialog}
-              aria-label="Close stats"
-              class="text-dim transition-colors hover:text-bright"
-            >
-              <Icon name="close" size={16} />
-            </button>
-          </header>
-          <Tabs
-            items={TABS}
-            value={tab()}
-            onChange={(value) => {
-              const next = TABS.find((t) => t.value === value);
-              if (next) selectStatsTab(next.value);
-            }}
-            fill
-            gutter="md"
-          />
-          <div class="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-5 pt-4 pb-5">
-            <Switch>
-              <Match when={tab() === "overview"}>
-                <OverviewTab
-                  conversationId={props.conversationId}
-                  stats={props.stats() ?? null}
-                  turns={turns()}
-                  turnsFailed={turnsRead.failed()}
-                  grantsRevalidate={props.grantsRevalidate}
-                  onOpenTurn={(runId) => selectStatsTab("turns", runId)}
-                />
-              </Match>
-              <Match when={tab() === "turns"}>
-                <Show
-                  when={props.conversationId()}
-                  fallback={
-                    <Text variant="body" tone="dim">
-                      Send a message to see this thread's turns.
-                    </Text>
-                  }
-                >
-                  <Resource data={read} errorMessage="Couldn't load the turns.">
-                    {(rows) => (
-                      <TurnsTab
-                        turns={rows()}
-                        liveRunId={props.liveRunId()}
-                        target={{
-                          runId: statsDialog()?.runId ?? null,
-                          at: statsDialog()?.at ?? null,
-                        }}
-                        onSelect={(runId) => selectStatsTab("turns", runId)}
-                      />
-                    )}
-                  </Resource>
-                </Show>
-              </Match>
-              <Match when={tab() === "background"}>
-                <BackgroundTab />
-              </Match>
-            </Switch>
-          </div>
+      <div class="flex h-full min-h-0 flex-col">
+        <header class="flex h-strip shrink-0 items-center justify-between gap-4 border-b border-line-strong px-5">
+          <Text id={TITLE_ID} as="h2" variant="title" tone="bright">
+            Thread stats
+          </Text>
+          <button
+            type="button"
+            onClick={closeStatsDialog}
+            aria-label="Close stats"
+            class="text-dim hover:text-bright"
+          >
+            <Icon name="close" size={16} />
+          </button>
+        </header>
+        <Tabs
+          items={TABS}
+          value={tab()}
+          onChange={(value) => {
+            const next = TABS.find((t) => t.value === value);
+            if (next) selectStatsTab(next.value);
+          }}
+          fill
+          gutter="md"
+        />
+        <div class="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-5 pt-4 pb-5">
+          <Switch>
+            <Match when={tab() === "overview"}>
+              <OverviewTab
+                conversationId={props.conversationId}
+                stats={props.stats() ?? null}
+                turns={turns()}
+                turnsFailed={turnsRead.failed()}
+                grantsRevalidate={props.grantsRevalidate}
+                onOpenTurn={(runId) => selectStatsTab("turns", runId)}
+              />
+            </Match>
+            <Match when={tab() === "turns"}>
+              <Show
+                when={props.conversationId()}
+                fallback={
+                  <Text variant="body" tone="dim">
+                    Send a message to see this thread's turns.
+                  </Text>
+                }
+              >
+                <Resource data={read} errorMessage="Couldn't load the turns.">
+                  {(rows) => (
+                    <TurnsTab
+                      turns={rows()}
+                      liveRunId={props.liveRunId()}
+                      target={{
+                        runId: statsDialog()?.runId ?? null,
+                        at: statsDialog()?.at ?? null,
+                      }}
+                      onSelect={(runId) => selectStatsTab("turns", runId)}
+                    />
+                  )}
+                </Resource>
+              </Show>
+            </Match>
+            <Match when={tab() === "background"}>
+              <BackgroundTab />
+            </Match>
+          </Switch>
         </div>
-      </Panel>
+      </div>
     </FramedOverlay>
   );
 }

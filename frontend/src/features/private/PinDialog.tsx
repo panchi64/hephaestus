@@ -116,19 +116,13 @@ function PinForm(props: {
         <div id={TITLE_ID}>
           <Switch>
             <Match when={mode() === "unlock"}>
-              <StatusFlag status="idle" dot>
-                Private threads locked
-              </StatusFlag>
+              <StatusFlag status="idle">Private threads locked</StatusFlag>
             </Match>
             <Match when={mode() === "set"}>
-              <StatusFlag status="idle" dot>
-                Choose a PIN
-              </StatusFlag>
+              <StatusFlag status="idle">Choose a PIN</StatusFlag>
             </Match>
             <Match when={mode() === "change" || mode() === "reset"}>
-              <StatusFlag status="idle" dot>
-                Change PIN
-              </StatusFlag>
+              <StatusFlag status="idle">Change PIN</StatusFlag>
             </Match>
           </Switch>
         </div>

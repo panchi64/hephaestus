@@ -47,30 +47,26 @@ function VaultBody(props: { state: Accessor<VaultState> }): JSX.Element {
     }
   };
 
-  const addButton = () => (
-    <Button
-      variant="primary"
-      size="sm"
-      leading="plus"
-      onClick={() => setAddOpen(true)}
-    >
-      Add credential
-    </Button>
-  );
-
   return (
     <Stack gap={6}>
       <SettingsPageHeader
         section="vault"
         status={
-          <StatusFlag status={vaultBadge(props.state()).status} dot>
+          <StatusFlag status={vaultBadge(props.state()).status}>
             {vaultBadge(props.state()).label}
           </StatusFlag>
         }
         actions={
           <Show when={!locked()}>
-            <Button variant="danger" leading="lock" onClick={() => void lock()}>
+            <Button leading="lock" onClick={() => void lock()}>
               Lock
+            </Button>
+            <Button
+              variant="primary"
+              leading="plus"
+              onClick={() => setAddOpen(true)}
+            >
+              Add credential
             </Button>
           </Show>
         }
@@ -85,8 +81,6 @@ function VaultBody(props: { state: Accessor<VaultState> }): JSX.Element {
           onRetry={refreshEntries}
           panelLabel="Credentials"
           searchPlaceholder="Search by name or URL…"
-          toolbarAction={addButton()}
-          toolbarThreshold={0}
           search={(e) => `${e.name} ${e.url} ${e.username}`}
           sorts={{
             name: {
@@ -103,8 +97,7 @@ function VaultBody(props: { state: Accessor<VaultState> }): JSX.Element {
           empty={{
             icon: "key",
             message: "No credentials",
-            hint: "Nothing stored in the vault yet.",
-            action: addButton(),
+            hint: "Nothing is stored in the vault yet. To add a login, choose Add credential.",
           }}
           noMatch={{ hint: "No credentials match your search." }}
           remove={{

@@ -1,14 +1,6 @@
 import { createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import {
-  ASSET_IDS,
-  Button,
-  EmptyState,
-  PageHeader,
-  Resource,
-  Row,
-  Stack,
-} from "~/ui";
+import { Button, EmptyState, Page, Resource, type HeaderReadout } from "~/ui";
 import { createSettled } from "~/lib/settled";
 import { ComposeDrawer } from "../components/ComposeDrawer";
 import { Mailbox } from "../components/Mailbox";
@@ -21,40 +13,37 @@ export function EmailInboxScreen(): JSX.Element {
   const [pickedAccountId, setPickedAccountId] = createSignal("");
   const [compose, setCompose] = createSignal<ComposeStart | null>(null);
   const [sidebarOpen, setSidebarOpen] = createSignal(false);
+  /** The open mailbox's readouts, while there is one. */
+  const [mailbox, setMailbox] = createSignal<() => HeaderReadout[]>();
 
   const accountId = () => pickedAccountId() || (settled.value()?.[0]?.id ?? "");
   // Nothing to compose from or browse until an account is known.
   const hasAccounts = () => !settled.failed() && accountId() !== "";
 
   return (
-    <Stack gap={6}>
-      <PageHeader
-        title="Email"
-        subtitle="Multi-account inbox with AI triage."
-        assetId={ASSET_IDS.mail}
-        actions={
-          <Show when={hasAccounts()}>
-            <Row gap={2}>
-              <Button
-                variant="ghost"
-                leading="mail"
-                class="lg:hidden"
-                onClick={() => setSidebarOpen(true)}
-              >
-                Accounts
-              </Button>
-              <Button
-                variant="primary"
-                leading="plus"
-                onClick={() => setCompose(newMessage(accountId()))}
-              >
-                Compose
-              </Button>
-            </Row>
-          </Show>
-        }
-      />
-
+    <Page
+      title="Email"
+      readouts={mailbox()?.() ?? []}
+      actions={
+        <Show when={hasAccounts()}>
+          <Button
+            variant="ghost"
+            leading="mail"
+            class="lg:hidden"
+            onClick={() => setSidebarOpen(true)}
+          >
+            Accounts
+          </Button>
+          <Button
+            variant="primary"
+            leading="plus"
+            onClick={() => setCompose(newMessage(accountId()))}
+          >
+            Compose
+          </Button>
+        </Show>
+      }
+    >
       <Resource
         data={accounts}
         errorMessage="Couldn't load your mail accounts"
@@ -76,6 +65,7 @@ export function EmailInboxScreen(): JSX.Element {
             sidebarOpen={sidebarOpen()}
             onSidebarClose={() => setSidebarOpen(false)}
             onReply={setCompose}
+            onReadouts={(read) => setMailbox(() => read)}
           />
         )}
       </Resource>
@@ -85,6 +75,6 @@ export function EmailInboxScreen(): JSX.Element {
           <ComposeDrawer start={start} onClose={() => setCompose(null)} />
         )}
       </Show>
-    </Stack>
+    </Page>
   );
 }

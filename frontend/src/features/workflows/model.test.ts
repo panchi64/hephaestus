@@ -3,18 +3,10 @@ import {
   normalizeWorkflowName,
   WORKFLOW_NAME_PATTERN,
   charCount,
-  workflowStatusFlag,
-  workflowStatusLabel,
 } from "./model";
 
-/**
- * `normalizeWorkflowName` is a **mirror of a backend rule**, and that is the whole
- * hazard: the point of it is that the field never goes red for something the server
- * would have accepted, so the cases that matter are the ones where naive validation and
- * the real rule disagree. Those are first below.
- *
- * If `services/commands/authoring.validate_name` changes, these are what should fail.
- */
+/** Mirrors `services/commands/authoring.validate_name`: if that changes, these should fail.
+ *  The field must never go red for a name the server would accept. */
 describe("normalizeWorkflowName", () => {
   it("folds spaces to hyphens rather than refusing them", () => {
     // What someone writes when they are thinking about the ritual, not the identifier.
@@ -57,14 +49,5 @@ describe("normalizeWorkflowName", () => {
 describe("charCount", () => {
   it("reads as a fraction of the cap", () => {
     expect(charCount("abc", 64)).toBe("3 / 64");
-  });
-});
-
-describe("workflow status", () => {
-  it("says whether the menu offers it, never published or draft", () => {
-    expect(workflowStatusLabel(true)).toBe("IN MENU");
-    expect(workflowStatusLabel(false)).toBe("HIDDEN");
-    expect(workflowStatusFlag(true)).toBe("nominal");
-    expect(workflowStatusFlag(false)).toBe("idle");
   });
 });

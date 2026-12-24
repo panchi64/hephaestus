@@ -94,7 +94,7 @@ export function TranscriptView(props: TranscriptViewProps): JSX.Element {
           onScroll={() => props.scroll.onScroll()}
           /* The vertical padding must match the mask's insets. The mask makes this a backdrop
              root. Native anchoring is off: `transcriptScroll.ts` keeps its own. */
-          class="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-4 outline-none transition-colors [overflow-anchor:none]"
+          class="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-10 outline-none transition-colors [overflow-anchor:none]"
           style={{
             "padding-top": `calc(${props.insetTop()}px + var(--scroll-fade-band))`,
             "scroll-padding-top": `calc(${props.insetTop()}px + var(--scroll-fade-band))`,

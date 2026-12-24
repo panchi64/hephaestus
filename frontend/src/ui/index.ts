@@ -1,13 +1,5 @@
-/**
- * Public surface of the design system. Everything outside `src/ui` imports
- * components and types from here (`~/ui`), never from deep paths.
- *
- * Rules:
- *  - tokens.css is the single source of truth for colors/spacing/type.
- *  - Cosmetic differences are variant props, never forked components.
- *  - No eased/decorative spinners — use LoadingText / EmptyState. (The one live
- *    "working" indicator is Frames: hard-stepped glyph cycling.)
- */
+/** The design system's public surface: code outside `src/ui` imports from `~/ui` only.
+ *  No decorative spinners; live work shows WorkPattern beside words, or Frames. */
 
 // utils
 export { cx, type ClassValue } from "./cx";
@@ -19,7 +11,6 @@ export { ASSET_IDS, type AssetId } from "./assetIds";
 export {
   preference,
   setTheme,
-  toggleTheme,
   applyTheme,
   resolveTheme,
   systemTheme,
@@ -27,7 +18,6 @@ export {
   DEFAULT_THEME,
   DEFAULT_PREFERENCE,
   THEME_STORAGE_KEY,
-  THEME_CYCLE,
   type ThemeMode,
   type ThemePreference,
 } from "./theme/theme-store";
@@ -85,7 +75,6 @@ export { type IconName } from "./icons/registry";
 // spec components
 export { Panel, type PanelProps, type PanelState } from "./components/Panel";
 export { Field, type FieldProps } from "./components/Field";
-export { Readout, type ReadoutProps } from "./components/Readout";
 export {
   countStatus,
   StatusFlag,
@@ -93,16 +82,12 @@ export {
   type Status,
 } from "./components/StatusFlag";
 export { StatusDot, type StatusDotProps } from "./components/StatusDot";
-export {
-  InstrumentBand,
-  type InstrumentBandProps,
-  type BandCell,
-} from "./components/InstrumentBand";
 // The mission-control register.
 export {
-  ConsoleGroup,
-  type ConsoleGroupProps,
-} from "./components/ConsoleGroup";
+  SettingList,
+  SettingRow,
+  type SettingRowProps,
+} from "./components/SettingList";
 export { MetClock, type MetClockProps } from "./components/MetClock";
 export { DitherField, type DitherFieldProps } from "./components/DitherField";
 export {
@@ -111,7 +96,6 @@ export {
   type Strike,
   type StrikeTone,
 } from "./theme/dither";
-export { Tile, type TileProps } from "./components/Tile";
 export { Chip, type ChipProps } from "./components/Chip";
 export {
   AttachmentChip,
@@ -145,7 +129,6 @@ export {
 export { ListRow, type ListRowProps } from "./components/ListRow";
 export {
   RailIconButton,
-  RAIL_ICON_BUTTON_CLASS,
   type RailIconButtonProps,
 } from "./components/RailIconButton";
 export {
@@ -215,8 +198,11 @@ export {
 } from "./components/Markdown";
 export { CodeBlock, type CodeBlockProps } from "./components/CodeBlock";
 export { DiffView, type DiffViewProps } from "./components/DiffView";
+export { DiffBar, diffBarLabel, type DiffBarProps } from "./components/DiffBar";
 export { Caret, type CaretProps } from "./components/Caret";
 export { Frames, type FramesProps } from "./components/Frames";
+export { WorkPattern, type WorkPatternProps } from "./components/WorkPattern";
+export { type WorkKind } from "./components/dotPatterns";
 export {
   TypewriterText,
   type TypewriterTextProps,
@@ -255,6 +241,12 @@ export {
   type LightboxItem,
 } from "./components/Lightbox";
 export { Tooltip, type TooltipProps } from "./components/Tooltip";
+export {
+  TickStrip,
+  type Tick,
+  type TickState,
+  type TickStripProps,
+} from "./components/TickStrip";
 export { InfoHint, type InfoHintProps } from "./components/InfoHint";
 export {
   ExpandableText,
@@ -301,7 +293,6 @@ export {
   RevealPopover,
   type RevealPopoverProps,
 } from "./components/RevealPopover";
-export { ThemeToggle } from "./components/ThemeToggle";
 
 // state / utility
 export { LoadingText, type LoadingTextProps } from "./components/LoadingText";
@@ -347,10 +338,6 @@ export {
 } from "./components/ForbiddenView";
 export { ProgressBar, type ProgressBarProps } from "./components/ProgressBar";
 export {
-  ProgressRing,
-  type ProgressRingProps,
-} from "./components/ProgressRing";
-export {
   Reveal,
   type RevealProps,
   type RevealMotion,
@@ -363,6 +350,10 @@ export {
   type ResizeHandleProps,
   type ResizeOrientation,
 } from "./components/ResizeHandle";
-export { Marquee, type MarqueeProps } from "./components/Marquee";
-export { PageHeader, type PageHeaderProps } from "./components/PageHeader";
+export { Page } from "./components/Page";
+export {
+  HeaderReadouts,
+  type HeaderReadout,
+  type PageHeaderProps,
+} from "./components/PageHeader";
 export { NotConnectedOverlay } from "./components/NotConnectedOverlay";

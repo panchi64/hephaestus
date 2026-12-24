@@ -1,9 +1,5 @@
-/**
- * Every page of the real app, opened in a headless WebView while the backend refuses every
- * read: each must show its reason and Retry, fit three widths and raise no Solid diagnostic.
- * Pages come from the route table and settings sections; `test/knownFailures.ts` lists what
- * doesn't pass yet.
- */
+/** Every page in a headless WebView with all reads refused: each shows its reason and Retry, fits
+ *  three widths, raises no Solid diagnostic. `test/knownFailures.ts` lists what doesn't pass yet. */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { setPluginSwitches } from "~/lib/stores/builtinPlugins";
 import { BUILTIN_PLUGINS } from "~/plugins/registry";
@@ -15,6 +11,7 @@ import {
   READS_NOTHING,
 } from "../../test/knownFailures";
 import {
+  brokenConsole,
   brokenLayout,
   failedReads,
   inPage,
@@ -174,6 +171,7 @@ test("every page opens, reports a failed read and fits the window", async () => 
         await holdStill(page, at);
       }
       await note(page, () => inPage(view, brokenLayout, page.region), at);
+      await note(page, () => inPage(view, brokenConsole, page.region), at);
     }
     const reported = await view.evaluate<{ code: string; stack: string }[]>(
       "globalThis.__SOLID_DIAGNOSTIC_STACKS__",

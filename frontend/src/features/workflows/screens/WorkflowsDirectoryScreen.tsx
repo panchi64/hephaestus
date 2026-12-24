@@ -5,7 +5,6 @@ import {
   DirectoryScreen,
   Icon,
   InfoHint,
-  InstrumentBand,
   ListRow,
   Menu,
   Row,
@@ -14,10 +13,10 @@ import {
 } from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
 import { relativeTime } from "~/lib/format";
+import { createSettled } from "~/lib/settled";
 import { failureText } from "~/features/library/model";
 import { setWorkflowShownWithToast } from "../actions";
 import { deleteWorkflow, refreshWorkflows, useWorkflows } from "../data";
-import { workflowStatusFlag, workflowStatusLabel } from "../model";
 import { NewWorkflowDialog } from "../components/NewWorkflowDialog";
 
 export function WorkflowsDirectoryScreen(props: {
@@ -26,6 +25,7 @@ export function WorkflowsDirectoryScreen(props: {
   onOpen: (id: string) => void;
 }): JSX.Element {
   const workflows = useWorkflows();
+  const workflowsRead = createSettled(workflows);
   const [newOpen, setNewOpen] = createSignal(false);
 
   return (
@@ -33,6 +33,13 @@ export function WorkflowsDirectoryScreen(props: {
       header={
         <SettingsPageHeader
           section="workflows"
+          readouts={[
+            {
+              label: "Hidden",
+              value: (workflowsRead.value() ?? []).filter((w) => !w.enabled)
+                .length,
+            },
+          ]}
           actions={
             <Button
               variant="primary"
@@ -46,26 +53,10 @@ export function WorkflowsDirectoryScreen(props: {
       }
       items={workflows}
       onRetry={refreshWorkflows}
-      band={(items) => (
-        <InstrumentBand
-          items={[
-            { label: "Total", value: String(items().length) },
-            {
-              label: "In menu",
-              value: String(items().filter((w) => w.enabled).length),
-            },
-            {
-              label: "Hidden",
-              value: String(items().filter((w) => !w.enabled).length),
-              tone: "dim",
-            },
-          ]}
-        />
-      )}
       panelHeader={
         <div class="flex items-center justify-end gap-3 px-3 pt-3">
           <Row align="center" gap={1}>
-            <Text variant="micro" tone="dim">
+            <Text variant="caption" tone="dim">
               Who sees these
             </Text>
             <InfoHint label="Only you. A workflow is reached by typing its name in the composer. Unlike a skill, Talos is never shown the list and can't invoke one on its own." />
@@ -124,13 +115,13 @@ export function WorkflowsDirectoryScreen(props: {
           right={
             <span class="flex shrink-0 items-center gap-3">
               <Show when={workflow.description}>
-                <Text variant="micro" tone="dim">
+                <Text variant="caption" tone="dim">
                   {workflow.description}
                 </Text>
               </Show>
-              <StatusFlag status={workflowStatusFlag(workflow.enabled)}>
-                {workflowStatusLabel(workflow.enabled)}
-              </StatusFlag>
+              <Show when={!workflow.enabled}>
+                <StatusFlag>Hidden</StatusFlag>
+              </Show>
               <Text variant="micro" tone="dim">
                 {relativeTime(workflow.updatedAt)}
               </Text>

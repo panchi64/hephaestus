@@ -10,7 +10,7 @@ export function AutoReason(props: { reason: string | undefined }): JSX.Element {
   return (
     <Show when={props.reason}>
       {(reason) => (
-        <Text variant="micro" tone="dim" class="break-words">
+        <Text variant="caption" tone="dim" class="break-words">
           Auto asked because {reason()}.
         </Text>
       )}
@@ -18,11 +18,7 @@ export function AutoReason(props: { reason: string | undefined }): JSX.Element {
   );
 }
 
-/**
- * What makes this approval different from an ordinary one. The warn-accent `meta` label
- * is followed by a dim `micro` reason, since a bare word gives the operator nothing to act
- * on. Renders nothing when no caution is set.
- */
+/** Each caution carries a reason, since a bare word gives the operator nothing to act on. */
 export function ApprovalCautions(props: { cautions: Cautions }): JSX.Element {
   const lines = () => cautionLines(props.cautions);
   return (
@@ -33,7 +29,7 @@ export function ApprovalCautions(props: { cautions: Cautions }): JSX.Element {
             <Text variant="meta" tone="warn" class="shrink-0">
               {line.label}
             </Text>
-            <Text variant="micro" tone="dim" class="min-w-0 break-words">
+            <Text variant="caption" tone="dim" class="min-w-0 break-words">
               {line.reason}
             </Text>
           </Row>

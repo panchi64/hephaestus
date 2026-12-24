@@ -1,11 +1,10 @@
-import { createSignal, Show } from "solid-js";
+import { createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   Button,
   errorText,
   Input,
-  Row,
-  Stack,
+  SettingRow,
   Text,
   toast,
   useUnsavedGuard,
@@ -13,38 +12,19 @@ import {
 import { createDraft } from "~/lib/createDraft";
 import { wholeNumber } from "../model";
 
-/** One preference's title and its explanation — the shape every block in a settings
- *  panel opens with. */
-export function SettingHeader(props: {
-  title: string;
-  children: JSX.Element;
-}): JSX.Element {
-  return (
-    <Stack gap={1}>
-      <Text variant="label" tone="default">
-        {props.title}
-      </Text>
-      <Text variant="caption" tone="dim">
-        {props.children}
-      </Text>
-    </Stack>
-  );
-}
-
 /** A whole-number preference with its own Save, enabled once the field differs from
  *  what is stored. Leaving with a typed value asks first. */
 export function NumberSetting(props: {
   title: string;
-  children: JSX.Element;
+  description: string;
+  hint?: string;
   /** What is stored now; null shows the placeholder. */
   stored: number | null;
   placeholder: string;
+  /** What the figure counts, after the field: `s`, `%`, `min`. */
+  unit?: string;
   min?: number;
   max?: number;
-  /** A caption above the field. */
-  label?: string;
-  /** A switch between the explanation and the field. */
-  toggle?: JSX.Element;
   disabled?: boolean;
   /** What the operator is told when the field holds no number in range. */
   invalid: string;
@@ -83,45 +63,37 @@ export function NumberSetting(props: {
     }
   };
   return (
-    <>
-      <SettingHeader title={props.title}>{props.children}</SettingHeader>
-      {props.toggle}
+    <SettingRow
+      label={props.title}
+      description={props.description}
+      hint={props.hint}
+    >
       <form
+        class="flex items-center gap-2"
         onSubmit={(e) => {
           e.preventDefault();
           void save();
         }}
       >
-        <Row gap={2} align="end">
-          <Stack gap={1}>
-            <Show when={props.label}>
-              <Text variant="label" tone="dim">
-                {props.label}
-              </Text>
-            </Show>
-            <div class="w-48">
-              <Input
-                type="number"
-                inputmode="numeric"
-                aria-label={props.label ?? props.title}
-                min={String(props.min ?? 1)}
-                max={props.max === undefined ? undefined : String(props.max)}
-                value={draft.value()}
-                onInput={(e) => draft.set(e.currentTarget.value)}
-                placeholder={props.placeholder}
-                disabled={props.disabled}
-              />
-            </div>
-          </Stack>
-          <Button
-            variant="primary"
-            type="submit"
-            disabled={!dirty() || saving()}
-          >
-            {saving() ? "Saving…" : "Save"}
-          </Button>
-        </Row>
+        <Input
+          type="number"
+          inputmode="numeric"
+          fieldClass="w-20"
+          aria-label={props.title}
+          min={String(props.min ?? 1)}
+          max={props.max === undefined ? undefined : String(props.max)}
+          value={draft.value()}
+          onInput={(e) => draft.set(e.currentTarget.value)}
+          placeholder={props.placeholder}
+          disabled={props.disabled}
+        />
+        <Text variant="micro" tone="dim" class="w-6">
+          {props.unit ?? ""}
+        </Text>
+        <Button type="submit" disabled={!dirty() || saving()}>
+          {saving() ? "Saving…" : "Save"}
+        </Button>
       </form>
-    </>
+    </SettingRow>
   );
 }

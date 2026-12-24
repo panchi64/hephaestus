@@ -7,6 +7,8 @@ import {
   cx,
   Icon,
   Tabs,
+  Text,
+  TickStrip,
   Tooltip,
   type MenuItem,
   type TabItem,
@@ -21,15 +23,11 @@ export const surfacePanelId = (id: SurfaceId): string => `viewport-${id}`;
 /** What a labelled tab needs on average, and what the strip's own controls take. */
 const LABELLED_TAB = 104;
 const CONTROLS = 80;
+/** What a full strip of marks takes beyond the figure it replaces. */
+const MARKS = 60;
 
-/**
- * The side panel's views, named. A tab carries its view's figure and a square when
- * something in it waits on the operator, so the strip answers "what is here, and what
- * wants me" without opening anything.
- *
- * Where the labels don't fit, the unselected tabs keep their glyph and figure and name
- * themselves on hover; the strip never wraps or drops a tab.
- */
+/** Where labels don't fit, unselected tabs keep glyph and figure and name themselves on hover.
+ *  The strip never wraps or drops a tab. */
 export function ViewportTabs(props: { viewport: ChatViewport }): JSX.Element {
   const vp = () => props.viewport;
   let strip: HTMLDivElement | undefined;
@@ -42,9 +40,11 @@ export function ViewportTabs(props: { viewport: ChatViewport }): JSX.Element {
     observer.observe(strip);
     return () => observer.disconnect();
   });
-  const labelled = createMemo(
-    () => width() >= vp().tabs().length * LABELLED_TAB + CONTROLS,
+  const spare = createMemo(
+    () => width() - vp().tabs().length * LABELLED_TAB - CONTROLS,
   );
+  const labelled = createMemo(() => spare() >= 0);
+  const roomForMarks = createMemo(() => spare() >= MARKS);
   const selected = (): SurfaceId | null => vp().visible()?.tab ?? null;
 
   const items = createMemo<TabItem[]>(() =>
@@ -57,6 +57,7 @@ export function ViewportTabs(props: { viewport: ChatViewport }): JSX.Element {
             id={id}
             viewport={props.viewport}
             named={labelled() || selected() === id}
+            marked={roomForMarks()}
           />
         ),
         name: accessibleName(vp(), id),
@@ -92,7 +93,12 @@ export function ViewportTabs(props: { viewport: ChatViewport }): JSX.Element {
   ];
 
   return (
-    <div ref={strip} class="shrink-0 border-b border-line">
+    // Less the 6px the panel's frame sits in from the window, so its rule meets the title's.
+    <div
+      ref={strip}
+      data-strip=""
+      class="flex h-[calc(var(--strip-h)-6px)] shrink-0 flex-col justify-center border-b border-line-strong"
+    >
       <ContextMenu
         api={menu}
         items={() => {
@@ -103,7 +109,7 @@ export function ViewportTabs(props: { viewport: ChatViewport }): JSX.Element {
       <Tabs
         dense
         aria-label="Side panel views"
-        class="px-2 py-1.5"
+        class="px-2"
         items={items()}
         value={selected() ?? ""}
         onChange={(value) => {
@@ -160,6 +166,8 @@ function TabLabel(props: {
   id: SurfaceId;
   viewport: ChatViewport;
   named: boolean;
+  /** There is room for one mark per item in place of the figure. */
+  marked: boolean;
 }): JSX.Element {
   const spec = () => surfaceSpec(props.id);
   const count = createMemo(() => SURFACE_COUNT[props.id](props.viewport));
@@ -169,14 +177,26 @@ function TabLabel(props: {
       <Show when={props.named}>{spec().label}</Show>
       <Show when={count()}>
         {(figure) => (
-          <span
-            class={cx(
-              "font-mono text-micro tabular-nums",
-              figure().failed ? "text-alert" : "text-dim",
-            )}
+          <Show
+            when={props.marked ? figure().ticks : undefined}
+            fallback={
+              <Text
+                variant="micro"
+                tone={figure().failed ? "alert" : "dim"}
+                class="tabular-nums"
+              >
+                {figure().text}
+              </Text>
+            }
           >
-            {figure().text}
-          </span>
+            {(ticks) => (
+              <TickStrip
+                shape="square"
+                ticks={ticks()}
+                aria-label={figure().spoken}
+              />
+            )}
+          </Show>
         )}
       </Show>
       <Show

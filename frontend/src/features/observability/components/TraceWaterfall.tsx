@@ -100,11 +100,7 @@ export function TraceWaterfall(props: {
                   class="flex min-w-0 items-center gap-1.5"
                   style={{ "padding-left": `${row.depth * 12}px` }}
                 >
-                  <Text
-                    variant="micro"
-                    tone="dim"
-                    class="w-8 shrink-0 uppercase"
-                  >
+                  <Text variant="meta" tone="dim" class="w-8 shrink-0">
                     {row.span.kind}
                   </Text>
                   <Text

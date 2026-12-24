@@ -1,6 +1,6 @@
 import { For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { ConsoleGroup, Stack, Text } from "~/ui";
+import { Panel, Stack, Text } from "~/ui";
 import type { RewindRow } from "../rewindRestore";
 
 /** Files about to be put back, as the body of a confirmation dialog: the files in a ruled
@@ -19,7 +19,7 @@ export function RewindRestoreBody(props: {
           Files changed since the last check. This is the current list.
         </Text>
       </Show>
-      <ConsoleGroup label="Files" right={<Count n={props.rows.length} />} flush>
+      <Panel dense flush label="Files" meta={<Count n={props.rows.length} />}>
         <ul class="max-h-64 divide-y divide-line overflow-y-auto">
           <For each={props.rows}>
             {(row) => (
@@ -38,7 +38,7 @@ export function RewindRestoreBody(props: {
                   </Text>
                 </div>
                 <Show when={row.mark.note}>
-                  <Text variant="micro" tone="dim" class="break-words">
+                  <Text variant="caption" tone="dim" class="break-words">
                     {row.mark.note}
                   </Text>
                 </Show>
@@ -46,7 +46,7 @@ export function RewindRestoreBody(props: {
             )}
           </For>
         </ul>
-      </ConsoleGroup>
+      </Panel>
       <Text variant="caption" tone="dim">
         {props.note}
       </Text>

@@ -1,9 +1,5 @@
-/* ==========================================================================
-   MACHINE-REGISTER ANIMATIONS. All hard-stepped — these belong to the mono
-   voice and must not be eased (§8).
-   ========================================================================== */
+/* Machine-register animations are hard-stepped and never eased (§8). */
 
-/* Terminal cursor blink. */
 @keyframes heph-blink {
   0%,
   49% {
@@ -18,8 +14,7 @@
   animation: heph-blink 1s steps(1, end) infinite;
 }
 
-/* Search "found-it" flash on the located nav row when a query resolves to a
-   single match. Hard-stepped brightness, not a decorative fade. */
+/* Flashes the nav row a search resolves to. */
 @keyframes heph-flash {
   0%,
   100% {
@@ -33,8 +28,7 @@
   animation: heph-flash 0.5s steps(1, end) 6;
 }
 
-/* Live-activity pulse — a stepped blink on a state dot while a stream is in
-   flight. Functional (signals "live"), hard-stepped like the caret. */
+/* A state mark's "live" pulse. */
 @keyframes heph-pulse {
   0%,
   49% {
@@ -47,22 +41,4 @@
 }
 .heph-pulse {
   animation: heph-pulse 1s steps(1, end) infinite;
-}
-
-/* Marquee — a FUNCTIONAL reveal of clipped content (e.g. a long status message
-   in a dense row), not decoration. It ping-pongs the overflow distance set in
-   --mq-shift, pausing at each end. Only applied when the content actually
-   overflows; reduced-motion users get a static clip. */
-@keyframes heph-marquee {
-  0%,
-  8% {
-    transform: translateX(0);
-  }
-  50% {
-    transform: translateX(var(--mq-shift, 0));
-  }
-  92%,
-  100% {
-    transform: translateX(0);
-  }
 }

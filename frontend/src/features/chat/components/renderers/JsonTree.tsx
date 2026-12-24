@@ -1,7 +1,4 @@
-/** Renders a JSON artifact as a collapsible tree: objects/arrays expand/collapse
- *  (default open to depth 2), long arrays cap their initial render at 100 items
- *  with a mechanical "show more" row, and a parse failure falls back to the raw
- *  text. Presentation-only — the blob's bytes are parsed here, nothing else. */
+/** A JSON artifact as a collapsible tree; a parse failure falls back to the raw text. */
 
 import { createMemo, createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
@@ -23,9 +20,7 @@ function isContainer(
   return v !== null && typeof v === "object";
 }
 
-/** A primitive value colored by kind, monochrome-plus-dim (no accent colors —
- *  those are reserved for diffs): strings/numbers read at default brightness,
- *  `null`/booleans read dim. */
+/** No accent colors: those are reserved for diffs. */
 function PrimitiveValue(props: {
   value: string | number | boolean | null;
 }): JSX.Element {
@@ -48,10 +43,6 @@ function PrimitiveValue(props: {
   );
 }
 
-/** One tree node — a leaf (primitive) or a container (object/array) with its
- *  own expand/collapse + "show more" state. Every node is its own component
- *  instance keyed by its position in the (immutable, post-parse) tree, so
- *  state never leaks across values. */
 function JsonNode(props: NodeProps): JSX.Element {
   return (
     <Show when={isContainer(props.value)} fallback={<JsonLeaf {...props} />}>
@@ -220,7 +211,7 @@ function JsonView(props: RendererProps & { text: string }): JSX.Element {
         when={parsed().ok}
         fallback={
           <>
-            <Text variant="micro" tone="warn">
+            <Text variant="caption" tone="warn">
               Invalid JSON — showing raw text
             </Text>
             <pre

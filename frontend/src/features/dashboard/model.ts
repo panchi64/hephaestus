@@ -3,12 +3,6 @@
 import type { ChatActivity } from "~/lib/runState";
 import type { ActionTone } from "~/ui";
 
-/** A single labelled telemetry cell in the system strip. */
-export interface SystemStat {
-  label: string;
-  value: string;
-}
-
 /** A capability's health. The backend owns the policy and the remediation target; the
  *  frontend only renders it. */
 export interface CapabilityHealth {
@@ -27,9 +21,6 @@ export interface CapabilityHealth {
 /** The `GET /overview` aggregate. */
 export interface Overview {
   version: string;
-  endpointCount: number;
-  conversationCount: number;
-  memoryCount: number;
   capabilities: CapabilityHealth[];
 }
 

@@ -1,12 +1,18 @@
 # Hephaestus Design System — **Instrument**
 
-*A quiet, high-precision interface language: Swiss neo-grotesque structure, pure-neutral surfaces, and a monospaced second voice reserved for the machine.*
+*A computer terminal an engineer works at on a space station: mono controls and readouts on ruled, square panels, pure-neutral surfaces, and Helvetica for whatever there is to read.*
 
-**Version 1.2** · Status: Foundation spec · Supersedes *Terminal-HUD 0.1*
+**Version 1.4** · Status: Foundation spec · Supersedes *Terminal-HUD 0.1*
+
+**The test for every element: would it be on that console because it does a job?** A panel legend, a status lamp, a live figure, a ruled panel and a hard-cut change of state all do. A repeated heading, a decorative serial number, a count of zero, a scanline and a glow don't.
 
 *1.1 adds the mission-control register: a console group, a caution & warning grid, a mission clock, the `plate` type step, and §11.1's ambient field — a dithered planet behind every page.*
 
 *1.2 settles the chat surfaces on that register — **the square console**: ruled frames, bare contents, mono plates, square corners, no resting shadow. A soft-card register (rounded fills, sans labels, soft elevation) was weighed against it and rejected. It adds the **action tier** (§10.18), the one loud frame for anything the run is waiting on the operator for, and removes the LED edge light, the composer's ambient bloom and the ⌘K palette.*
+
+*1.3 names the console and gives it the whole mono voice: controls, titles and field labels join the machine's values, and sans is for reading (§2). Every column starts with one 48px strip (§10.3), panels are banded (§10.2), settings share one row (§10.2b), and the station bar (§10.13b) runs across the foot of the window. The planet keeps to quiet screens (§11.1). It retires the tile, the console group as a separate component, the page IDs, and stats strips outside Health.*
+
+*1.4 adds the signals (§10.21): a diff bar, a tick strip, a braille pattern for each kind of work and a braille progress bar, where a small graphic says what a number or a sentence did.*
 
 ---
 
@@ -26,11 +32,11 @@ Instrument keeps the skeleton and changes the voice:
 
 | | Terminal-HUD 0.1 | Instrument 1.0 |
 |---|---|---|
-| Type | Mono everywhere | **Sans for the interface, mono for the machine** (§2) |
-| Labels | `UPPERCASE` + tracking, always | Sentence case; uppercase mono reserved for telemetry |
+| Type | Mono everywhere | **Mono for the console, sans for reading** (§2) |
+| Labels | `UPPERCASE` + tracking, always | Sentence case; uppercase for titles, legends and states |
 | Color | Green-tinted near-blacks, off-whites | **Pure `#000` / pure `#FFF`**, true neutral grays |
 | Accent | Phosphor green, both modes | Green in Ink, **instrument blue in Paper** — and rationed harder |
-| Elevation | Forbidden (no shadows) | **Subtle shadow**, plus an accent shadow for primary focus |
+| Elevation | Forbidden (no shadows) | **Shadow only on what floats** (§6) |
 | Corners | Square, always | **Square, everywhere** (1.2 console register; the 3px/6px radii of 1.0 are retired) |
 | Borders | "Free ink" — everywhere | **The exception** (§7); space and surface value separate first |
 | Motion | Hard-cut steps only | **Two registers** — eased for the interface, instant for the machine (§8) |
@@ -42,11 +48,11 @@ What deliberately survived, because it was the good part: the 4px grid, the hair
 ## 1. Design principles
 
 1. **Volume is hierarchy.** The old system's failure was that everything was equally loud. Most of the interface should sit at a *low* volume — recessive, neutral, unhurried — so the one thing that matters can be the only thing that is bright, elevated, or colored. If two things on a screen are both shouting, one of them is wrong.
-2. **Two voices, never blurred.** The interface speaks in sans. The machine speaks in mono. This is a semantic distinction, not a decorative one (§2).
+2. **Two voices, never blurred.** The console is mono; what there is to read is sans. This is a semantic distinction, not a decorative one (§2).
 3. **Precision without density theater.** Numbers align, fields don't reflow, state is always visible rather than implied. But density is no longer a goal in itself — whitespace is a legitimate tool, and an empty region is not wasted ink.
 4. **Semantic color only.** The resting palette is pure neutral. Color appears to *mean* something — nominal, warning, alert, info, queued — or to mark the single element holding primary focus. A screen with nothing happening is grayscale.
 5. **Systematic, not bespoke.** Spacing, naming, iconography, and microcopy follow consistent rules, so a screen the operator has never seen still reads as familiar.
-6. **Not a generic AI app.** The signature devices — the hairline grid, registration marks, diegetic telemetry, the mono/sans split, hard-cut machine motion — are what keep this from resolving into another rounded-card chat interface. Restraint is the goal; anonymity is not.
+6. **Flight hardware, not science fiction.** The identity comes from things that work: banded panels, square lamps, one ruled line across the top, a station bar, mono controls, hard-cut machine motion. Every one passes the job test at the head of this document. No scanlines, no glow, no invented telemetry.
 
 ---
 
@@ -54,37 +60,37 @@ What deliberately survived, because it was the good part: the 4px grid, the hair
 
 **This is the central idea of the system.** Everything else is in service of it.
 
-### Sans — the interface speaking to the operator
+### Mono — the console
 
-`Helvetica Neue`. Everything the *product* says: page titles, field labels, body copy, button text, menu items, prose, empty states, explanations, errors written for a human.
+`JetBrains Mono`. What is engraved on the console, and what it reports: page and dialog titles, navigation, buttons, tabs, menus, field labels, setting names, panel legends, states, figures, times, model names, file paths, code.
 
-Sans is what the operator's attention lands on. It is calm, sentence-cased, generously spaced, and it animates smoothly (§8).
+Mono is set at 11–13px, always tabular, and it **never animates smoothly** (§8): a console changes in hard cuts. Capitals are for titles, legends and states; controls and labels are in sentence case.
 
-### Mono — the machine showing its work
+### Sans — what there is to read
 
-`JetBrains Mono`. Everything the *system* emits: identifiers, hashes, timestamps, durations, token counts, model names, file paths, shell output, code, diffs, coordinates, run states, latency figures, version strings.
+`Helvetica Neue`. Sentences, and anything a person or a model wrote: descriptions, help, errors, empty-state explanations, Talos's answers, the home greeting, message text, an event's title, an email's sender, a thread's name in the rail.
 
-Mono is deliberately **used sparingly and sized down**. It is ambient — the texture of a machine calculating in the background, not something to read first. It is often dim, often uppercase, always tabular, and it **never animates smoothly** (§8): mono state changes are instantaneous, because a computer does not ease.
+Sans is calm, sentence-cased and generously spaced, and it animates smoothly (§8).
 
 ### The test
 
-> Would a person have written this sentence, or did a process emit this value?
+> Is it read, or is it operated and scanned?
 
-Person → sans. Process → mono. A model *name* (`qwen3-30b-a3b`) is emitted by a process: mono. The word "Model" labelling it is the interface talking: sans.
+Read → sans. Operated or scanned → mono. "Compact at" names a control: mono. "How full the context gets before that happens" is a sentence: sans.
 
-When genuinely ambiguous, choose sans — the failure mode of too much mono is the cluttered terminal look this system exists to leave behind.
+A thread's name is content, so the rail sets it in sans. At the head of the open thread it is the page's title, and takes the title's mono capitals like every other page.
 
 ```
 ┌──────────────────────────────────────────┐
-│  Active model                     ← sans │
-│  Qwen3 30B A3B                    ← sans │
-│  QWEN3-30B-A3B-Q4 · 18.2 GB       ← mono │
-│                                          │
-│  Context used                     ← sans │
-│  48%                              ← sans │
-│  63,104 / 131,072 TOK             ← mono │
+│  CONTEXT                          ← mono │
+├──────────────────────────────────────────┤
+│  Compact at              [ 80 ] %  Save  │  ← mono
+│  How full the context gets        ← sans │
+│  before that happens.                    │
 └──────────────────────────────────────────┘
 ```
+
+*Checks: `tooling/lint/voice.ts` rejects a sentence in a mono `Text`; `bans.ts` rejects type classes set by hand outside `ui/`.*
 
 ---
 
@@ -112,9 +118,7 @@ Flush is the absence of spacing and needs no token. (`space-0` and `space-12` we
 
 Instrument runs at **one step less dense** than Terminal-HUD. Where the old system reached for `space-1`/`space-2` inside a panel, reach for `space-2`/`space-3`. Where a page used `space-4` between sections, use `space-6`.
 
-The exception is **tabular data** — tables, instrument bands, log output, list rows. Density is a virtue there because scanning many rows is the task. Keep those at `space-1`/`space-2` vertical.
-
-**Console groups (§10.14) and ledgers like the launchpad's activity list join that exception**, for the same reason and not for a new one: their contents are ruled rows read by scanning, so the rule that governs a table governs them. What the exception does *not* license is a console group wrapped around prose, a form, or a stack of cards — those are read one at a time, and the frame would just be a box drawn around ordinary content at the wrong density.
+The exception is **tabular data** — tables, log output, list rows, `dense` panels (§10.14) and ledgers like the launchpad's activity list. Density is a virtue there because scanning many rows is the task. Keep those at `space-1`/`space-2` vertical. Prose, a form or a stack of cards is read one at a time and doesn't take it.
 
 ### Margins & gutters
 
@@ -155,16 +159,18 @@ looked at*, so they differ in scale.
 
 | Token | Size/LH | Family | Weight | Case | Use |
 |---|---|---|---|---|---|
-| `micro` | 10 / 14 | Mono | 400 | as-is | Ambient telemetry, precision coordinates. Emitted values only |
-| `caption` | 11 / 16 | Sans | 400 | Sentence | A sentence a person wrote, at fine-print size: hints, help text, an empty state's explanation, a form error |
-| `plate` | 10 / 14 | Mono | 500 | UPPER, +0.16em | **Engraved panel label.** Names a region: a console group's header, a ledger's legend |
-| `meta` | 11 / 16 | Mono | 500 | UPPER, +0.08em | Machine labels & state: `RUN-0341`, `LIVE`, `QUEUED` |
-| `label` | 12 / 16 | Sans | 500 | Sentence | Field labels, column headers, section eyebrows |
+| `title` | 16 / 24 | Mono | 700 | UPPER, +0.08em | The one title of a page, an open thread, a dialog or a drawer |
+| `label` | 12 / 16 | Mono | 500 | Sentence | Controls, field labels, setting names, column heads, header values |
+| `micro` | 11 / 16 | Mono | 400 | as-is | Machine values: times, counts, paths, model names |
+| `plate` | 10 / 14 | Mono | 500 | UPPER, +0.16em | **Engraved legend.** Names a region: a panel's band, a ledger, a header readout |
+| `meta` | 11 / 16 | Mono | 500 | UPPER, +0.08em | A state: `RUNNING`, `DRAFT`, `NOMINAL` |
+| `caption` | 11 / 16 | Sans | 400 | Sentence | A sentence at fine-print size: hints, descriptions, an empty state's explanation, a form error |
+| `name` | 12 / 16 | Sans | 500 | as-is | What a person or a model called something: a sender, an event, a memory |
 | `code` | 12 / 16 | Mono | 400 | as-is | Code, diffs, patches inside chrome |
 | `body` | 13 / 20 | Sans | 400 | Sentence | Default interface text |
 | `readout` | 20 / 28 | Sans | 500 | Sentence | Primary values, panel figures |
 | `readout-lg` | 32 / 40 | Sans | 500 | Sentence | Hero value — one per screen, tabular figures |
-| `display` | 40 / 44 | Sans | 600 | Sentence | Page/section titles, −0.02em tracking |
+| `display` | 40 / 44 | Sans | 600 | Sentence | The wordmark on sign-in and the splash, −0.02em tracking |
 
 #### Reading scale (`.heph-prose` only)
 
@@ -235,9 +241,9 @@ reading register costs the ambiance nothing.
 
 ### Rules
 
-- **Labels are sentence case.** "Context used", not "CONTEXT USED". Uppercase is now a *signal* (it means "machine"), and a signal used everywhere signals nothing.
-- **Uppercase belongs to `meta`, `micro` and `plate` only**, always in mono, usually dimmed.
-- **`plate` names a region; `meta` reports a state.** That is the whole distinction, and it is the §2 test applied one level down — both are the machine talking, but one is the legend engraved on a panel and the other is the value the panel is currently showing. They are deliberately one step apart in size and twice apart in tracking (+0.16em against +0.08em), because a legend that measures the same as its own readout stops reading as a legend. A third uppercase-mono step is only worth its keep while that holds: if `plate` ever starts appearing where a value should be, delete it and use `meta`.
+- **Controls and labels are sentence case.** "Compact at", not "COMPACT AT".
+- **Capitals belong to `title`, `plate` and `meta` only**, and the variant sets them. Write the text in sentence case.
+- **`plate` names a region; `meta` reports a state.** One is the legend engraved on a panel, the other the value the panel is currently showing. They are deliberately one step apart in size and twice apart in tracking (+0.16em against +0.08em), because a legend that measures the same as its own readout stops reading as a legend. A third uppercase-mono step is only worth its keep while that holds: if `plate` ever starts appearing where a value should be, delete it and use `meta`.
 - **Display type takes negative tracking** (−0.02em), as do prose `h1`/`h2`. Helvetica at those sizes set at 0 looks loose; this is the single most recognizable Swiss-modernist tell.
 - **Tabular figures for anything that changes or aligns.** Set globally; never turn it off in a table or a counter.
 - **Left-align, ragged right.** No justification. Centering only for an isolated hero readout.
@@ -302,7 +308,7 @@ The base is pure neutral. Both modes are built on true black and true white — 
 >
 > Paper's blue was `#0077B6` (cerulean, 4.9:1). It moved to `#0B3D91` — the darker, less saturated blue of a printed standards manual, which reads as ink on a plate rather than as a web link, and clears the §12 floor twice over at 10.0:1. **Only the signature moved.** `accent-alert` stays `#C0342B`: the brighter red of the same lineage (`#FC3D21`) measures 3.6:1 on white and fails §12 outright, and a semantic token is not worth re-pointing for a hue that cannot be read.
 
-> **These five hexes are defaults, not constants.** The operator can set any of them, per theme, from Settings → Appearance (`ui/theme/accent-overrides.ts`, which overrides the raw `--accent*` custom properties through one scoped stylesheet — so every utility, `shadow-accent`, and the action tier's band and tint follow without knowing the feature exists).
+> **These five hexes are defaults, not constants.** The operator can set any of them, per theme, from Settings → Appearance (`ui/theme/accent-overrides.ts`, which overrides the raw `--accent*` custom properties through one scoped stylesheet — so every utility and the action tier's band and tint follow without knowing the feature exists).
 >
 > **What that does and does not relax.** The *set* of accents is closed and the meaning of each is fixed — rules 1–5 below are untouched, because they govern the token, not the hue. An operator choosing a different red for `accent-alert` has restyled "error"; they have not made `accent-alert` available for decoration.
 >
@@ -314,7 +320,7 @@ The base is pure neutral. Both modes are built on true black and true white — 
 2. **One meaning per accent, system-wide.** `accent-warn` is never a brand color, a chart series, or a highlight.
 3. **Brightness separates active from inactive**, not hue (`text-bright` vs `text` vs `text-dim`).
 4. **At most two accents visible in a region.** Three reads as decoration.
-5. **`accent` marks primary focus, and there is at most one per screen** — the primary action, the live run, the awaiting-approval card. It is the only place an accent-tinted shadow is permitted (§6).
+5. **`accent` marks primary focus, and there is at most one per screen** — the primary action, the live run, the awaiting-approval card. It is never a glow (§6).
 6. **A count is never coloured unless it counts faults.** "6 published" and "4 embedded" are bright, not green; "2 alerts" is red only while it is above zero. An accent is not a palette either: a calendar tells its calendars apart by a mark's shape, not by borrowing `nominal` or `info`.
 
 ---
@@ -323,7 +329,7 @@ The base is pure neutral. Both modes are built on true black and true white — 
 
 Terminal-HUD banned shadows outright. Instrument uses them, sparingly, and for one purpose: **saying what is on top.** Never for mood, never for a card that is merely present.
 
-**Shadows are for things that float over content** — menus, popovers, tooltips, toasts, modals, drawers. Nothing that sits in the flow of a page carries one: not the composer, not a transcript row, not the action tier (§10.18). The composer is separated from the transcript by its opaque `surface` fill and its `line-strong` frame, and the transcript fades out above it (§10.17). `Panel` and `Tile` carry no resting shadow either: they are a `surface` fill inside a 1px `line` rule, and a state recolours the rule (`active` → `info`, `alert` → `alert`) rather than glowing.
+**Shadows are for things that float over content** — menus, popovers, tooltips, toasts, modals, drawers. Nothing that sits in the flow of a page carries one: not the composer, not a transcript row, not the action tier (§10.18). The composer is separated from the transcript by its opaque `surface` fill and its `line-strong` frame, and the transcript fades out above it (§10.17). `Panel` carries none either: it is a `surface` fill inside a 1px `line` rule, and a state recolours the rule (`active` → `info`, `alert` → `alert`) rather than glowing.
 
 The two modes model elevation differently, because they physically must:
 
@@ -332,15 +338,13 @@ The two modes model elevation differently, because they physically must:
 
 | Token | Ink | Paper | Use |
 |---|---|---|---|
-| `shadow-1` | `0 0 0 1px white@5%, 0 1px 2px rgba(0,0,0,.60)` | `0 0 0 1px black@7%, 0 1px 2px rgba(0,0,0,.05), 0 1px 1px rgba(0,0,0,.04)` | Small floating things: popovers, tooltips, toasts. (Still the resting elevation of `Panel`/`Tile` on document pages.) |
+| `shadow-1` | `0 0 0 1px white@5%, 0 1px 2px rgba(0,0,0,.60)` | `0 0 0 1px black@7%, 0 1px 2px rgba(0,0,0,.05), 0 1px 1px rgba(0,0,0,.04)` | Small floating things: popovers, tooltips, toasts |
 | `shadow-2` | `0 0 0 1px white@7%, 0 8px 32px rgba(0,0,0,.80)` | `0 0 0 1px black@8%, 0 12px 32px -8px rgba(0,0,0,.16), 0 2px 6px rgba(0,0,0,.06)` | Overlays: modals, drawers, menus, lightbox |
 | `shadow-focus` | soft white halo, `0 0 8px 1px @22%` + `0 0 22px 5px @11%` | same shape, dark | **Keyboard focus.** A halo, never an outline |
-| `shadow-accent` | `0 2px 12px -2px accent@55%, 0 10px 36px -10px accent@38%` | same formula | Semantic emphasis on a panel: a live run, a blocking approval |
-| `shadow-alert` | same shape, `accent-alert` | same formula | A panel whose state is genuinely wrong |
 
 ### No zero-blur layers, anywhere
 
-**A shadow layer with no blur is a border.** `0 0 0 1px <color>` does not read as light coming off an element; it reads as an outline drawn around it, and against smoothed corners it reads as a cutout. Every attention shadow in this system — `shadow-focus`, `shadow-accent`, `shadow-alert` — is built from blurred layers only.
+**A shadow layer with no blur is a border.** `0 0 0 1px <color>` does not read as light coming off an element; it reads as an outline drawn around it. `shadow-focus`, the one attention shadow, is built from blurred layers only.
 
 The single exception is the **1px hairline ring** carried inside `shadow-1`/`shadow-2` at 5–8% opacity. That is not an attention signal; it is the surface's edge definition, folded into the shadow so it costs no layout (§7). In Paper it is load-bearing: a white card on a white page has no other edge.
 
@@ -356,9 +360,8 @@ Hierarchy comes from brightness, and hue is reserved for meaning (§1.3, §5). T
 
 1. **Keyboard focus is a neutral halo, never an outline** — and **text-entry fields get nothing at all.** `input` and `textarea` announce focus with a blinking caret, an unambiguous native indicator no other control has; a shadow on top of it is decoration around the thing the operator is already looking at. Everything else (button, link, select, summary, anything tabbable) keeps the halo, and it must stay *visible*: a focused button has no caret, and a keyboard user who cannot see where they are is the accessibility failure this rule exists to prevent. **The one exception is a row inside a ruled list** (the action tier's answer rows, its action cells): a halo there is clipped by the neighbouring rows, so they take a 2px outline in the frame's tone instead.
 2. **Shadows are for floating things only** — menus, popovers, tooltips, toasts, modals, drawers. Nothing in the flow takes one; the composer and the action tier included.
-3. **`shadow-accent` is for semantic state, not for attention.** It marks a panel that is genuinely *doing* something — a live run, an approval that is blocking. It is not the composer's and not the primary button's.
-4. **No shadow on a data grid.** Tables, instrument bands, and list rows sit flat. Shadows separate *layers*, and rows are not layers.
-5. **Shadows never replace a surface's hairline.** Every elevated surface keeps the ring folded into its shadow so it stays defined against any backdrop.
+3. **No shadow on a data grid.** Tables and list rows sit flat. Shadows separate *layers*, and rows are not layers.
+4. **Shadows never replace a surface's hairline.** Every elevated surface keeps the ring folded into its shadow so it stays defined against any backdrop.
 
 ---
 
@@ -378,22 +381,23 @@ The order of preference for separating two things:
 
 1. **Space.** If a gap says "these are different", that is the whole job. Most separation is this.
 2. **Surface value.** A panel one step lighter than the page is an object without being a box.
-3. **The shadow's own ring.** `shadow-1` and `shadow-2` carry a 1px hairline ring as part of the shadow, so an elevated surface stays defined without a border in layout — this is what lets panels, tiles, popovers, modals, and toasts drop their borders and still read as distinct.
+3. **The shadow's own ring.** `shadow-1` and `shadow-2` carry a 1px hairline ring as part of the shadow, so an elevated surface stays defined without a border in layout — this is what lets popovers, modals and toasts drop their borders and still read as distinct.
 4. **A real border — last.** Only where a line does work nothing else can.
 
 **A border is justified when:**
 
-- it is a cell edge in a **ruled data grid** — a table, an instrument band, a genuinely tabular list, where the rule aligns values across rows and is doing structural work;
+- it is a cell edge in a **ruled data grid** — a table, a bank of settings, a genuinely tabular list, where the rule aligns values across rows and is doing structural work;
 - it is a **control's own edge**, where the border *is* the affordance (a secondary button, a text field's resting state);
 - it is a **process timeline** rail, where an unbroken vertical line is the thing being communicated;
 - it is the **boundary between two tiled panes** — a splitter, or a strip stacked on the region below it. Panes fill one surface edge to edge, so there is no gap for space to work in, and anything inside a framed region is bare (§8), so there is no fill for surface value to work with. Both of the other devices are unavailable by construction, which is exactly the case this last resort is for. The splitter's own hairline is that line; it does not draw a second one;
-- it is a **console group** (§10.14) — a frame with a header band, holding flush ruled rows. This is the ruled-data-grid case with a lid on it: the rows inside already carry justified rules, and the frame closes them into one readout instead of leaving a grid floating on the page with nothing saying where it starts or what it is called. Space cannot do that job here, because the rows are flush by construction and a gap between them would destroy the alignment that makes them scannable; surface value cannot either, because the cells need to read as set *into* the panel rather than lifted off it.
+- it is a **panel** (§10.2): the frame, and the hairline under its band. The console is built of ruled panels, and the band is where each says what it is;
+- it is the **strip** at the head of every column (§10.3). Its rules meet as one line across the window.
 
-**A border is not justified** under a page title, under a tab strip, around every panel, under every list row, between a panel's header and its body, around a chip, or down the side of a nav rail. All of those were borders drawn where the eye had already found the break.
+**A border is not justified** around a panel inside a panel, under every list row, or around a chip. All of those were borders drawn where the eye had already found the break.
 
 - **Hairline (1px, `line`)** for the justified cases above.
 - **`line-strong`** marks an emphasized or hovered edge.
-- **2px emphasis borders are deprecated.** Selection is now `surface-raised` + `text-bright` + `shadow-focus`. A 2px border shifts layout by a pixel on state change and reads heavy against smoothed corners.
+- **There are no 2px borders.** One shifts layout by a pixel on a change of state. Selection is `surface-raised`, `text-bright` and the 2px inset edge above; `shadow-focus` is keyboard focus only.
 
 ---
 
@@ -500,7 +504,7 @@ behind it — an overlay over the transcript, a dialog over a working page.
 
 - Eased (human): the reveal above, hover and focus transitions, height on disclosure, ambient state colour (240ms).
 - **The trace-in** (`.heph-trace-*`) — a row arriving on a trunk. The construction reveal's sentence at the size of one line: the elbow hanging the row off its parent draws itself down and then across (overlapping, so it reads as one L), and the row resolves out of the ordinary blur-fade as the stroke reaches it. The stroke arrives **charged**: the elbow, its length of trunk and the socket's outline around the row's glyph land in the info tone and cool to their own colour over 240ms, and one band of light crosses the row's text from the socket outward — every segment clips the same band, so it reads as one sweep across the row, not one per segment. No phase runs past 240ms, the whole gesture is over by ~420ms, and nothing waits on it. The row's label speaks `meta` at the dim tone — it recedes under the header's reason, the line meant to be read first. The socket and the label are the whole work log's voice: open, the log is drawn as a schematic — one trunk down from the header's chevron, an elbow into each row's socket, a script's calls branching off the script's own socket, the chevron at the row's far end. The socket's **outline says what kind of thing the row is**: a square for a tool call (work, a building block), a diamond for context read into the model (an opened skill, a recalled memory, the plan read back), a circle for reasoning, and a square pointing right for a brief or message sent to a sub-agent — pointing left on the report that comes back. Every outline shares one centre and the glyph is 11px in all of them, so the glyphs stand in one column. A row the chassis put there rather than the model (injected context) hangs off a **dashed** elbow into a dashed outline, which is what tells the two apart now that no row has a card to refuse; and the running row's length of trunk and its elbow turn `info`. **It plays on arrival and nowhere else.** A row traces in when its id is new to the trunk: a work log's row that a streaming run just added, and an agent thread the latest read of the thread list put under its parent in the rail. A row that only moves — a settled call leaving the pinned run for the fold or the collapsed log's latest slot — is not an arrival and stays still, as does everything on a thread opening, a log folding open, or a list re-read that added nothing. Lighting a row that had merely moved is what put the glow on the previous call instead of the new one.
-- Stepped (machine): caret blink, the braille throbber (`⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`) as a "working now" indicator, the loading ellipsis (no dots to three, 400ms a step, read off the page clock so every label ticks on one beat and a pending button's dots carry into the splash; still in a hidden tab, a static `…` under reduced motion), live-state pulse, the action tier's waiting square (`steps(2)`, 1.2s; static under reduced motion, §10.18), value tick-over, **the reasoning wall** (§10.10).
+- Stepped (machine): caret blink, the work patterns (§10.21), the braille throbber (`⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`) as a "working now" indicator where one character fits, the loading ellipsis (no dots to three, 400ms a step, read off the page clock so every label ticks on one beat and a pending button's dots carry into the splash; still in a hidden tab, a static `…` under reduced motion), live-state pulse, the action tier's waiting square (`steps(2)`, 1.2s; static under reduced motion, §10.18), value tick-over, **the reasoning wall** (§10.10).
 
 The chat transcript is where the two registers are visible at once, and it is the reference implementation: the mono reasoning wall lands hard, the sans answer beneath it eases in token by token.
 
@@ -523,7 +527,7 @@ Bouncing, springs, overshoot, staggered cascades, eased *decorative* spinners, p
 
 ### Reduced motion
 
-`prefers-reduced-motion: reduce` collapses the human register to 0ms. The machine register is already 0ms, so it is unaffected — the throbber is the one exception and is retained as a functional live indicator.
+`prefers-reduced-motion: reduce` collapses the human register to 0ms. The machine register is already 0ms, so it is unaffected — the throbber is the one exception and is retained as a functional live indicator. A work pattern holds one of its frames, since its words already say that work is going on.
 
 ---
 
@@ -538,7 +542,7 @@ Bouncing, springs, overshoot, staggered cascades, eased *decorative* spinners, p
 - **Redraw a pair, or neither.** `upload`/`download` are read as mirrors of each other; changing one alone is how a set starts to drift.
 - No emoji, ever.
 - **Registration marks are retained** — corner `+` crosshairs, reticles — and they are one of the system's signatures. Use them at `text-dim` and at `micro` scale so they frame without competing.
-- **A registration mark must bracket an object, not the window.** They belong on `PageHeader`, framing the plate that holds the asset id, title, subtitle and status badge; on a hero card; on a lightbox. They do **not** go on the shell's content region — that put two crosses just above the page and two in the bottom corners of the screen, framing the viewport rather than anything in it, which is the one job a registration mark has. Whatever they bracket needs enough inset (~20px) that the marks never collide with the content.
+- **A registration mark must bracket an object, not the window.** They belong on home's plate, the sign-in and 404 plates, and framed overlays, and nowhere else: a page header is a ruled strip (§10.3), not a framed plate. Whatever they bracket needs enough inset (~20px) that the marks never collide with the content.
 - Icons inherit `currentColor` and follow the text tone they sit beside.
 
 ---
@@ -549,27 +553,17 @@ Anatomy plus tokens. These map directly onto `frontend/src/ui/`.
 
 ### 10.1 Field — label + value
 
-The atomic unit. A sans `label` (sentence case, `text-dim`) above or beside a `body`/`readout` value (`text-bright`). An optional `meta` line beneath carries the machine detail.
-
-```
-Active model                  ← label,   sans 12, dim
-Qwen3 30B A3B                 ← readout, sans 20, bright
-QWEN3-30B-A3B-Q4 · 18.2 GB    ← meta,    mono 11, dim, uppercase
-```
+The atomic unit. A `label` (`text-dim`) above or beside its value (`text-bright`). An optional `micro` line beneath carries the machine detail.
 
 ### 10.2 Panel
 
-`surface` fill, square, `space-4` padding, inside a 1px `line` rule. No shadow. Optional header: a `plate` left, meta/status right. A state recolours the rule (`active` info, `alert` alert). Selected state lifts to `surface-raised`.
+`surface` fill, square, inside a 1px `line` rule, no shadow. A named panel starts with its **band**: a 32px `surface-raised` strip over a hairline, holding the `plate` legend at the left and `meta` at the right (a count, a status flag, a small button). A panel with no name has no band. A state recolours the frame (`active` info, `alert` alert). The body is padded 12px; `flush` rows pay the same 12px themselves, so text lines up with the legend.
 
-`Composer` takes a `bare` prop too, but it means something narrower: **it drops the fill and keeps the frame.** For a composer sitting inside another surface (nested in a `Panel`, the approval dock), a fill on a fill is the box-in-a-box §7 exists to stop, and it reads as a grey slab. The `line-strong` frame is what still says "type here".
+**One band per box.** A panel never goes inside another panel. What would be the inner one is a row, a rule or a gap.
 
-A `bare` panel also keeps its **state** shadow (`active`/`alert`) while dropping the resting `shadow-1`. `shadow-1` exists to define a surface and there isn't one; a live or failing state is semantics, and a panel that drops its fill shouldn't go silent about being live.
+**A panel is a claim on attention.** Ambient regions, such as the launchpad's activity ledger, sit directly on the page with a legend and no frame.
 
-**`bare` drops the surface entirely** — no fill, no shadow, no ring, no card padding. The panel becomes its label and its content, sitting directly on the page.
-
-This is for regions that should read as *behind* the interface rather than as objects on it: the launchpad's activity ledger and its system footer. They are things the operator glances past on the way to the composer, and giving each one a card turned the launchpad into a wall of boxes competing with the single surface that matters. Structure still comes from the label and the spacing — it just stops being a container.
-
-The rule generalizes: **a card is a claim on attention.** Anything ambient — telemetry, recent items, background activity — should be bare, so the operator can look past it to what is live.
+`Composer`'s `bare` drops the fill and keeps the frame, for a composer inside another surface: a fill on a fill reads as a grey slab, and the `line-strong` frame still says "type here".
 
 **A region whose width the operator controls lays out by container query, not viewport breakpoint.** A resizable pane (the chat's side panel) can be 420px or 1200px on the same screen, so `sm:`/`md:` answer a question about the window that the content never asked. The pane is the container (`@container`, named where its header needs its own query); what sits in it responds with `@md:`/`@3xl:`. Viewport breakpoints stay for the page shell, whose width *is* the window's.
 
@@ -585,9 +579,25 @@ The rule generalizes: **a card is a claim on attention.** Anything ambient — t
 
 **The header has one panel button.** Beside it stand signals that open the tab they are about, each present only while it is true: `3 sub-agents`, `1 needs you`, `Plan to review`, `2 new`.
 
-### 10.3 Instrument band
+### 10.2b Settings rows
 
-Full-width strip of densely packed machine fields, hairline-separated, square, `space-2` padding, mono throughout. This is where density stays aggressive and where mono is at its densest — it is explicitly the machine's own readout.
+A settings pane is `SettingList`s of `SettingRow`s: a panel ruled like a bank of switches. A row has its name and one or two sentences at the left, its control at the right; the text gives way, never the control, which drops below the text only when there is no room beside it. A longer explanation goes behind the ⓘ beside the name. What differs from normal follows the name; a warning goes under the row.
+
+- A number saves with its own Save, in the default style, enabled once the field differs (`NumberSetting`).
+- A switch and the figure it governs are two rows, and the figure is off while the switch is.
+- A form that adds something sits in its own panel under the list it adds to.
+
+### 10.3 Strips and headers
+
+**Every column starts with one strip**, `--strip-h` (48px) tall with its rule included: the rail's name row, the page header, the open thread's title, the side panel's tabs, and in the settings dialog the search row and the section's title. Their rules meet as one line across the window. A strip carries `data-strip`. *Check: the page walk, at 900 and 1440px.*
+
+**The page header** (`Page`) is one line: the `title`, its **readouts**, then a state, with buttons at the right. No subtitle, serial number or marks. On a phone the title and buttons keep the first line and the readouts drop below it.
+
+**A readout** is a `plate` legend and a bright value: `UNREAD 6`. It is there because the page can't show it better below, so a total the list already shows isn't one. A zero is left out.
+
+**One primary button per view**, in the header where there is one, at the default size. An empty state names that button by its label and doesn't draw a second one. *Checks: `bans.ts` for a `size` on a header button; the page walk for two primaries.*
+
+**A stats strip** (`InstrumentBand`) is Health's alone. There the figures are the page's content.
 
 ### 10.4 Readout
 
@@ -595,19 +605,17 @@ The hero value: `readout-lg`, sans, `text-bright`, tabular, with a dim sans `lab
 
 ### 10.5 Status flag
 
-A small `meta` label — uppercase mono, no fill, no border. This is machine state, so it snaps between values with no transition.
+A square lamp and a `meta` word, no fill, no border. This is machine state, so it snaps between values with no transition. **Every state but idle lights its lamp**; idle has none.
 
-**The dot carries the hue; the label stays dim.** A status flag reports, it does not ask. A whole word in an accent colour reads as a demand for attention wherever it appears, and a screen with a dozen flags then makes a dozen demands — which is how an accent budget (§5.4) gets spent on nothing.
+**A row names only what differs from normal.** `DRAFT`, `HIDDEN` and `NOT EMBEDDED` are shown; `PUBLISHED`, `INDEXED` and `EMBEDDED` are not, since a word on every row says nothing about any of them.
+
+**The lamp carries the hue; the label stays dim.** A status flag reports, it does not ask. A whole word in an accent colour reads as a demand for attention wherever it appears, and a screen with a dozen flags then makes a dozen demands — which is how an accent budget (§5.4) gets spent on nothing.
 
 The exception is `warn` and `alert`, which keep the accent on the label too. Those are the two states that genuinely need to interrupt, and a failure the operator can miss is worse than one more colour on the page. That exception is what makes the rule worth having: when only real problems are coloured, a coloured word means something.
 
-### 10.6 Tile / nav card
-
-`surface`, square, a 1px `line` rule, a geometric glyph and a sans `label`. Hover is the `surface-raised` fill. Selected adds `text-bright` and the 2px inset edge.
-
 ### 10.7 List row
 
-Single line, square, hairline beneath, sans label left, mono meta right. Hover fills `surface-raised`. Disabled drops to `text-dim` with a lock glyph.
+Single line, square, label left (`label`, or `name` for what a person or a model wrote), mono meta right. Hover fills `surface-raised`. Disabled drops to `text-dim` with a lock glyph.
 
 #### Ledger row: the Agents roster
 
@@ -641,7 +649,7 @@ Changes are announced to a screen reader when an agent finishes, fails or needs 
 
 ### 10.8 Controls (button, input, select, chip, toggle)
 
-Square, hairline border, `space-2`/`space-3` padding, sans label. Focus is `shadow-focus`, always neutral. A **primary** button — one per view — is the sole carrier of `shadow-accent`.
+Square, hairline border, `space-2`/`space-3` padding, a mono `label` in sentence case. Focus is `shadow-focus`, always neutral. A **primary** button, one per view, is an inverted bright slab and nothing more.
 
 **On is luminance, not hue.** A checked toggle or checkbox is a `text-bright` edge and knob, the way a selected segmented cell is inverted. A switch reports a setting the operator chose, not a health state, so a page of enabled switches stays grayscale.
 
@@ -698,13 +706,15 @@ Below the answer, the **Sources row** lists the pages the turn's tools actually 
 - `Disconnected` in alert, ahead of the run states, since a detached run's clock would go on ticking over nothing;
 - `waiting for <endpoint> · #n` while the run queues for capacity, in the queue tone with a still square;
 - while a run streams, `Streaming · step n` (`Retrying` while a failed model request is sent again, `Compacting` for a compaction started by hand), in `info` with the square blinking;
-- the thread's name and then its live sub-agents, its last run's ending in that state's tone when it is not Done (the `runState.ts` table the rail reads), or `ready`.
+- its live sub-agents;
+- its last run's ending in that state's tone when it is not Done (the `runState.ts` table the rail reads);
+- `Ready`. The thread's name isn't repeated: the strip above the transcript says it.
 
 The right holds `N queued` while messages wait in the run (it toggles the inbox dock above the composer), else the run clock while it streams, else a worktree thread's branch. With nothing from the caller it says `Draft saved` while the field holds a draft persisted under `storageKey`, only on a composer that already has a plate, so the first keystroke never grows a line. Queued messages also sit dimmed at the foot of the thread, where they will land: the operator's own as `Queued` bubbles, the rest as `Waiting · …` lines. After the operator's Stop the dock reads `Waiting for you` with Resume.
 
 While the thread waits on the operator and the room isn't holding the ask, the plate is *replaced* by the action tier's strip (`Waiting on you · Jump ↑`, §10.18).
 
-**The strip is for everything about the writing** (`StatusBar variant="recede"`): `surface-sunken`, a hairline, no dividers, dim mono in a 28px row that brightens only on hover or focus-within. At its start, what the message *is*: `+` (attach), the model and the permission level (its coloured square), then effort, agent and project. At its end, the state of the thread: `Tasks 3/5 · active` (only when there are tasks), `Stats`, the **context bar** and the commit keys. `+` is disabled, not hidden, while a message is recalled, so nothing reflows. The pickers open square ruled menus (`Popover variant="console"`). The context bar is a 64×4px track filled to the window fraction, with the figure beside it in the tone of the backend's `level` (the strip's own, then warn, then alert). A 1px warn tick crosses the track where this thread compacts (`usage.fold`, the operator's threshold with the thread's override applied) while auto-compaction is on; with it off or unreported there is no tick. Clicking the gauge opens the context breakdown.
+**The strip is for everything about the writing** (`StatusBar variant="recede"`): `surface-sunken`, a hairline, no dividers, dim mono in a 28px row that brightens only on hover or focus-within. At its start, what the message *is*: `+` (attach), the model and the permission level (its square is hollow at Plan, filled at Auto and red at Full, the one level that never asks), then effort, agent and project. At its end, the state of the thread: `Tasks 3/5 · active` (only when there are tasks), `Stats`, the **context bar** and the commit keys. `+` is disabled, not hidden, while a message is recalled, so nothing reflows. The pickers open square ruled menus (`Popover variant="console"`). The context bar is a 64×4px track filled to the window fraction, with the figure beside it in the tone of the backend's `level` (the strip's own, then warn, then alert). A 1px warn tick crosses the track where this thread compacts (`usage.fold`, the operator's threshold with the thread's override applied) while auto-compaction is on; with it off or unreported there is no tick. Clicking the gauge opens the context breakdown.
 
 **The strip never overlaps itself.** Its widths are the composer's own, not the window's. Below 864px effort, agent and project go behind `more`. Below 704px the cells shorten: the tasks cell is its count, the context bar its figure, and the keys lose their chords. Below 512px tasks and stats go behind `more` too. Below 384px the context figure is hidden while a turn runs, which leaves room for Queue beside Stop & correct. The level never shrinks: the model gives way first, down to nothing. Below 512px the level is its first word, `more` is its icon, and Stop & correct reads Correct.
 
@@ -726,7 +736,7 @@ While the thread waits on the operator and the room isn't holding the ask, the p
 
 ### 10.12a The chat room's title
 
-The thread's name and nothing else on its side — the workspace hint under it for a staged worktree thread, the `Frames` throbber while the backend names it — with the branch chip, surface buttons and session menu at the other end. The model, the thread's age and the run state used to ride an eyebrow above it; the model is a control in the composer's strip, and the state is said in the composer's plate. **The title carries no fill and is laid over the top of the transcript**, whose text is masked out beneath it and fades in over one band below it (§10.17); the transcript's top inset is the title block's measured height plus one band, so the first turn at rest starts clear of both. A thread recap pinned under the title is part of that measured block, so nothing scrolls visibly behind it either.
+The column's strip (§10.3). The thread's name as a `title`, and nothing else on its side — the workspace hint under it for a staged worktree thread, the `Frames` throbber while the backend names it — with the branch chip, surface buttons and session menu at the other end. The model, the thread's age and the run state used to ride an eyebrow above it; the model is a control in the composer's strip, and the state is said in the composer's plate. **The title carries no fill and is laid over the top of the transcript**, whose text is masked out beneath it and fades in over one band below it (§10.17); the transcript's top inset is the title block's measured height plus one band, so the first turn at rest starts clear of both. A thread recap pinned under the title is part of that measured block, so nothing scrolls visibly behind it either.
 
 ### 10.13 The operator’s turn
 
@@ -750,9 +760,11 @@ Alignment of the *block* and alignment of the *words* are separate decisions: th
 
 One implementation note that is easy to get wrong: the entry animation runs with `animation-fill-mode: both`, and an animated `opacity` outranks a utility class. A turn that is also *dimmed* (above a compaction divider) therefore needs two nodes — one owning the dim, one owning the movement — or the animation silently cancels the dim.
 
+**A closed work log says when the run ended on a failure.** Its one row is the latest step, and a failed one carries `FAILED` in alert. A failure the run went on from stays quiet.
+
 ### 10.13a The shell and the rail
 
-**There is no top bar.** The content region runs to the window's top edge. What a bar would hold lives in the rail's footer strip, a receded `StatusBar`: settings, the plugin launcher, the notification bell, lock. While the backend is not answering, `offline` takes a line of its own above the strip, in the alert tone, so it never cuts the strip's words short; at rest the footer says nothing about the connection, because a status that never changes is not a status.
+**There is no top bar.** Each column starts at the window's top edge with its own strip (§10.3), and what works on every page is in the station bar at the foot (§10.13b).
 
 **The rail collapses** to a 48px strip (its own toggle, or ⌘B): new thread and search, then the threads that are open, live, waiting, failed or unread as their state squares, then every destination as a 32px icon button with its name in a tip to the right (`RailIconButton`). The squares take the same states as a full row, so a wait on the operator still shows from across the room.
 
@@ -762,17 +774,29 @@ One implementation note that is easy to get wrong: the entry animation runs with
 
 **Keyboard shortcuts are listed in Settings → Keyboard**, grouped by where they apply, and `?` opens the list. A binding added to a surface needs its row in `lib/shortcuts.ts`. A key without ⌘, Ctrl or Alt never fires while a field has focus or a menu is open, and no page key fires under a dialog unless the dialog holds what it acts on (the rail, open over a narrow page).
 
-### 10.14 Console group
+### 10.13b The station bar
 
-A frame, a header band, and flush ruled rows. The header carries a `plate` label at the left and an optional readout at the right; the rows inside sit square, `space-1`/`space-2` vertical, hairline-separated, edge to edge with no padding of their own.
+One 28px strip across the foot of the window (`StationBar`), under the rail and the page. It is what says the station is running.
 
-This is the one shell that is allowed to be a box (§7), and the reason it exists rather than being drawn per screen is that several chat surfaces want the identical skeleton: the thread recap, a compaction section, the inbox dock. A shape repeated in several files drifts several ways.
+```
+settings  alerts   lock │ ■ 2 RUNNING │ ■ 1 WAITING │ 5 OF 6 NOMINAL │ ■ WEB SEARCH │      WED, DEC 23 · 4:57 PM
+```
 
-**What goes in one:** ruled rows and fixed cells — things read by scanning a column. **What does not:** prose, forms, or a stack of cards. A `Panel` (§10.2) is still the default container, and it stays the default; a console group is what you reach for when the content is genuinely a readout and the frame is telling the operator where that readout begins and ends.
+- **Keys**, as wide as the open rail: settings, the plugin launcher when a plugin has windows, notifications, lock. They are icons alone when the rail is collapsed.
+- **Activity.** `IDLE`, or how many threads are running and waiting, counted as the rail marks them, so a locked private thread is in neither. Choosing the waiting cell opens the thread that has waited longest.
+- **Health.** §10.15.
+- **Clock.** The local date and time, changing with the minute.
+- `OFFLINE` in alert takes the place of activity and health while the backend isn't answering. At rest the bar says nothing about the connection, because a status that never changes is not a status.
+
+Everything changes in hard cuts, and at rest the bar is grayscale. It adds no polling: it follows focus, notifications and Home's own read of the same health. Below 1024px the date goes and the faults become one count; on a phone health goes too.
+
+### 10.14 The dense panel
+
+`Panel dense` is the same box at the transcript's density: a 24px band and rows with an 8px gutter. It is for readouts inside a thread or a dock: a compaction, the inbox, a diagram, the walkthrough's probes. The rows are hairline-separated and run edge to edge.
 
 ### 10.15 Caution & warning
 
-Capability health is read by looking for what is wrong, so **only what is wrong is drawn.** The launchpad's footer (`SystemFooter`) carries a count in words, `5 OF 7 NOMINAL`, and under it one entry per degraded capability: a state square, the name in `micro` mono uppercase, the reason on hover, and the remediation on click. A capability the operator hasn't set up or has switched off (an optional alert channel) reports `off`: it is listed dim, with no state square and its remediation link, and left out of the count, since it is a choice rather than a fault. A healthy installation shows the count and those dim entries, so the region is grayscale at rest (§5).
+Capability health is read by looking for what is wrong, so **only what is wrong is drawn.** The station bar carries a count in words, `5 OF 7 NOMINAL`, then the first two degraded capabilities, each a lamp and a name with its reason in a tip, then `+N` for the rest. Choosing one opens the settings section that fixes it. A capability the operator hasn't set up or has switched off reports `off`: it is a choice rather than a fault, so it is left out of the count and isn't listed. When the health can't be read the bar says `HEALTH UNREAD`, never a zero.
 
 **Caution is amber; alert is red, and alerts come first.** The name keeps the accent (§10.5's exception for `warn` and `alert`), and the square repeats it, so the severity is never hue on a word alone (§12): the count says how many, the order says which is worse.
 
@@ -838,11 +862,41 @@ After the operator creates the platform password, a full-screen surface walks th
 
 - **The rail** (left) is a quiet "Preparation" checklist in the app rail's chrome: `RailFrame`, one `RailRow` per step in the checklist states (`done` in nominal, `current` bright, `pending` hollow and dim), mono readouts at the right (`1 FOUND`, `SET`, `REQUIRED`), and a done count on the plate. Its `StatusBar` footer carries the `03 / 05` index and Lock.
 - **The column** (right) is one centered single column, built in once on first mount with the construction reveal (§8).
-- **The status block** is a mono `ConsoleGroup` that lists only probes that ran (the localhost scan, a connection test and its verdict). A step that hasn't run a probe has no block.
+- **The status block** is a dense panel (§10.14) that lists only probes that ran (the localhost scan, a connection test and its verdict). A step that hasn't run a probe has no block.
 - **Talos's briefing** opens each step in two short parts, first person (voice §14): one sentence on what the section is for, which never changes, then one on what Talos found or recommends. It streams in through the answer's own reveal (`AnswerText`), and when the state changes only the second part is spoken again. It carries no label.
 - **One question frame**: a live `ActionFrame tone="question"` holding a `ChoiceList` or a form, with Back and Continue in its footer. It is the only loud element on the page. Every option row says what it is and, under it, why you'd pick it; Talos's pick carries `RECOMMENDED` in its consequence column. A step with several settings (the roles, the workspace) gives each one line — its name and purpose at the left, a `Select` on its current pick at the right — with the default first in the menu and every option's reason under it.
 - **Motion.** Moving between steps is a `Reveal` at distance 10 per step. Mono values snap rather than tween.
 - **It must not** wear chat framing (no bubbles, no composer, no thread), show a second loud frame, celebrate the last step (Ready is a mono summary and **Enter workspace**), or stagger its children.
+
+### 10.21 Signals
+
+Small graphics that stand in for a number or a phrase. Three rules hold for all of them:
+
+- **A graphic replaces a figure only when its rough shape is enough.** Costs, times and anything waiting on the operator stay as text.
+- **Its exact value is one step away:** on hover, and always in its accessible name.
+- **Colour means what it means everywhere (§5).** A mark is grey unless something is live or wrong.
+
+**Diff bar** (`DiffBar`). Lines added against removed, as a green and a red run. Under the pointer the numbers take the bar's place, with no tip. They also show while the control around it has keyboard focus, and always where nothing can hover. The bar is exactly as wide as its numbers, so the swap moves nothing. A side with no lines is left out.
+
+**Tick strip** (`TickStrip`). One mark per item, oldest first: bars for the steps of a run, squares for a list of tasks or a routine's last runs. Done is grey, live blinks in `info`, still to do is an outline, and failed is red. A failure that later work got past is hollow, because it no longer needs anyone. Past 24 marks the earlier ones become `+17`, and past 8 tasks the figure `3/12` says it better. Context the chassis put into a run is not a step and has no mark. Pointing at a mark names it.
+
+**Work patterns** (`WorkPattern`). What a live turn is doing, as a moving picture six dots wide and four high:
+
+| Kind | Picture |
+|---|---|
+| Thinking | three beats taking turns |
+| Reading | one line passing over the page |
+| Searching | a full field thinned to one find |
+| Running | bits flipping in a register, one at a time |
+| Sending | a note passed across, and the other side wakes up |
+| Writing | lines filling in |
+| Compacting | loose dots pressed into a block |
+
+A pattern moves only while that work is happening, and always sits beside its words: nobody has to learn the pictures. Waiting on the operator is a still square, because nothing is happening. `Frames`, the one-character throbber, stays in the rail, buttons, menus and task rows, where the pictures would look alike. A tool's kind is set in `features/chat/toolWork.ts`.
+
+**Progress bar** (`ProgressBar`). For work with a known end: 40 braille characters whose dots light one at a time, each character from its bottom row up, with the percentage beside them. It moves only when the value does. A share of something, such as a cache hit, is a `StackedBar` instead.
+
+The dots are drawn (`DotGrid`), 2px wide and 1px apart in both directions. A font sets characters further apart than the dots inside one, which breaks a picture into pieces.
 
 ### States — all components
 
@@ -853,33 +907,31 @@ After the operator creates the platform password, a full-screen surface walks th
 | Inactive | drop to `text-dim` |
 | Selected | `surface-raised` + `text-bright` |
 | Focus (keyboard) | `shadow-focus` — neutral, both modes |
-| Primary focus | `shadow-accent` — one per screen |
 | Alert | `accent-alert` on the value or border, never a fill |
-| Loading | sans "Loading" with a stepped ellipsis, or a mono braille throbber — never an eased spinner |
-| Empty | sans "No data" / a written sentence explaining what would appear here |
+| Loading | sans "Loading" with a stepped ellipsis, or a mono braille throbber — never an eased spinner. Work with a known end shows `ProgressBar` (§10.21) |
+| Empty | a `label` naming what isn't there, and a sentence on where to start |
 
 ---
 
 ## 11. Diegetic detail
 
-The sense that this is a real instrument comes mostly from *content*, not styling — and it now has a natural home, because all of it is machine output and therefore mono, dim, and small (§2). That is what lets it stay without becoming clutter.
+The sense that this is a real instrument comes from *content* that does a job, not from styling. Every detail here is a real value; nothing is invented to look technical.
 
 Keep:
 
-- **Asset & version IDs** — `RUN-0341-A7`, `IDX-v3.2.1`
-- **Precision values** — coordinates, byte counts, token counts, latencies to the millisecond
-- **Plausible telemetry** — uplink latency, queue depth, cache hit rate
-- **Consistent naming** — one scheme, `HEPH-<SUBSYSTEM>-<SEQ>` (`HEPH-RAG-01`). Every id the interface prints is declared in `frontend/src/ui/assetIds.ts`; `PageHeader`, `Plate` and `RailFrame` accept only those. A section header (a settings page) prints none
+- **Precision values** — byte counts, token counts, latencies to the millisecond, a run's elapsed time
+- **The version**, on home's plate
+- **Asset IDs on framed plates only**: sign-in, the Private area and the 404. One scheme, `HEPH-<SUBSYSTEM>-<SEQ>`, declared in `frontend/src/ui/assetIds.ts`
 
 **The budget:** at most one diegetic detail per panel, and it lives at the panel's edge — a footer line, a header's right slot — never between a label and its value. Terminal-HUD's mistake was letting atmosphere sit in the reading path. Set at `micro`/`meta` in `text-dim`, it becomes texture the eye skips until it wants it, which is exactly the intent.
 
 ### 11.1 The ambient field
 
-Everything above is texture the eye skips. The field behind every page is texture too, but it is the one texture that knows what the platform is doing.
+A planet behind the quiet screens. It is atmosphere, not an instrument: the station bar (§10.13b) is what reports the platform's state.
 
 **What it is.** A gas giant seen from orbit, rising out of the bottom-right corner: a disc about 0.96 of the viewport's height in radius (1.2 of its width on a narrow screen), centred on the right edge a quarter radius below the bottom, so only its upper-left shoulder shows. It reads as something just discovered at the edge of the view, not a planet placed in it. It is ordered-dithered on a 2px cell (half the base unit), each cell lit or unlit against a 4×4 Bayer threshold, shaded on the GPU one canvas pixel per cell and scaled up hard. The canvas covers only the planet and its halo, never the whole viewport (`DitherField`, its constants and geometry in `ui/theme/dither.ts`, the renderer in `ui/theme/dither-gl.ts`, the shaders in `ui/theme/dither-shader.ts`). Its cloud deck is turbulent belts rolled around nine vortices, lit raking from the left, so all of it that shows is day and the dither runs dense on the bright belts and sparse in their troughs, with a thin haze beyond the limb. The night side is always past the viewport's edge. A lit cell is `--dither-on` (`#1a1a1a` on Ink, `#e9e9e9` on Paper): clearly there, still below `--line`. Everywhere off the planet the page is its plain ground. Without WebGL2 it draws nothing.
 
-**Where it is.** Behind every page, the auth screens and the 404 included, mounted once at the app root under everything in flow. The rail is glass over it (`.heph-rail-glass`), so it reads through as a blur. Opaque objects occlude it on purpose: panels, console groups, instrument bands and the composer keep their `bg-surface`, so the planet shows only in the gaps between them and never runs through a column of numbers. Dialogs, drawers, menus and toasts sit above it.
+**Where it is.** Behind home, sign-in, the 404 and a thread with nothing said yet: screens with little on them. Each asks for it with `useAmbientField`, and it fades in and out over 240ms; everywhere else the ground is plain and nothing is drawn. It is mounted once at the app root under everything in flow. The rail is glass over it (`.heph-rail-glass`), so it reads through as a blur. Opaque objects occlude it on purpose: panels and the composer keep their `bg-surface`, so the planet shows only in the gaps between them and never runs through a column of numbers. Dialogs, drawers, menus and toasts sit above it.
 
 **What it says.**
 
@@ -888,7 +940,7 @@ Everything above is texture the eye skips. The field behind every page is textur
 - **Events.** A top-level thread starting, finishing, failing or asking, and a reminder, task outcome or system notice, strikes lightning at a random spot on the visible disc, through the lit clouds: five flashes scattered a few dozen pixels apart over about a second, each flickering on 100ms beats and fading in 1.4s. Where on the planet carries no meaning.
 - **Hue.** A flash's lit cells take its event's accent, and the aurora's take `--accent-nominal`, each `--dither-tint` of the way from `--dither-on` (4% on Ink, 3% on Paper). Near the ground that is a suggestion of hue and no more, which keeps it inside §5's rules: the field never carries a colour on its own, only the faint echo of one already said elsewhere. The cloud deck is never tinted.
 
-**It turns.** The clouds rotate slowly while the window has focus (a full turn takes about half an hour at rest): the one stated exception to §8's "nothing runs while the operator is not looking". It redraws in hard steps (the machine register), and only when a cell would change: when the clouds at the mean rotation have moved one cell (one to three times a second), and every 100ms while lightning flashes. Between draws nothing runs. While the window is unfocused the clouds and the aurora's shimmer hold still, and only lightning or a change in what the platform is doing redraws, so an event still shows on a screen the operator glances at. Focus inside an embedded frame counts as focus. The bands shear against each other and swing back over half a turn, so the deck never shreds. It stops when the tab is hidden, and under reduced motion holds a still frame with no lightning, changing only when the aurora does. Where the browser renders WebGL in software, it draws one still frame with no aurora or lightning, and redraws it only on a resize or a theme change.
+**It turns.** The clouds rotate slowly while the window has focus (a full turn takes about half an hour at rest): the one stated exception to §8's "nothing runs while the operator is not looking". It redraws in hard steps (the machine register), and only when a cell would change: when the clouds at the mean rotation have moved one cell (one to three times a second), and every 100ms while lightning flashes. Between draws nothing runs. While the window is unfocused the clouds and the aurora's shimmer hold still, and only lightning or a change in what the platform is doing redraws, so an event still shows on a screen the operator glances at. Focus inside an embedded frame counts as focus. The bands shear against each other and swing back over half a turn, so the deck never shreds. It stops when the tab is hidden or no quiet screen is up, and under reduced motion holds a still frame with no lightning, changing only when the aurora does. Where the browser renders WebGL in software, it draws one still frame with no aurora or lightning, and redraws it only on a resize or a theme change.
 
 **It costs nothing you can see.** It draws in a worker on an OffscreenCanvas, so its shader compiles and draws never touch the page's thread; the page only sends it the platform's state when that changes (`ui/theme/dither.worker.ts`, the pacing in `ui/theme/dither-loop.ts`). Where a worker can't draw WebGL2, as in Safari before 17, it draws on the page instead. A draw is a texture lookup per cell: the cloud deck is baked once into a texture and only looked up, and a slowly evolving second bake is made a few rows per draw and crossfaded in. Lightning redraws only the few patches it touches. Measured on an Apple M5 Max, the heaviest draw is under 0.07ms of GPU at 4K, under half a percent of a 144Hz frame. It asks for the integrated GPU on a machine with two.
 
@@ -901,7 +953,7 @@ Everything above is texture the eye skips. The field behind every page is textur
 - **Never encode meaning in hue alone.** Every accent is paired with a label, glyph, or position change — already required by §5.
 - **Contrast floors:** `text` on `bg` ≥ 7:1, `text-bright` on `bg` ≥ 15:1, `text-dim` ≥ 4.5:1 and `mark-dim` ≥ 3:1 on every ground they are drawn on (`bg`, `surface`, `surface-sunken`, `surface-raised`), every accent on `bg` ≥ 4.5:1. Dim text is small, so it takes the small-text floor on its worst ground, not only on the page; a mark carries no words and takes the graphical floor. `contrast.test.ts` asserts both. Nothing lowers dim text further: no opacity on a key hint, and a disabled cell drops to `mark-dim`, not to a line colour. The tokens in §5 are tuned to pass; re-verify after any hue change. The accent half of that is now automated — `ui/theme/contrast.test.ts` asserts every shipped accent clears 4.5:1 in its own mode, so retuning one and forgetting to check fails the suite. **A user-set accent (§5) is warned about, never blocked**, and the warning is judged on the *displayed* (one-decimal) ratio so the verdict and the figure beside it can never contradict each other.
 - **Focus is always visible.** `shadow-focus` is neutral and high-contrast in both modes; never suppress the ring without an equally visible replacement.
-- **Mono is small by design** — so it is never the only carrier of essential information. Anything the operator must read to act is sans at `body` or larger.
+- **No text under 11px but the `plate` legend**, which names a region and is never the only way to tell what it is.
 - **Reduced motion** collapses the human register (§8).
 - Tabular figures and consistent alignment aid low-vision scanning; keep them.
 
@@ -929,6 +981,15 @@ One thing has one name, one format and one way of behaving on every screen. Most
 
 A run is Queued, Running, Waiting, Done, Failed, Stopped or Limit reached, and running is always `info`. *Checks: the word and status rows in `frontend/tooling/lint/bans.ts`, over the text `vocabulary.ts` reads; `backend/tests/test_operator_wording.py` for HTTP errors and the backend's own exceptions; `lib/runState` holds the status words. Text returned by an ordinary helper, ternaries of status words, task against routine, and delete against remove, by review.*
 
+### Look
+
+- **Type** comes from `Text`'s `variant`: no family, size, capitals or tracking set by hand outside `ui/`. *Check: `bans.ts`.*
+- **Voice.** A sentence is never in a mono `Text` (§2). *Check: `voice.ts`, for text written in place and for a `.description`, `.purpose`, `.hint`, `.note` or `.reason`. A sentence that arrives under another name, by review.*
+- **Square and flat.** No radius or shadow class outside `ui/`. *Check: `bans.ts`.*
+- **Strips** at the head of neighbouring columns end on the same pixel, and a view has at most one primary button (§10.3). *Check: the page walk.*
+- **Signals.** Lines changed are a `DiffBar`, and braille comes from `~/ui` (§10.21). *Check: `bans.ts`. Whether a figure should be a graphic at all, by review.*
+- **Panels** are never nested (§10.2), and a settings pane is made of `SettingRow`s (§10.2b). *By review.*
+
 ### Behaviour
 
 - **Times and numbers** are local and 12-hour, through `~/lib/format`. *Check: `bans.ts` for `toLocale*String` and the other `to*String` date methods, `Intl.DateTimeFormat`, and reading hours or minutes. A sliced ISO string, by review.*
@@ -939,7 +1000,7 @@ A run is Queued, Running, Waiting, Done, Failed, Stopped or Limit reached, and r
 - **Confirming.** Ask first when an action can't be undone or writes outside Hephaestus. If it can be undone, act at once and offer Undo. The confirm button repeats the trigger's verb. *By review.*
 - **Success toasts** appear only after the work succeeded. *Check: `bans.ts` for one in a `finally` block or `.finally()`; otherwise by review.*
 - **Errors** read "Couldn't …" and give the backend's reason. *Checks: `bans.ts` for `instanceof Error`, `(err as Error).message` and `String(err)`; the page walk for a failed read's reason. A reason dropped in a `catch`, by review.*
-- **Loading, empty, failed.** Use `Resource` or `DirectoryScreen`. A failed first read shows an error with Retry, never a spinner, an empty state or a zero. *Check: the page walk (`src/app/boot.smoke.test.ts`).* An empty state offers the control it mentions. *By review.*
+- **Loading, empty, failed.** Use `Resource` or `DirectoryScreen`. A failed first read shows an error with Retry, never a spinner, an empty state or a zero. *Check: the page walk (`src/app/boot.smoke.test.ts`).* An empty state names the header's button by its label, or offers the control itself where no header has it. *By review.*
 - **Copy** that names a button, page or setting uses its exact label. Settings paths read "Settings → Models". *By review.*
 - **Links and shortcuts.** Page paths and settings sections are types, so a wrong one doesn't compile, and a key bound through `lib/keymap` has to be listed in `lib/shortcuts.ts`. *Checks: the type check; `bans.ts` for a path written as plain text.*
 - **Layers.** Dialogs come from `~/ui`, so Esc closes the top one only. *Check: `bans.ts`.*
@@ -959,12 +1020,17 @@ A run is Queued, Running, Waiting, Done, Failed, Stopped or Limit reached, and r
   --radius-full: 9999px;  /* the scrollbar thumb, and nothing else */
   --line-w: 1px;
 
+  /* ---- the shell's strips, rules included ---- */
+  --strip-h: 48px;    /* the head of every column (§10.3) */
+  --station-h: 28px;  /* the station bar (§10.13b) */
+
   /* ---- the two voices ---- */
   --font-sans: "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", monospace;
 
   /* ---- type scale ---- */
-  --type-micro-size: 10px;      --type-micro-lh: 14px;
+  --type-title-size: 16px;      --type-title-lh: 24px;
+  --type-micro-size: 11px;      --type-micro-lh: 16px;
   --type-caption-size: 11px;    --type-caption-lh: 16px;
   --type-plate-size: 10px;      --type-plate-lh: 14px;
   --type-meta-size: 11px;       --type-meta-lh: 16px;
@@ -1021,19 +1087,11 @@ A run is Queued, Running, Waiting, Done, Failed, Stopped or Limit reached, and r
     0 2px 6px rgb(0 0 0 / 0.06);
 }
 
-/* mode-invariant, derived. Blurred layers only — a zero-blur layer is a border
-   (§6), and these resolve the *live* accent, so one formula covers both modes
-   and follows an operator-set hue (§5.2) with no second definition. */
+/* mode-invariant, derived. Blurred layers only — a zero-blur layer is a border (§6). */
 :root, [data-theme="paper"] {
   --shadow-focus:
     0 0 8px 1px color-mix(in oklab, var(--text-bright) 13%, transparent),
     0 0 22px 5px color-mix(in oklab, var(--text-bright) 7%, transparent);
-  --shadow-accent:
-    0 2px 12px -2px color-mix(in oklab, var(--accent) 55%, transparent),
-    0 10px 36px -10px color-mix(in oklab, var(--accent) 38%, transparent);
-  --shadow-alert:
-    0 2px 12px -2px color-mix(in oklab, var(--accent-alert) 50%, transparent),
-    0 10px 36px -10px color-mix(in oklab, var(--accent-alert) 34%, transparent);
 }
 ```
 
@@ -1041,4 +1099,4 @@ A run is Queued, Running, Waiting, Done, Failed, Stopped or Limit reached, and r
 
 ## Appendix A — One-line brief
 
-> A quiet, pure-neutral interface on a strict 4px grid, set in Helvetica with a monospaced second voice reserved strictly for machine output; hierarchy from size, weight, and brightness, with color rationed to semantic state and a single mode-dependent accent — phosphor green on black, instrument blue on white — marking the one thing that needs attention; separation carried by space and surface value rather than by borders, which survive only inside a ruled data grid; marginally smoothed corners; subtle elevation used only to say what is on top; and motion split into two registers, smooth and decelerating for the interface, instantaneous for anything the computer is doing.
+> A space station's computer terminal on a strict 4px grid: mono controls, legends and readouts on square, ruled, banded panels under one unbroken line, with a station bar across the foot, and Helvetica for whatever there is to read; pure-neutral surfaces, hierarchy from size, weight and brightness, and color rationed to semantic state plus one accent per mode — phosphor green on black, instrument blue on white; shadow only on what floats; no glow; and motion in two registers, smooth and decelerating for what is read, instantaneous for the console.

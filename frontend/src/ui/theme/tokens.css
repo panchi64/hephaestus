@@ -1,13 +1,5 @@
-/* ============================================================================
-   DESIGN TOKENS — the single source of truth for every value in the system.
-   Nothing outside this file should declare a raw hex color or off-grid size.
-
-   - Mode-INVARIANT tokens (grid, type, motion, corners) live in :root.
-   - Color + elevation tokens are scoped per theme mode: Ink (dark) is the
-     default in :root; Paper (light) overrides under [data-theme="paper"].
-
-   Reference: docs/design-system.md §3–§8.
-   ========================================================================== */
+/* Nothing outside this file declares a raw hex color or off-grid size.
+   Ink (dark) is :root, Paper (light) is [data-theme="paper"]. docs/design-system.md §3–§8. */
 
 :root {
   /* ---- grid & spacing (4px base) ---- */
@@ -19,66 +11,46 @@
   --space-6: 24px;
   --space-8: 32px;
 
-  /* ---- corners (§7) — the console register is square. Controls, containers,
-         menus, frames and rows all take no radius, so there is no token for it.
-         The one curve left is the scrollbar thumb. ---- */
+  /* ---- corners (§7): everything is square except the scrollbar thumb ---- */
   --radius-full: 9999px;
 
   /* ---- borders ---- */
   --line-w: 1px;
-  /* Retained for the few places a genuine 2px rule is structural (e.g. a
-     blockquote spine). Deprecated as a *selection* affordance — selection is
-     surface-raised + text-bright + shadow-focus, which does not shift layout. */
+  /* Structural 2px rules only; selection is surface-raised + text-bright + shadow-focus,
+     which does not shift layout. */
   --line-emphasis: 2px;
 
-  /* ---- stages ----
-     How tall the reasoning wall stands (§10.10). Tall enough to read as a wall
-     of machine text rather than a ticker, and a token because it is also the
-     distance the region travels opening and closing — the number belongs in one
-     place, not split between a height and an animation that has to match it. */
+  /* The strip at the top of every column, its rule included, so the rules meet as one line. */
+  --strip-h: 48px;
+  /* The station bar across the foot of the window, its rule included. */
+  --station-h: 28px;
+
+  /* ---- stages ---- */
+  /* The reasoning wall's height, and the distance it travels opening and closing (§10.10). */
   --reasoning-h: 9rem;
 
-  /* ---- scroll fade ----
-     The band the chat transcript's mask fades its text over, under the title and
-     above the composer. One token because it is also the inset the transcript
-     keeps at each end: the last line of a thread at rest has to clear the fade
-     exactly, not by a second number that drifts. */
+  /* ---- scroll fade ---- */
+  /* The transcript mask's fade, and also its inset at each end so a resting line clears it. */
   --scroll-fade-band: 28px;
 
-  /* ---- the two voices (§2) ----
-     Sans is the interface speaking to the operator; mono is the machine showing
-     its work. Helvetica Neue is not licensable for self-hosting and is present
-     on the target machine; Arial/Liberation are close enough in metrics that the
-     fallback degrades rather than reflows. */
+  /* ---- the two voices (§2) ---- */
+  /* Helvetica Neue can't be self-hosted; Arial is close enough in metrics not to reflow. */
   --font-sans: "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", monospace;
-  /* There is no separate display face. Oswald is retired — a heavy condensed
-     grotesque was the loudest thing on every screen it appeared on — and the
-     display size is set in sans like everything else the interface says. */
 
-  /* ---- INTERFACE type scale (size / line-height, snapped to the 4px grid) ----
-     This is the CHROME scale, and it stays dense on purpose: rails, labels,
-     readouts, tables, controls. 13px sans is macOS system-text density, which is
-     the right register for an instrument panel you scan rather than read.
-
-     It is NOT the scale rendered prose uses — see the reading scale below. The
-     two are separate anchors because they answer different questions: chrome is
-     scanned at a glance, prose is read paragraph after paragraph, and one scale
-     serving both means either cramped prose or bloated chrome. */
-  --type-micro-size: 10px; /* mono — ambient telemetry; machine values only */
-  --type-micro-lh: 14px;
-  --type-caption-size: 11px; /* sans sentence case — hints, help text, fine print */
-  --type-caption-lh: 16px;
-  /* mono UPPERCASE, widely tracked — an engraved panel legend. `plate` NAMES a
-     region (a console group's header, a ledger's legend); `meta` below REPORTS
-     a state. Same voice, one level down: the legend on the panel versus the
-     value the panel is showing. */
-  --type-plate-size: 10px;
-  --type-plate-lh: 14px;
-  --type-meta-size: 11px; /* mono UPPERCASE — machine labels & state */
-  --type-meta-lh: 16px;
-  --type-label-size: 12px; /* sans sentence case — field labels */
+  /* ---- INTERFACE type scale (size / line-height, 4px grid) ---- */
+  --type-title-size: 16px; /* mono UPPERCASE — page, settings and dialog titles */
+  --type-title-lh: 24px;
+  --type-label-size: 12px; /* mono — controls, setting names; sans — `name` */
   --type-label-lh: 16px;
+  --type-micro-size: 11px; /* mono — machine values only */
+  --type-micro-lh: 16px;
+  --type-plate-size: 10px; /* mono UPPERCASE, widely tracked — panel legends */
+  --type-plate-lh: 14px;
+  --type-meta-size: 11px; /* mono UPPERCASE — states */
+  --type-meta-lh: 16px;
+  --type-caption-size: 11px; /* sans — hints, descriptions, fine print */
+  --type-caption-lh: 16px;
   --type-body-size: 13px; /* sans — default interface text */
   --type-body-lh: 20px;
   --type-code-size: 12px; /* mono — code/diff/patch inside CHROME */
@@ -90,16 +62,7 @@
   --type-display-size: 40px;
   --type-display-lh: 44px;
 
-  /* ---- READING scale — rendered prose only (`.heph-prose`) ----
-     Assistant messages, reports, documents: everything the operator
-     READS rather than scans. Anchored on 16px/1.5, the browser default and the
-     size long-form reading is standardized around; 13px is a defensible size for
-     a rail row and an indefensible one for a five-paragraph answer.
-
-     The heading ladder is four distinct steps because four heading levels need
-     four sizes. Rendered markdown used to put h3 AND h4 at body size, so a
-     heading was separated from its own paragraph by weight alone — which in a
-     long answer reads as a bolded sentence, not as structure. */
+  /* ---- READING scale: rendered prose only (`.heph-prose`) ---- */
   --prose-size: 16px;
   --prose-lh: 24px; /* 1.5 — the WCAG 1.4.12 reading floor */
   --prose-h1-size: 28px;
@@ -108,81 +71,42 @@
   --prose-h2-lh: 32px;
   --prose-h3-size: 20px;
   --prose-h3-lh: 28px;
-  /* h4 and below sit at reading size and carry their level on weight and
-     brightness — legitimate because the step above them is 20px, and because
-     dropping a *heading* under the reading size is the one direction the ladder
-     must not go. */
+  /* h4 and below sit at reading size, never under it; weight and brightness carry the level. */
   --prose-h4-size: 16px;
   --prose-h4-lh: 24px;
-  /* Mono runs one step under the sans it sits beside. JetBrains Mono's x-height
-     is large enough that a size-matched inline `code` reads as BIGGER than the
-     sentence around it; ~0.875em is what every prose stylesheet on the web
-     settles on, and 14/16 is exactly that. Line-height stays on the prose 24px
-     so an inline code span never opens up the line it sits in. */
+  /* Mono's large x-height needs one step under the sans; the 24px line-height keeps inline
+     code from opening up its line. */
   --prose-code-size: 14px;
   --prose-code-lh: 24px;
 
-  /* Uppercase tracking belongs to the mono `meta`/`micro` voice only. Sentence
-     case sans takes none — tracking a lowercase grotesque is what makes an
-     interface read as a logo. */
+  /* Tracking is for uppercase mono only; sentence-case sans takes none. */
   --tracking-label: 0.08em;
-  /* Twice `--tracking-label`, and that separation is the point: a legend that
-     measures the same as its own readout stops reading as a legend. */
+  /* Twice `--tracking-label`, so a legend never measures the same as its readout. */
   --tracking-plate: 0.16em;
-  /* Helvetica at display size set at 0 looks loose; negative tracking is the
-     single most recognizable Swiss-modernist tell. */
   --tracking-tight: -0.02em;
 
-  /* ---- motion, HUMAN register (§8) — sans surfaces move smoothly ----
-     Short, decelerating, well-damped. Never bounces, never overshoots, never
-     exceeds 240ms. */
+  /* ---- motion, HUMAN register (§8): no bounce, no overshoot, 240ms ceiling ---- */
   --motion-fast: 120ms;
   --motion-base: 180ms;
-  /* The register's ceiling, and the only thing it is for: AMBIENT state, where
-     nothing is waiting on the change. A light changing colour, not a control
-     answering a click — a control at this duration feels sluggish. */
+  /* Ambient state only; a control answering a click feels sluggish at this duration. */
   --motion-slow: 240ms;
-  /* Clearing or setting a STAGE — a whole region arriving or leaving, not a
-     control responding. Over the ceiling for the same reason the answer's
-     reveal is (§8): nothing waits on it, and a region this large cut short
-     reads as a jump rather than a movement. */
+  /* A whole region arriving or leaving, over the ceiling since nothing waits on it (§8). */
   --motion-stage: 320ms;
   --ease: cubic-bezier(0.2, 0, 0, 1);
 
-  /* ---- motion, MACHINE register (§8) — mono elements snap ----
-     A token counter ticking, a run state flipping QUEUED -> RUNNING, a latency
-     figure updating. The computer does not ease. This contrast IS the effect. */
+  /* ---- motion, MACHINE register (§8): mono elements snap ---- */
   --motion-machine: 0ms;
   --ease-machine: steps(1, end);
 
-  /* ========================================================================
-     COLOR — INK mode (dark, default). Pure black, true-neutral grays.
-     The old green-tinted near-blacks read as a *theme*; pure neutral reads as
-     a *material*.
-     ====================================================================== */
+  /* ---- COLOR: INK mode (dark, default), true-neutral grays ---- */
   --bg: #000000;
   --surface: #0a0a0a;
   --surface-raised: #161616;
-  /* A fill that reads as *set into* the page rather than lifted off it — the
-     operator's own turn in a transcript, where the two voices have to be
-     distinguishable at a glance and neither is a panel. On Ink there is nowhere
-     below black to go, so it steps UP instead.
-
-     MATCHED TO PAPER PERCEPTUALLY, NOT BY HEX DELTA. Paper separates its bubble
-     from the page by ΔL* ≈ 4.2 (#ffffff -> #f4f3f0, 11 raw units). The same raw
-     step off black lands at ΔL* ≈ 2.7 — sRGB's gamma curve puts far less
-     perceived lightness in the first few units above #000 than in the last few
-     below #fff — which is why this sat visibly fainter than its Paper twin at
-     #0a0a0a. #0f0f0f is ΔL* ≈ 4.3, the closest step to Paper's separation.
-
-     It therefore reads a hair lighter than `--surface`, which is fine: what this
-     has to be told apart from is the transcript ground (`--bg`), since the
-     model's turn carries no fill at all. It stays well under `--line` so the
-     bubble is still quieter than the rules around it. */
+  /* The operator's turn in a transcript. Matched to Paper's bubble by ΔL* (≈4.3), not by hex
+     delta, and kept under `--line` so it stays quieter than the rules around it. */
   --surface-sunken: #0f0f0f;
-  /* The ambient field's lit cell (§11.1), below `--line` so the field stays
-     quieter than any rule drawn on top of it. `--dither-tint` is how far a
-     lightning flash or aurora cell leans toward its accent: a hint of hue and no more. */
+  /* The ambient field's lit cell (§11.1), below `--line`; `--dither-tint` is how far a
+     flash or aurora cell leans toward its accent. */
   --dither-on: #1a1a1a;
   --dither-tint: 4%;
   --line: #212121;
@@ -198,16 +122,10 @@
   --mark-dim: #6e6e6e; /* 4.1:1 on bg, 3.6:1 on surface-raised */
   --text: #a8a8a8; /* 8.3:1 on bg */
   --text-bright: #ffffff; /* 21:1 on bg */
-  /* Prose only. See the note beside `--prose-size`: a value tuned for a rail row
-     is not a value for five paragraphs, and that is as true of colour as it is of
-     size. Ink steps it up a long way because light-on-dark is where the
-     difference bites — thin strokes on black bleed into the ground, and 8.3:1
-     that reads as crisp on a one-line label reads as haze over a screenful.
-     13.9:1 on bg. */
-  --text-reading: #d2d2d2;
+  /* Prose only: thin light strokes on black read as haze at `--text` over a screenful. */
+  --text-reading: #d2d2d2; /* 13.9:1 on bg */
 
-  /* The signature accent is mode-dependent (§5.2). Phosphor green is the
-     product's lineage and belongs on black. */
+  /* The signature accent is mode-dependent (§5.2). */
   --accent: #34d67f;
   --accent-nominal: #34d67f;
   --accent-warn: #f2a93b;
@@ -215,62 +133,27 @@
   --accent-info: #5aa2ff;
   --accent-queue: #b48cff;
 
-  /* ---- glass (§10) ----
-     A translucent surface for a panel that should read as sitting OVER the page
-     rather than beside it — the View.
-
-     Be honest about what the blur does here: `backdrop-filter: blur()` over a
-     uniform field returns that field, so on the flat page ground it contributes
-     nothing. What makes this read as a material is the pair below it — the fill
-     is translucent, so the surface value shifts with whatever is behind it, and
-     `brightness` lifts it clear of the ground so the panel still reads as an
-     object. The blur earns its keep exactly where there IS something behind:
-     the full-screen sheet over the transcript, and the few pixels either side
-     of the resize handle.
-       Ink lifts (1.5) because a 72%-opaque near-black over pure black would be
-     indistinguishable from it. Paper barely dims (0.985): its surfaces already
-     sit level with the page by design, and anything stronger turns the panel
-     grey, which is the one thing Paper must not do. */
+  /* ---- glass (§10): a panel over the page ---- */
+  /* Blur does nothing on a flat ground, so on Ink `brightness` is what lifts the panel. */
   --glass-bg: color-mix(in oklab, var(--surface) 72%, transparent);
   --glass-filter: blur(12px) saturate(1.15) brightness(1.5);
 
-  /* ---- elevation (§6) ----
-     Ink elevates with surface VALUE — a black shadow on a black background is
-     invisible — so `shadow-1` carries a faint light ring instead. The ring is
-     part of the SHADOW, not a border: it defines the surface without occupying
-     layout, which is what lets panels lose their border and still read as
-     distinct objects (§7). */
+  /* ---- elevation (§6) ---- */
+  /* A black shadow is invisible on black, so Ink adds a light ring that takes no layout (§7). */
   --shadow-1: 0 0 0 1px rgb(255 255 255 / 0.05), 0 1px 2px rgb(0 0 0 / 0.6);
   --shadow-2: 0 0 0 1px rgb(255 255 255 / 0.07), 0 8px 32px rgb(0 0 0 / 0.8);
 }
 
-/* ==========================================================================
-   COLOR — PAPER mode (light). Pure white, true-neutral grays.
-   ========================================================================== */
+/* ---- COLOR: PAPER mode (light), true-neutral grays ---- */
 [data-theme="paper"] {
   --bg: #ffffff;
-  /* Panels sit LEVEL with the page: a hairline and a shadow separate them, not
-     a fill. That is what "pure white" costs, and it is worth it. */
+  /* Panels sit level with the page: a hairline and a shadow separate them, not a fill. */
   --surface: #ffffff;
   --surface-raised: #f5f5f4;
-  /* The one place Paper cannot hold "panels are level with the page". A chat
-     transcript alternates two voices, and on Ink the operator's turn is told
-     apart from the model's by its fill — `surface` over `bg`. Paper sets both to
-     pure white, so that distinction simply vanished: the whole thread read as
-     one undifferentiated column of text.
-
-     So this steps DOWN instead of up. Deeper than `surface-raised`, which is the
-     hover/inset value and would read as a row waiting to be clicked, and lighter
-     than `line`, so the bubble stays quieter than the rules around it — a tint
-     the eye groups by, not a box it has to look at.
-
-     Pulled back a notch from #f0efec, which had crossed from "tint" into a
-     visible panel behind every operator turn — the thing the paragraph above
-     says it must not become. Still ~2/3 of the separation from the page, so the
-     two voices stay tellable apart. */
+  /* The operator's turn: deeper than `surface-raised` so it doesn't read as hover, lighter
+     than `line` so it stays a tint and not a box. */
   --surface-sunken: #f4f3f0;
-  /* Shallower than Ink, and a lighter tint: dark marks on a light ground read far
-     more readily than light marks on black, and Paper's accents are darker. */
+  /* Fainter than Ink: dark marks on a light ground read far more readily. */
   --dither-on: #e9e9e9;
   --dither-tint: 3%;
   --line: #e4e4e1;
@@ -280,22 +163,11 @@
   --mark-dim: #8a8a85; /* 3.5:1 on bg, 3.1:1 on surface-sunken */
   --text: #3d3d3a; /* 10.9:1 on bg */
   --text-bright: #000000; /* 21:1 on bg */
-  /* Paper's step is small on purpose, and the asymmetry with Ink is the point.
-     Halation is a property of light on dark; dark on light has none, so 10.9:1 is
-     already a comfortable long-form value and driving it toward black would make
-     a screenful harsher rather than easier. This firms the reading voice just
-     enough to be a voice. 12.5:1 on bg. */
-  --text-reading: #343431;
+  /* A small step on purpose: dark-on-light has no halation, and near-black reads harsh. */
+  --text-reading: #343431; /* 12.5:1 on bg */
 
-  /* The same instrument-precise idea as phosphor green, executed for a light
-     substrate, where green turns acidic and illegible. 10.0:1 on white.
-     This was #0077b6 (cerulean, 4.9:1); the darker, less saturated value is the
-     blue of a printed standards plate rather than of a web link, which is what
-     a signature on paper should read as.
-     `accent-alert` deliberately did NOT move with it — the matching brighter red
-     measures 3.6:1 on white and fails the §12 floor outright.
-     `accent-nominal` stays green in both modes — green *means* OK independently
-     of the theme. */
+  /* Green is illegible on white, so the accent is blue; `accent-nominal` stays green
+     because green means OK in either mode. */
   --accent: #0b3d91;
   --accent-nominal: #0e7a46;
   --accent-warn: #9a6510;
@@ -303,14 +175,11 @@
   --accent-info: #0f5fa8;
   --accent-queue: #6a3fb5;
 
-  /* Glass, for Paper — see the note on the Ink definition. Slightly more opaque
-     and it *dims* rather than lifts, because there is nowhere above white to go. */
+  /* Glass dims here, and only barely: anything stronger turns the panel grey. */
   --glass-bg: color-mix(in oklab, var(--surface) 78%, transparent);
   --glass-filter: blur(12px) saturate(0.92) brightness(0.985);
 
-  /* Paper elevates with SHADOW, since its surfaces are level with the page —
-     pure white on pure white. The leading ring is the hairline, folded into the
-     shadow so it defines the panel without being a border. */
+  /* The leading ring is the panel's hairline, folded into the shadow so it takes no layout. */
   --shadow-1:
     0 0 0 1px rgb(0 0 0 / 0.07), 0 1px 2px rgb(0 0 0 / 0.05),
     0 1px 1px rgb(0 0 0 / 0.04);
@@ -319,54 +188,16 @@
     0 2px 6px rgb(0 0 0 / 0.06);
 }
 
-/* ==========================================================================
-   FOCUS & PRIMARY-FOCUS ELEVATION — derived, identical formula in both modes.
-
-   Keyboard focus is ALWAYS neutral (§6.1): focus is a navigation state, not an
-   importance signal, and coloring it would compete with the accent's meaning.
-   `shadow-accent` is the one place an accent-tinted shadow is permitted, and it
-   is rationed to ONE element per screen — the primary action, the live run, the
-   approval that is blocking.
-   ========================================================================== */
+/* ---- FOCUS: always neutral (§6.1), since a hue would signal importance ---- */
 :root,
 [data-theme="paper"] {
-  /* Keyboard focus is a soft neutral HALO, not a 1px outline. A hard white ring
-     around whatever you are typing into reads as a border the interface drew on
-     you, and it fought every smoothed corner it landed on. Zero-blur layers are
-     banned here for the same reason they are banned from `shadow-accent`: no
-     blur means an edge.
-
-     It stays deliberately visible — focus must be findable by keyboard, and a
-     halo the operator cannot see is an accessibility bug, not restraint. */
   --shadow-focus:
     0 0 8px 1px color-mix(in oklab, var(--text-bright) 13%, transparent),
     0 0 22px 5px color-mix(in oklab, var(--text-bright) 7%, transparent);
-
-  /* A DROP SHADOW, not an outline. There is deliberately no `0 0 0 1px` layer
-     here: a hard accent ring is a colored border, and a colored border is the
-     one thing this token must not be. Two blurred layers — a tight halo that
-     hugs the element and a wider cast beneath it — so the accent reads as light
-     coming off the element rather than as an edge drawn around it.
-
-     `color-mix` resolves the *live* accent, so this single formula is phosphor
-     green in Ink and cerulean in Paper with no second definition. */
-  --shadow-accent:
-    0 2px 12px -2px color-mix(in oklab, var(--accent) 55%, transparent),
-    0 10px 36px -10px color-mix(in oklab, var(--accent) 38%, transparent);
-
-  /* The alert equivalent, for a panel whose state is genuinely wrong. Same
-     shape, same reasoning — a glow, never a ring. */
-  --shadow-alert:
-    0 2px 12px -2px color-mix(in oklab, var(--accent-alert) 50%, transparent),
-    0 10px 36px -10px color-mix(in oklab, var(--accent-alert) 34%, transparent);
 }
 
-/* ---- composer widths -> @max-composer-fold/composer, @max-composer-tight/composer ----
-   Declared to Tailwind directly: a container query's condition cannot read a custom
-   property, so these cannot be `var()`s mapped in tailwind-theme.css. Below `fold` the
-   secondary controls go behind a menu; below `tight` the status cells and key hints
-   shorten; below `narrow` the level, `more` and the Stop keys do too. Each is where the strip
-   overflows with every cell present, Send and Stop included. */
+/* ---- composer widths, where the strip would otherwise overflow ---- */
+/* Declared to Tailwind directly: a container query's condition can't read a `var()`. */
 @theme {
   --container-composer-fold: 54rem;
   --container-composer-tight: 44rem;

@@ -31,16 +31,14 @@ export interface ButtonProps extends Omit<
   /** Toggled state of a `ghost` button: brightness alone carries it. Pair with
    *  `aria-pressed`. No effect on other variants. */
   active?: boolean;
-  /** An action this button started is still running. Swaps the leading icon for the
-   *  throbber and disables the control: a second press during a slow action is at
-   *  best a wasted round trip, at worst a duplicate write. */
+  /** An action this button started is still running: shows the throbber and disables
+   *  the control, so a second press can't duplicate a write. */
   pending?: boolean;
   /** The label while `pending` ("Unlocking"), without an ellipsis: the stepped
    *  ellipsis replaces the throbber as the working indicator. */
   pendingLabel?: string;
-  /** Why the button is off, as a sentence. While `disabled`, it shows as a tooltip and
-   *  describes the button to a screen reader, and the button stays focusable so both can
-   *  be reached. Ignored while enabled or `pending`. */
+  /** Why the button is off, as a sentence: a tooltip and screen-reader description while
+   *  `disabled` (the button stays focusable). Ignored while enabled or `pending`. */
   disabledReason?: string;
 }
 
@@ -75,30 +73,23 @@ const variantClass: Record<ButtonVariant, string> = {
     "border border-alert/40 text-alert hover:bg-raised hover:border-alert",
 };
 
-/** `variant="ghost"` while `active` — the whole class string is swapped rather
- *  than appending `text-bright` alongside `text-dim`, so the two never fight
- *  over cascade order. */
+// Swapped in whole, so `text-bright` and `text-dim` never fight over cascade order.
 const GHOST_ACTIVE_CLASS = "bg-raised text-bright hover:text-bright";
 
-/* Sans, sentence case (§2): a button label is the interface speaking. The composer's
-   commit keys are the machine's, and are `.heph-send`, not a size here.
-
-   The type family lives here, not in the shared base: two `font-*` utilities on one
+/* The type family lives here, not in the shared base: two `font-*` utilities on one
    node resolve by stylesheet order, not by which was meant. */
 const sizeClass: Record<ButtonSize, string> = {
-  sm: "h-6 px-2 gap-1 text-label font-sans font-medium",
-  md: "h-8 px-3 gap-2 text-body font-sans font-medium",
-  lg: "h-10 px-4 gap-2 text-body font-sans font-medium",
+  sm: "h-6 px-2 gap-1 text-label font-mono font-medium",
+  md: "h-8 px-3 gap-2 text-label font-mono font-medium",
+  lg: "h-10 px-4 gap-2 text-body font-mono font-medium",
 };
 
-// Icons scale with the button so a larger control reads as larger, not padded.
 const iconSize: Record<ButtonSize, number> = {
   sm: 12,
   md: 12,
   lg: 16,
 };
 
-/** Cosmetic differences are the `variant`/`size` props, never a forked component. */
 export function Button(props: ButtonProps): JSX.Element {
   const rest = omit(
     props,
@@ -122,9 +113,8 @@ export function Button(props: ButtonProps): JSX.Element {
   );
   const variant = () => props.variant ?? "default";
   const reasonId = createUniqueId();
-  // Pulled out of `rest` on purpose: `rest` is spread *after* these attributes, so a
-  // `disabled` left in it would overwrite the one `pending` derives — with `undefined`,
-  // re-enabling the control mid-action.
+  // `disabled` is omitted from `rest`, which is spread after these attributes and would
+  // otherwise overwrite the one `pending` derives, re-enabling the control mid-action.
   const disabled = () => props.pending || props.disabled || undefined;
   const reason = () =>
     props.disabled && !props.pending ? props.disabledReason : undefined;
@@ -146,6 +136,7 @@ export function Button(props: ButtonProps): JSX.Element {
       aria-disabled={inert() ? "true" : undefined}
       aria-describedby={reason() ? reasonId : undefined}
       aria-busy={props.pending ? "true" : undefined}
+      data-primary={variant() === "primary" ? "" : undefined}
       onClick={inert() ? swallow : props.onClick}
       class={cx(
         "inline-flex items-center justify-center whitespace-nowrap transition-colors",

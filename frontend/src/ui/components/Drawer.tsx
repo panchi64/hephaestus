@@ -57,7 +57,7 @@ export function Drawer(props: DrawerProps): JSX.Element {
           >
             <Show when={props.title}>
               <header class="flex items-center justify-between gap-4 px-4 pt-4 pb-2">
-                <Text id={titleId} variant="label" tone="bright">
+                <Text id={titleId} variant="title" tone="bright">
                   {props.title}
                 </Text>
                 <div class="flex items-center gap-2">

@@ -1,13 +1,9 @@
-/**
- * The one place a view's id becomes a component, and the figures its tab and its bar show.
- *
- * Every value is a thunk: Solid evaluates JSX eagerly, so a map of elements would build
- * every view, and every resource behind it, the moment this module is read.
- */
+/** Every view is a thunk: Solid evaluates JSX eagerly, so a map of elements would build each
+ *  view, and its resources, when the module is read. */
 
 import { createMemo, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { StatusFlag, Text } from "~/ui";
+import { StatusFlag, Text, type Tick } from "~/ui";
 import { plural } from "~/lib/format";
 import { BrowserSurface } from "../components/BrowserSurface";
 import { ChangesSurface } from "../components/ChangesSurface";
@@ -18,10 +14,11 @@ import { SourcesSurface } from "../components/SourcesSurface";
 import { SubagentsSurface } from "../components/SubagentsSurface";
 import { TasksSurface } from "../components/TasksSurface";
 import { ViewportPanel } from "../components/ViewportPanel";
+import { isLive } from "../data";
 import { mainChat } from "../mainChat";
 import { countLabel, rosterCounts } from "../subagentRoster";
 import { flattenGroups, groupTasks } from "../taskGroups";
-import { taskSummary } from "../taskItems";
+import { MARKED_TASKS, tasksAt, taskSummary, taskTicks } from "../taskItems";
 import type { ChatViewport } from "../useChatViewport";
 import { failedCount } from "./commandItems";
 import type { SurfaceId } from "./surfaces";
@@ -94,6 +91,8 @@ export interface SurfaceCount {
   /** Said in full for a screen reader, where the figure alone is ambiguous. */
   spoken: string;
   failed?: boolean;
+  /** Drawn in place of `text` where the tab has room. */
+  ticks?: Tick[];
 }
 
 const count = (n: number, noun: string): SurfaceCount | null =>
@@ -105,11 +104,22 @@ export const SURFACE_COUNT: Record<
   (viewport: ChatViewport) => SurfaceCount | null
 > = {
   tasks: (vp) => {
-    const { done, total } = taskSummary(
-      flattenGroups(groupTasks(vp.tasks(), vp.subagents())),
+    const items = flattenGroups(
+      groupTasks(
+        tasksAt(vp.tasks(), vp.sending()),
+        vp.subagents().map((agent) => ({
+          ...agent,
+          tasks: tasksAt(agent.tasks, isLive(agent)),
+        })),
+      ),
     );
+    const { done, total } = taskSummary(items);
     return total > 0
-      ? { text: `${done}/${total}`, spoken: `${done} of ${total} done` }
+      ? {
+          text: `${done}/${total}`,
+          spoken: `${done} of ${total} done`,
+          ticks: total <= MARKED_TASKS ? taskTicks(items) : undefined,
+        }
       : null;
   },
   plan: () => null,
@@ -155,11 +165,7 @@ export const SURFACE_META: Partial<
     });
     return (
       <Show when={status()}>
-        {(s) => (
-          <StatusFlag status={s().tone} dot>
-            {s().label}
-          </StatusFlag>
-        )}
+        {(s) => <StatusFlag status={s().tone}>{s().label}</StatusFlag>}
       </Show>
     );
   },

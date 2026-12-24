@@ -1,17 +1,16 @@
-import { createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { createSettled } from "~/lib/settled";
+import { usePoll } from "~/lib/usePoll";
 import {
-  ASSET_IDS,
   Button,
   EmptyState,
-  InstrumentBand,
-  PageHeader,
+  Page,
   Panel,
   Resource,
   Stack,
   Text,
-  type BandCell,
+  type HeaderReadout,
 } from "~/ui";
 import { DraftsPanel } from "~/features/library";
 import {
@@ -19,6 +18,7 @@ import {
   publishRoutineDraft,
   refreshRoutineDrafts,
   refreshRoutineTemplates,
+  refreshTaskRuns,
   refreshTasks,
   taskErrorMessage,
   useRoutineDrafts,
@@ -30,25 +30,12 @@ import { TaskFormModal } from "../components/TaskFormModal";
 import { agentLabel, humanizeSchedule, isDraft } from "../schedule";
 import type { RoutineTemplate, ScheduledTask } from "../model";
 
-function counts(tasks: ScheduledTask[]): BandCell[] {
-  const drafts = tasks.filter(isDraft).length;
-  const disabled = tasks.filter((t) => !t.enabled && !isDraft(t)).length;
+function readouts(tasks: ScheduledTask[]): HeaderReadout[] {
   return [
-    { label: "Total", value: String(tasks.length) },
-    {
-      label: "Drafts",
-      value: String(drafts),
-      tone: drafts > 0 ? "bright" : "dim",
-    },
-    { label: "Enabled", value: String(tasks.length - drafts - disabled) },
-    {
-      label: "Disabled",
-      value: String(disabled),
-      tone: disabled > 0 ? "bright" : "dim",
-    },
+    { label: "Drafts", value: tasks.filter(isDraft).length },
     {
       label: "Webhooks",
-      value: String(tasks.filter((t) => t.schedule.type === "webhook").length),
+      value: tasks.filter((t) => t.schedule.type === "webhook").length,
     },
   ];
 }
@@ -60,6 +47,20 @@ export function TasksScreen(): JSX.Element {
   const drafts = useRoutineDrafts();
   /** The list once it has been read; a failed read counts nothing. */
   const loaded = () => (listing.failed() ? undefined : listing.value());
+
+  // A run ends on its own schedule, and nothing else tells an open page.
+  const running = createMemo(() =>
+    (loaded() ?? []).some((task) =>
+      task.recentRuns.some((run) => run.outcome === null),
+    ),
+  );
+  usePoll(refreshTasks, 5_000, { while: running, visibleOnly: true });
+
+  // The open row's history is a read of its own, so it follows the marks above it.
+  const marks = createMemo(() =>
+    JSON.stringify(loaded()?.map((task) => task.recentRuns)),
+  );
+  createEffect(marks, () => refreshTaskRuns(), { defer: true });
 
   const [expandedId, setExpandedId] = createSignal<string | null>(null);
   const [formOpen, setFormOpen] = createSignal(false);
@@ -76,84 +77,71 @@ export function TasksScreen(): JSX.Element {
   }
 
   return (
-    <Stack gap={6}>
-      <PageHeader
-        title="Routines"
-        subtitle="Prompts and reminders that run on a schedule. Each prompt run gets its own thread."
-        assetId={ASSET_IDS.routines}
-        actions={
-          <Button
-            variant="primary"
-            leading="plus"
-            onClick={() => openForm(null)}
-          >
-            New routine
-          </Button>
-        }
-      />
-
+    <Page
+      title="Routines"
+      readouts={readouts(loaded() ?? [])}
+      actions={
+        <Button variant="primary" leading="plus" onClick={() => openForm(null)}>
+          New routine
+        </Button>
+      }
+    >
       <Show when={loaded()}>
-        {(list) => (
-          <>
-            <InstrumentBand items={counts(list())} />
+        <Resource
+          data={drafts}
+          onRetry={refreshRoutineDrafts}
+          errorMessage="Couldn't load the drafts"
+          loading={<></>}
+        >
+          {(rows) => (
+            <DraftsPanel
+              noun="routine"
+              kind="tasks"
+              drafts={rows()}
+              publish={(draft, digest) =>
+                publishRoutineDraft(draft.name, digest)
+              }
+              discard={(draft) => discardRoutineDraft(draft.name)}
+              errorMessage={taskErrorMessage}
+            />
+          )}
+        </Resource>
 
-            <Resource
-              data={drafts}
-              onRetry={refreshRoutineDrafts}
-              errorMessage="Couldn't load the drafts"
-              loading={<></>}
-            >
-              {(rows) => (
-                <DraftsPanel
-                  noun="routine"
-                  kind="tasks"
-                  drafts={rows()}
-                  publish={(draft, digest) =>
-                    publishRoutineDraft(draft.name, digest)
-                  }
-                  discard={(draft) => discardRoutineDraft(draft.name)}
-                  errorMessage={taskErrorMessage}
-                />
-              )}
-            </Resource>
-
-            <Resource
-              data={templates}
-              onRetry={refreshRoutineTemplates}
-              errorMessage="Couldn't load the plugin routines"
-              loading={<></>}
-              isEmpty={(rows) => rows.length === 0}
-              empty={<></>}
-            >
-              {(rows) => (
-                <Panel label="From a plugin" flush>
-                  <For each={rows()}>
-                    {(t) => (
-                      <div class="flex items-center gap-3 px-3 py-2">
-                        <Stack gap={0} class="min-w-0 flex-1">
-                          <Text variant="label" tone="bright" class="truncate">
-                            {t.title}
-                          </Text>
-                          <Text variant="micro" tone="dim" class="truncate">
-                            {t.plugin} · {humanizeSchedule(t.schedule)} ·{" "}
-                            {agentLabel(t.agentName)}
-                          </Text>
-                        </Stack>
-                        <Button
-                          variant="default"
-                          size="sm"
-                          onClick={() => openForm(null, t)}
-                        >
-                          Use
-                        </Button>
-                      </div>
-                    )}
-                  </For>
-                </Panel>
-              )}
-            </Resource>
-          </>
-        )}
+        <Resource
+          data={templates}
+          onRetry={refreshRoutineTemplates}
+          errorMessage="Couldn't load the plugin routines"
+          loading={<></>}
+          isEmpty={(rows) => rows.length === 0}
+          empty={<></>}
+        >
+          {(rows) => (
+            <Panel label="From a plugin" flush>
+              <For each={rows()}>
+                {(t) => (
+                  <div class="flex items-center gap-3 px-3 py-2">
+                    <Stack gap={0} class="min-w-0 flex-1">
+                      <Text variant="label" tone="bright" class="truncate">
+                        {t.title}
+                      </Text>
+                      <Text variant="micro" tone="dim" class="truncate">
+                        {t.plugin} · {humanizeSchedule(t.schedule)} ·{" "}
+                        {agentLabel(t.agentName)}
+                      </Text>
+                    </Stack>
+                    <Button
+                      variant="default"
+                      size="sm"
+                      onClick={() => openForm(null, t)}
+                    >
+                      Use
+                    </Button>
+                  </div>
+                )}
+              </For>
+            </Panel>
+          )}
+        </Resource>
       </Show>
 
       <Resource
@@ -164,8 +152,7 @@ export function TasksScreen(): JSX.Element {
         empty={
           <EmptyState
             message="No routines yet"
-            hint="A routine is a prompt or reminder that runs on a schedule, or when its webhook is called."
-            action={<Button onClick={() => openForm(null)}>New routine</Button>}
+            hint="A routine is a prompt or reminder that runs on a schedule, or when its webhook is called. To write one, choose New routine."
           />
         }
       >
@@ -193,6 +180,6 @@ export function TasksScreen(): JSX.Element {
         task={editing()}
         template={template()}
       />
-    </Stack>
+    </Page>
   );
 }

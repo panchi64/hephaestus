@@ -69,7 +69,7 @@ export function PluginOverview(props: { plugin: Plugin }): JSX.Element {
                             {sensitivityLabel(t.sensitivity)}
                           </StatusFlag>
                         </div>
-                        <Text variant="meta" tone="dim">
+                        <Text variant="caption" tone="dim">
                           {t.description}
                         </Text>
                       </Stack>

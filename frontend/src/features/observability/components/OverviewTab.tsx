@@ -4,10 +4,11 @@ import {
   compactCount,
   duration,
   longTimestamp,
+  pct,
   plural,
   usd,
 } from "~/lib/format";
-import { InfoHint, ProgressBar, Text } from "~/ui";
+import { InfoHint, Text } from "~/ui";
 import type { ConversationStats } from "~/features/chat/model";
 import { ConversationCompactionToggle } from "~/features/chat/components/ConversationCompactionToggle";
 import { ConversationGrants } from "~/features/chat/components/ConversationGrants";
@@ -17,11 +18,8 @@ import type { TurnSummary } from "../model";
 import { CostColumns } from "./CostColumns";
 import { Figure } from "./Figure";
 
-/** The conversation at a glance: what it cost, how big it is, where the time went, and
- *  which turns were expensive.
- *
- *  Every figure is the backend's. Unmeasured values stay absent rather than zero: a
- *  `0%` cache hit would read as a broken cache rather than an unreported one. */
+/** Every figure is the backend's. Unmeasured values stay absent rather than zero: a `0%`
+ *  cache hit would read as a broken cache, not an unreported one. */
 export function OverviewTab(props: {
   conversationId: () => string | null;
   stats: ConversationStats | null;
@@ -140,16 +138,30 @@ export function OverviewTab(props: {
             </Show>
 
             <Show when={s().cacheHitRatio !== null}>
-              <ProgressBar
-                label="Prompt cache hit"
-                value={s().cacheHitRatio! * 100}
-                showValue
-                tone="info"
-              />
+              <section class="flex flex-col gap-2">
+                <div class="flex items-center justify-between">
+                  <Text variant="meta" tone="dim">
+                    PROMPT CACHE HIT
+                  </Text>
+                  <Text variant="micro" tone="bright" class="tabular-nums">
+                    {pct(s().cacheHitRatio! * 100)}
+                  </Text>
+                </div>
+                <StackedBar
+                  height="h-2"
+                  segments={[
+                    {
+                      key: "hit",
+                      share: s().cacheHitRatio! * 100,
+                      fill: "bg-bright",
+                    },
+                  ]}
+                />
+              </section>
             </Show>
 
             <Show when={props.turnsFailed}>
-              <Text variant="micro" tone="alert">
+              <Text variant="caption" tone="alert">
                 Couldn't load the cost per turn. The Turns tab says why.
               </Text>
             </Show>

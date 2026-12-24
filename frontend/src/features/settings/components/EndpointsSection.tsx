@@ -3,9 +3,8 @@ import type { JSX } from "@solidjs/web";
 import {
   Button,
   EmptyState,
-  Panel,
   Resource,
-  Stack,
+  SettingList,
   confirmThen,
   errorText,
   toast,
@@ -77,15 +76,10 @@ export function EndpointsSection(): JSX.Element {
 
   return (
     <>
-      <Panel
+      <SettingList
         label="Model endpoints"
         meta={
-          <Button
-            variant="primary"
-            size="sm"
-            leading="plus"
-            onClick={() => openForm(null)}
-          >
+          <Button size="sm" leading="plus" onClick={() => openForm(null)}>
             Add endpoint
           </Button>
         }
@@ -104,25 +98,23 @@ export function EndpointsSection(): JSX.Element {
           }
         >
           {(list) => (
-            <Stack gap={0}>
-              <For each={list() ?? []}>
-                {(ep) => (
-                  <EndpointRow
-                    endpoint={ep}
-                    providerName={providerName(ep.provider)}
-                    discovery={discoveryFor(ep.id)}
-                    testing={testing() === ep.id}
-                    onToggleEnabled={() => void toggleEnabled(ep)}
-                    onTest={() => void runTest(ep)}
-                    onEdit={() => openForm(ep)}
-                    onDelete={() => void remove(ep)}
-                  />
-                )}
-              </For>
-            </Stack>
+            <For each={list() ?? []}>
+              {(ep) => (
+                <EndpointRow
+                  endpoint={ep}
+                  providerName={providerName(ep.provider)}
+                  discovery={discoveryFor(ep.id)}
+                  testing={testing() === ep.id}
+                  onToggleEnabled={() => void toggleEnabled(ep)}
+                  onTest={() => void runTest(ep)}
+                  onEdit={() => openForm(ep)}
+                  onDelete={() => void remove(ep)}
+                />
+              )}
+            </For>
           )}
         </Resource>
-      </Panel>
+      </SettingList>
 
       <EndpointFormDialog
         open={formOpen()}

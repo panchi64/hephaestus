@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import type { ChatSummary } from "~/features/chat/model";
-import { activityLoad, diffActivity, liveSubagents } from "./activity";
+import {
+  activityLoad,
+  diffActivity,
+  liveSubagents,
+  stationActivity,
+} from "./activity";
 
 const row = (id: string, over: Partial<ChatSummary> = {}): ChatSummary => ({
   id,
@@ -30,6 +35,54 @@ describe("activityLoad", () => {
         row("child", { activity: "running", parentId: "a" }),
       ]),
     ).toBe(1);
+  });
+});
+
+describe("stationActivity", () => {
+  const closed = { id: null, busy: false, awaiting: false };
+
+  test("counts what the rail marks, and lists the longest wait first", () => {
+    expect(
+      stationActivity(
+        [
+          row("a", { activity: "running" }),
+          row("b", { activity: "queued" }),
+          row("c", { agentsWorking: 1 }),
+          row("new", {
+            activity: "awaiting_input",
+            updatedAt: "2026-10-20T02:00:00Z",
+          }),
+          row("old", {
+            activity: "awaiting_input",
+            updatedAt: "2026-10-20T01:00:00Z",
+          }),
+          row("child", { activity: "running", parentId: "a" }),
+          row("rest"),
+        ],
+        closed,
+      ),
+    ).toEqual({ running: 3, waiting: ["old", "new"] });
+  });
+
+  test("counts the open thread before the list catches up, and once after", () => {
+    const busy = { id: "a", busy: true, awaiting: false };
+    expect(stationActivity([row("a")], busy).running).toBe(1);
+    expect(
+      stationActivity([row("a", { activity: "running" })], busy).running,
+    ).toBe(1);
+    expect(
+      stationActivity([row("a")], { id: "a", busy: true, awaiting: true }),
+    ).toEqual({ running: 0, waiting: ["a"] });
+  });
+
+  test("leaves an open spawned thread out", () => {
+    expect(
+      stationActivity([row("a", { parentId: "p" })], {
+        id: "a",
+        busy: true,
+        awaiting: false,
+      }),
+    ).toEqual({ running: 0, waiting: [] });
   });
 });
 

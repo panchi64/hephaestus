@@ -16,12 +16,8 @@ export type {
 export const railRows = (slot: "top" | "footer"): NavItem[] =>
   RAIL_ROWS.filter((r) => r.slot === slot).map((r) => r.item);
 
-/** Every page in the nav, area-owned or not — the map the shell and the titles
- *  read. A loose surface an area already owns is skipped: its page is here under
- *  its own label, and listing it twice would give a route two answers.
- *
- *  Note this reads the *surfaces*, never the rail rows. A page's existence does
- *  not depend on the rail drawing it. */
+/** Every page in the nav, read from the surfaces and never the rail rows. A loose surface an
+ *  area owns is skipped, so no route has two answers. */
 export function flattenNav(areas: NavArea[] = AREAS): NavMatch[] {
   const owned = areas.flatMap((area) =>
     area.items.map((item) => ({ item, area })),
@@ -39,9 +35,7 @@ function matchesHref(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-/** Longest match wins — without that rule `/admin/access-tokens` resolves
- *  through `/admin/tokens`, and every detail route lands on whichever item
- *  happened to be declared first. */
+/** Longest match wins, so a nested route doesn't land on whichever item is declared first. */
 function longestMatch(
   pathname: string,
   areas: NavArea[],
@@ -60,10 +54,8 @@ function longestMatch(
   return best;
 }
 
-/** The area a route belongs to, or `undefined` when no area owns it — `/`, a
- *  pinned page like `/chat`, and any unlisted route. The caller renders a neutral
- *  state rather than guessing: naming an area the operator isn't in is worse than
- *  naming none. */
+/** `undefined` when no area owns the route (`/`, `/chat`, unlisted ones): callers render a
+ *  neutral state, since naming the wrong area is worse than naming none. */
 export function areaForPath(
   pathname: string,
   areas: NavArea[] = AREAS,
@@ -83,9 +75,7 @@ export function itemForPath(
   return longestMatch(pathname, areas)?.item;
 }
 
-/** Whether a route is backed by the real backend. Drives the NOT CONNECTED
- *  overlay. `/` has no nav entry but is connected; a parent of connected
- *  children counts too. */
+/** Whether the real backend serves a route; drives the NOT CONNECTED overlay. */
 export function isConnectedRoute(
   pathname: string,
   areas: NavArea[] = AREAS,
@@ -97,29 +87,4 @@ export function isConnectedRoute(
       (matchesHref(pathname, item.href) ||
         item.href.startsWith(`${pathname}/`)),
   );
-}
-
-/**
- * Routes handed the content region flush at the top and bottom, rather than inset like
- * a page.
- *
- * Nearly every surface here is a **document**: it scrolls inside the shell's `main`,
- * wants an even margin around it, and its `PageHeader` registration marks frame the
- * header row against that margin (§9). The chat room is not. It is a full-height
- * application surface — its own header, its own scroll container, a composer docked to
- * the bottom — so it already spaces itself, and the shell's top inset lands as empty
- * ground above a header that needed none, pushing the transcript down by a row of text
- * on every screen size. The bottom inset went the same way: under a docked composer it
- * was a band of dead page between the input and the window's edge, and the room keeps
- * the few pixels its composer's corner ticks need itself. The sides still hold the
- * column off the rail.
- *
- * A list rather than a flag on `NavItem`: this is the shell deciding how to hand over
- * its region, which is not something a nav entry knows or should carry.
- */
-const FLUSH_ROUTES = ["/chat"];
-
-/** Whether this route frames itself and should not be inset at the top or bottom. */
-export function isFlushRoute(pathname: string): boolean {
-  return FLUSH_ROUTES.some((href) => matchesHref(pathname, href));
 }

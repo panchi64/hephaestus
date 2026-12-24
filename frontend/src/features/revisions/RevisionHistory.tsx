@@ -2,6 +2,7 @@ import { createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   Button,
+  DiffBar,
   DiffView,
   ErrorState,
   Panel,
@@ -49,18 +50,14 @@ function ChangeList(props: { changes: FileChange[] }): JSX.Element {
                   {c.path}
                 </Text>
                 <Show when={stats()}>
-                  {(s) => (
-                    <Text variant="micro" tone="dim">
-                      +{s().added} −{s().removed}
-                    </Text>
-                  )}
+                  {(s) => <DiffBar added={s().added} removed={s().removed} />}
                 </Show>
               </Row>
               <Show
                 when={c.patch}
                 fallback={
-                  <Text variant="meta" tone="dim">
-                    Binary file — no text diff.
+                  <Text variant="caption" tone="dim">
+                    Binary file, so there's no text diff.
                   </Text>
                 }
               >
@@ -74,8 +71,7 @@ function ChangeList(props: { changes: FileChange[] }): JSX.Element {
   );
 }
 
-/** Published versions of a skill or agent, the diff of each against the item as
- *  it is now, and the unpublished changes awaiting review. `base` is the item's
+/** A skill's or agent's published versions and unpublished changes. `base` is the item's
  *  revisions path (see `revisionsBase`). */
 export function RevisionHistory(props: {
   base: string;

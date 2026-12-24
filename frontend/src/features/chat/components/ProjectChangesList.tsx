@@ -22,11 +22,8 @@ import {
 } from "../data";
 import { threadToast, whileShown } from "../whileShown";
 
-/**
- * What the thread changed in the operator's own project folders, and the way to put it
- * back. Unlike a worktree's branch there is nothing to merge: these edits are already in
- * their working copy, so the decision here is whether to keep them.
- */
+/** Unlike a worktree's branch, these edits are already in the operator's working copy, so
+ *  there is nothing to merge: they are kept or put back. */
 
 const STATUS: Record<ChangedFile["status"], { word: string; tone: TextTone }> =
   {
@@ -122,7 +119,7 @@ function ChangeRow(props: {
               <Show
                 when={read().patch}
                 fallback={
-                  <Text variant="micro" tone="dim" class="block px-3 py-2">
+                  <Text variant="caption" tone="dim" class="block px-3 py-2">
                     Not a text file.
                   </Text>
                 }
@@ -204,7 +201,7 @@ export function ProjectChangesList(props: {
   return (
     <div class="flex min-h-0 flex-col">
       <div class="flex shrink-0 flex-wrap items-center gap-2 px-3 py-2">
-        <Text variant="micro" tone="dim" class="min-w-0 flex-1">
+        <Text variant="caption" tone="dim" class="min-w-0 flex-1">
           Changed in your own project folders. These edits are already in your
           working copy.
         </Text>

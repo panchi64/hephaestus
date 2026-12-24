@@ -30,7 +30,7 @@ export function RuntimeCard(props: { runtime: RuntimeInfo }): JSX.Element {
         <For each={props.runtime.roles}>
           {(r) => (
             <>
-              <Text variant="meta" tone="dim" class="uppercase">
+              <Text variant="meta" tone="dim">
                 {ROLE_NAMES[r.role] ?? r.role}
               </Text>
               <Text
@@ -43,13 +43,13 @@ export function RuntimeCard(props: { runtime: RuntimeInfo }): JSX.Element {
             </>
           )}
         </For>
-        <Text variant="meta" tone="dim" class="uppercase">
+        <Text variant="meta" tone="dim">
           Tools
         </Text>
         <Text variant="micro" tone="bright">
           {`${props.runtime.tools.enabled} of ${props.runtime.tools.total} enabled`}
         </Text>
-        <Text variant="meta" tone="dim" class="uppercase">
+        <Text variant="meta" tone="dim">
           Tracing
         </Text>
         <Text variant="micro" tone={props.runtime.tracing ? "bright" : "dim"}>

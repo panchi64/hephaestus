@@ -101,7 +101,7 @@ function MessagePanel(props: {
             <Text variant="micro" tone="dim">
               From
             </Text>
-            <Text variant="label" tone="default">
+            <Text variant="name" tone="default">
               {props.message.fromName}
             </Text>
             <Text variant="micro" tone="dim" class="min-w-0 break-all">

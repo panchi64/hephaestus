@@ -19,9 +19,6 @@ function Cell(props: {
 }): JSX.Element {
   return (
     <div class="flex min-w-0 flex-col gap-0.5">
-      {/* `plate` names the cell, `meta` reports what is in it — the legend/readout
-          split (§4), which is also what keeps two lines of mono from reading as one
-          block of grey. */}
       <Text variant="plate" tone="dim">
         {props.label}
       </Text>
@@ -35,18 +32,8 @@ function Cell(props: {
   );
 }
 
-/**
- * What this thread was, for an operator who has just come back to it: the summary the
- * backend's utility model writes once a thread has been idle a while, collapsed to a
- * couple of lines with MORE.
- *
- * Two figures sit under it because the summary can't carry them: when the thread
- * opened, and the last run's outcome (a summary written before a failure won't say so).
- * A `Panel` rather than a `ConsoleGroup`, which is not for prose (§7).
- *
- * Absent with no summary yet, a thread quiet for less than `COLD_AFTER_MS`, or a run in
- * flight, where the live state is the answer.
- */
+/** The backend writes the summary once a thread has idled. The last outcome is shown beside it
+ *  because a summary written before a failure won't say so. */
 export function ThreadRecap(props: {
   /** The thread, as the shared session list already knows it. */
   summary: () => ChatSummary | undefined;
@@ -55,8 +42,6 @@ export function ThreadRecap(props: {
   /** Put it away for this visit. */
   onDismiss: () => void;
 }): JSX.Element {
-  /** The thread's state at rest — the same derivation `showThreadRecap` runs, read from
-   *  the one place that owns it rather than resolved again here. */
   const state = createMemo(() => {
     const s = props.summary();
     return s ? runState(s) : undefined;
@@ -87,10 +72,6 @@ export function ThreadRecap(props: {
             </Button>
           }
         >
-          {/* The reading register, not the interface one: this is a paragraph the
-              operator reads, sitting above a transcript set at the same size, and
-              dropping it to 13px chrome would make the one thing the band exists to
-              say the smallest thing in it (§4). */}
           <ExpandableText
             text={s().workSummary ?? ""}
             limit={RECAP_PREVIEW_CHARS}
@@ -103,9 +84,7 @@ export function ThreadRecap(props: {
               label="Opened"
               value={relativeTime(s().createdAt, new Date(now()))}
             />
-            {/* Absent when the backend has nothing to say — the run registry is
-                bounded, so a thread that plainly finished can carry no outcome, and a
-                cell reading UNKNOWN would invent a state out of a missing record. */}
+            {/* The run registry is bounded, so a finished thread can carry no outcome. */}
             <Show when={state()}>
               {(st) => (
                 <Cell

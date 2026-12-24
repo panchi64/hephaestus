@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from typing import override
 
-from sqlalchemy import or_
-from sqlmodel import Session, col, select
+from sqlmodel import Session, col, func, select
 
 from core.db import in_session
 from models.conversation import Conversation, Message
-from services.embeddings import embed_and_seal_rows
+from services.embeddings import ProgressReport, embed_and_seal_rows, needs_embedding
 
 from .core import StoreCore
 from .rows import EmbedJob
@@ -40,6 +39,25 @@ class EmbeddingMixin(StoreCore):
         :meth:`reindex_embeddings`."""
         return await self.reindex_embeddings(owner_id, current_model=None, batch_size=batch_size)
 
+    async def count_stale(
+        self, owner_id: str, *, current_model: str | None = None, include_private: bool = True
+    ) -> int:
+        """The most messages :meth:`reindex_embeddings` would report embedding: it skips the
+        blank ones, which can't be told apart without opening them."""
+
+        def work(session: Session) -> int:
+            query = (
+                select(func.count())
+                .select_from(Message)
+                .join(Conversation, col(Message.conversation_id) == Conversation.id)
+                .where(Conversation.owner_id == owner_id, needs_embedding(Message, current_model))
+            )
+            if not include_private:
+                query = query.where(col(Conversation.private).is_(False))
+            return session.exec(query).one()
+
+        return await in_session(self._engine, work)
+
     async def reindex_embeddings(
         self,
         owner_id: str,
@@ -47,15 +65,12 @@ class EmbeddingMixin(StoreCore):
         current_model: str | None = None,
         batch_size: int = 64,
         include_private: bool = True,
+        on_progress: ProgressReport | None = None,
     ) -> int:
-        """Best-effort: (re-)embed content-bearing messages whose vector is missing,
-        or — when ``current_model`` is given — was produced by a different model than
-        the one now configured. The latter is the heal path after the operator changes
-        the embedding model: EMB-2 segregates vectors by model, so stale vectors fall
-        back to keyword search until re-embedded into the current space. Returns how
-        many were embedded; without ``include_private`` private threads are embedded all
-        the same but left out of that number. A no-op when the embedder is unavailable, so
-        a backlog stays keyword-searchable until an embedder exists, then this lifts it."""
+        """Embed messages with no vector or, when ``current_model`` is given, one from another
+        model: until then they are found by keyword only. Best-effort. Returns how many were
+        embedded; without ``include_private`` private threads are embedded all the same but
+        left out of that number."""
         if self._embedder is None:
             return 0
 
@@ -63,17 +78,8 @@ class EmbeddingMixin(StoreCore):
             query = (
                 select(Message.id, Message.text, Conversation.private)
                 .join(Conversation, col(Message.conversation_id) == Conversation.id)
-                .where(Conversation.owner_id == owner_id)
+                .where(Conversation.owner_id == owner_id, needs_embedding(Message, current_model))
             )
-            if current_model is None:
-                query = query.where(col(Message.embedding_enc).is_(None))
-            else:
-                query = query.where(
-                    or_(
-                        col(Message.embedding_enc).is_(None),
-                        col(Message.embedding_model) != current_model,
-                    )
-                )
             rows = session.exec(query).all()
             return [(rid, self._vault.decrypt_str(text), private) for rid, text, private in rows]
 
@@ -93,4 +99,5 @@ class EmbeddingMixin(StoreCore):
             pending=items,
             batch_size=batch_size,
             uncounted=uncounted,
+            on_progress=on_progress,
         )

@@ -102,9 +102,7 @@ export function VaultGate(props: { configured: boolean }): JSX.Element {
               <Text variant="micro" tone="dim">
                 Strength
               </Text>
-              <StatusFlag status={s().status} dot>
-                {s().label}
-              </StatusFlag>
+              <StatusFlag status={s().status}>{s().label}</StatusFlag>
               <Text variant="caption" tone="dim">
                 Use 12+ characters mixing case, digits, and symbols.
               </Text>

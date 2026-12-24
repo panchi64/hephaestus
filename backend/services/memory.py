@@ -26,7 +26,7 @@ from itertools import batched
 from typing import override
 
 import numpy as np
-from sqlalchemy import Engine, func, or_
+from sqlalchemy import Engine, func
 from sqlmodel import Session, col, select
 
 from core.db import get_owned, in_session
@@ -35,10 +35,12 @@ from core.vault import Vault, VaultLocked
 from models.memory import Memory
 from services.embeddings import (
     Embedder,
+    ProgressReport,
     decode_vector,
     embed_and_seal_rows,
     embed_query,
     encode_vector,
+    needs_embedding,
 )
 from services.memory_files import MemoryFile, MemoryFolder, is_file_id, render
 from services.ranking import cosine as _cosine
@@ -468,31 +470,39 @@ class MemoryStore:
 
         return await in_session(self._engine, work)
 
+    async def count_stale(self, owner_id: str, *, current_model: str | None = None) -> int:
+        """The most memories :meth:`reembed` would embed: it skips the blank ones, which
+        can't be told apart without opening them."""
+        await self.sync(owner_id)
+
+        def work(session: Session) -> int:
+            return session.exec(
+                select(func.count())
+                .select_from(Memory)
+                .where(Memory.owner_id == owner_id, needs_embedding(Memory, current_model))
+            ).one()
+
+        return await in_session(self._engine, work)
+
     async def reembed(
-        self, owner_id: str, *, current_model: str | None = None, batch_size: int = 64
+        self,
+        owner_id: str,
+        *,
+        current_model: str | None = None,
+        batch_size: int = 64,
+        on_progress: ProgressReport | None = None,
     ) -> int:
-        """Re-embed memories whose vector is missing, or was produced by a model
-        other than ``current_model`` — the heal path after the operator changes the
-        embedding model. EMB-2 segregates vectors by model, so a stale vector silently
-        falls back to keyword recall until this re-embeds it into the current space.
-        Best-effort: a degraded embedder stops the run and leaves the rest for next
-        time. Returns how many memories were re-embedded."""
+        """Re-embed memories with no vector, or one from a model other than
+        ``current_model``: until then they are found by keyword only. Best-effort. Returns
+        how many were re-embedded."""
         await self.sync(owner_id)
 
         def pending(session: Session) -> list[tuple[str, str]]:
-            # Filter stale rows in SQL so only those that need re-embedding are
-            # loaded and decrypted (not the whole table).
-            query = select(Memory).where(Memory.owner_id == owner_id)
-            if current_model is None:
-                query = query.where(col(Memory.embedding_enc).is_(None))
-            else:
-                query = query.where(
-                    or_(
-                        col(Memory.embedding_enc).is_(None),
-                        col(Memory.embedding_model) != current_model,
-                    )
+            rows = session.exec(
+                select(Memory).where(
+                    Memory.owner_id == owner_id, needs_embedding(Memory, current_model)
                 )
-            rows = session.exec(query).all()
+            ).all()
             return [(row.id, self._vault.decrypt_str(row.content_enc)) for row in rows]
 
         rows = await in_session(self._engine, pending)
@@ -505,6 +515,7 @@ class MemoryStore:
             model_cls=Memory,
             pending=items,
             batch_size=batch_size,
+            on_progress=on_progress,
         )
 
     # --- internals --------------------------------------------------------

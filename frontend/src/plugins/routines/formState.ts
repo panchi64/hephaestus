@@ -99,6 +99,7 @@ export function formFromTemplate(template: RoutineTemplate): FormState {
     approved: true,
     conversationId: null,
     upcoming: [],
+    recentRuns: [],
     preAuthorized: [],
     enabled: true,
     createdAt: "",

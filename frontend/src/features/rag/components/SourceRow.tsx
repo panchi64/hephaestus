@@ -57,14 +57,18 @@ export function SourceRow(props: {
             <Text variant="micro" tone="dim">
               {plural(props.source.docCount, "item")}
             </Text>
-            <Text variant="micro" tone="dim" class="hidden sm:inline">
-              {props.source.lastIndexedAt
-                ? relativeTime(props.source.lastIndexedAt)
-                : "—"}
-            </Text>
-            <StatusFlag status={INDEX_STATUS[props.source.status].flag}>
-              {INDEX_STATUS[props.source.status].label}
-            </StatusFlag>
+            <Show when={props.source.lastIndexedAt}>
+              {(at) => (
+                <Text variant="micro" tone="dim" class="hidden sm:inline">
+                  {relativeTime(at())}
+                </Text>
+              )}
+            </Show>
+            <Show when={props.source.status !== "indexed"}>
+              <StatusFlag status={INDEX_STATUS[props.source.status].flag}>
+                {INDEX_STATUS[props.source.status].label}
+              </StatusFlag>
+            </Show>
           </span>
         }
       />

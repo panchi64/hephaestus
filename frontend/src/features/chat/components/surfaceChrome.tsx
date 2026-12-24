@@ -1,30 +1,14 @@
-/**
- * The pieces every viewport surface body is built from.
- *
- * Each of these was written out by hand in every surface that needed it — the scrolling
- * gutter in all of them, the ruled summary line in three, the plate-and-count heading in
- * three, the collapsible card five times — and hand copies drift: one card grew a
- * different body gap, one heading lost its count's `tabular-nums`. One definition each,
- * with the differences that were real kept as props.
- *
- * Chat-specific rather than `~/ui`, because every consumer is a viewport surface and the
- * gutter here is the pane header's, not a general one.
- */
+/** Shared pieces of viewport surface bodies. Not in `~/ui`: the gutter is the pane header's. */
 
 import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Collapse, Text, cx, type IconName } from "~/ui";
 import { ProcessRow, Sep } from "./ProcessRow";
 
-/** The frame a surface row sits in: square, one hairline, no fill and no shadow — the
- *  console register's ruled cell (design §6, §7). Contents of a framed region are bare,
- *  so a rounded, lifted card inside the pane's own frame was a container in a
- *  container. */
+/** A ruled cell, with no fill or shadow inside the pane's own frame (design §6, §7). */
 const SURFACE_CARD = "overflow-hidden border border-line";
 
-/** Surfaces respond to the pane, never the viewport: the operator drags the pane from
- *  320 to 1200px on one screen, so a list goes to two columns where the *pane* has room
- *  for two readable cards (`@3xl`, from the pane frame's container). */
+/** `@3xl` queries the pane frame's container, not the viewport: the pane is draggable. */
 const COLUMNS = "grid grid-cols-1 items-start @3xl:grid-cols-2";
 
 const GAP = { 1: "gap-1", 1.5: "gap-1.5", 2: "gap-2" } as const;
@@ -51,8 +35,7 @@ export function SurfaceBody(props: {
   );
 }
 
-/** The figures a whole surface is read against, on one ruled line that wraps rather
- *  than truncates — every figure on it is one the operator came for. */
+/** A surface's headline figures; the line wraps and never truncates them. */
 export function SurfaceSummary(props: {
   /** `center` where the line leads with a flag, whose box is taller than its text. */
   align?: "baseline" | "center";
@@ -113,7 +96,7 @@ export function SurfaceSection(props: {
         {props.extra}
       </div>
       <Show when={props.hint}>
-        <Text variant="micro" tone="dim">
+        <Text variant="caption" tone="dim">
           {props.hint}
         </Text>
       </Show>
@@ -124,13 +107,7 @@ export function SurfaceSection(props: {
   );
 }
 
-/**
- * One collapsible row on a surface: a `ProcessRow` on a card, opening onto a body.
- *
- * The open state stays with the caller, because callers rest differently — a failed
- * command opens itself whenever it fails, everything else rests shut — and each of those is a `createAdoptedOpen` call the card should not
- * second-guess.
- */
+/** The open state stays with the caller, because callers rest differently. */
 export function SurfaceCard(props: {
   open: boolean;
   onToggle: () => void;
@@ -166,7 +143,6 @@ export function SurfaceCard(props: {
           {props.detail}
         </Text>
       </ProcessRow>
-      {/* `Collapse`, one animation vocabulary for "a row opening in a panel". */}
       <Collapse open={props.open && props.hasBody !== false}>
         <div
           class={cx(

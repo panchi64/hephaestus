@@ -8,21 +8,8 @@ import { couldnt } from "../couldnt";
 import type { CommandBoundaryFacts } from "../model";
 
 /**
- * What a command said it needed, and what actually held it to that.
- *
- * Rendered as a pair because the two can disagree: `reach` is the model's declaration,
- * checked against every path the command names before it runs; `fenced` is whether an OS
- * fence built from it was applied. A command can declare the workspace and still run
- * unfenced (a host with no sandbox primitive), so showing one alone would present a
- * claim as enforcement or vice versa.
- *
- * Both arrive on the result at every permission level; only Auto produces a review row.
- * Renders nothing when neither is present (never executed, or an older thread); there is
- * no UNKNOWN state. The host-reach command tool reports the fence verdict without a
- * `reach` and shows it alone.
- *
- * Takes the facts, not a command, so it serves both a terminal and the tool card a
- * backgrounded command renders as.
+ * `reach` is the model's declaration and `fenced` whether an OS fence was applied, so both are
+ * shown: a claim must not read as enforcement. The host-reach tool sends no `reach`.
  */
 export function CommandBoundary(props: {
   command: CommandBoundaryFacts;
@@ -54,7 +41,7 @@ export function CommandBoundary(props: {
               Unfenced
             </Text>
             <Show when={r().unfencedReason}>
-              <Text variant="micro" tone="dim" class="min-w-0 break-words">
+              <Text variant="caption" tone="dim" class="min-w-0 break-words">
                 {r().unfencedReason}
               </Text>
             </Show>
@@ -65,15 +52,8 @@ export function CommandBoundary(props: {
   );
 }
 
-/**
- * The fence explaining a failure it caused: `Operation not permitted` on a write outside
- * the worktree reads as a broken command but is the fence working. The backend emits the
- * note only when it recognises that case.
- *
- * When the note names a host a VM command was refused, the operator can allow it for the
- * thread from here. A host-reach refusal names no host and gets no button, since allowing
- * a domain widens the VM's egress, which a command on the operator's machine never used.
- */
+/** A host-reach refusal names no host and gets no button: allowing a domain widens the VM's
+ *  egress, which a command on the operator's machine never used. */
 export function FenceNote(props: {
   command: CommandBoundaryFacts;
 }): JSX.Element {
@@ -115,7 +95,7 @@ function AllowHost(props: { host: string }): JSX.Element {
       <Show
         when={state() !== "allowed"}
         fallback={
-          <Text variant="micro" tone="dim" class="break-words">
+          <Text variant="caption" tone="dim" class="break-words">
             {props.host} is allowed for this thread. Retry the command and it
             can reach it.
           </Text>

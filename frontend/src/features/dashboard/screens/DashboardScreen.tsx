@@ -1,12 +1,7 @@
 import { createEffect, createMemo, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Composer, errorText, toast } from "~/ui";
-import {
-  overviewBand,
-  refreshOverview,
-  useActiveRuns,
-  useOverview,
-} from "../data";
+import { useActiveRuns, useOverview } from "../data";
 import {
   buildActivity,
   degraded,
@@ -16,7 +11,6 @@ import {
 import { dayPartOf, pickGreeting } from "../greetings";
 import { HomePlate } from "../components/HomePlate";
 import { ActivityLedger } from "../components/ActivityLedger";
-import { SystemFooter } from "../components/SystemFooter";
 import {
   newThread,
   openThread,
@@ -25,12 +19,8 @@ import {
   useChatSessionsError,
   useChatSessionsFailed,
 } from "~/features/chat/data";
-import {
-  effectiveContextWindow,
-  sendBlockedReason,
-  effectiveSelection,
-  selectedModelLabel,
-} from "~/lib/stores/models";
+import { useAmbientField } from "~/lib/stores/ambient";
+import { sendBlockedReason, effectiveSelection } from "~/lib/stores/models";
 import { ModelPicker } from "~/app/ModelPicker";
 import { createComposerAttachments } from "~/features/uploads/data";
 import { createComposerCommands } from "~/features/chat/commands/useComposerCommands";
@@ -48,10 +38,9 @@ const ACTIVITY_LIMIT = 8;
 
 const GREETING_KEY = "heph.home.greeting";
 
-/** The launchpad. */
 export function DashboardScreen(): JSX.Element {
-  const overview = useOverview();
-  const settledOverview = createSettled(overview);
+  useAmbientField();
+  const settledOverview = createSettled(useOverview());
   const settledRuns = createSettled(useActiveRuns());
   const sessions = useChatSessions();
   const sessionsFailed = useChatSessionsFailed();
@@ -71,8 +60,7 @@ export function DashboardScreen(): JSX.Element {
   createEffect(greeting, (g) => writeLS(GREETING_KEY, g));
   const today = createMemo(() => weekdayDate(new Date(now())));
 
-  // Settled copies: the plate, digest and ledger sit outside the footer's boundary
-  // and must not wait on the polled reads.
+  // Settled copies: the plate, digest and ledger must not wait on the polled reads.
   const caps = () => settledOverview.value()?.capabilities ?? [];
   const lit = createMemo(() => degraded(caps()));
   const activity = createMemo(() =>
@@ -110,12 +98,8 @@ export function DashboardScreen(): JSX.Element {
     return o ? `HEPH ${o.version} · ${today()}` : undefined;
   };
 
-  /**
-   * The launchpad's `/` menu. No `@` beside it: that browses a thread's own files, and
-   * there is no thread here yet. The route withholds `compact`, `fork` and `retitle`
-   * without a conversation; `level` is staged onto the handoff and applied as the
-   * thread is created.
-   */
+  // No `@` menu: it browses a thread's files. The route withholds `compact`, `fork` and
+  // `retitle` without a conversation; `level` is staged and applied as the thread is created.
   const commands = createComposerCommands(
     () => null,
     // The project staged for the next thread, so a repository's own `.claude/commands`
@@ -158,56 +142,46 @@ export function DashboardScreen(): JSX.Element {
   };
 
   return (
-    // Centred as one block; a long ledger fills the page and scrolls.
-    <div class="mx-auto flex min-h-full w-full max-w-[880px] flex-col justify-center py-8">
-      <HomePlate
-        eyebrow={eyebrow()}
-        greeting={greeting()}
-        digest={digest()}
-        status={plateStatus()}
-      />
-
-      {/* The focal point, and the only framed object on the page. It always opens a
-          new thread, so it carries no echo of an existing one's ask: those live in
-          the ledger below. */}
-      <div class="mt-6">
-        <Composer
-          size="lg"
-          title="Talos · ready"
-          autofocus
-          storageKey="home-new"
-          placeholder="Ask anything, request a summary, or describe a task…"
-          onSend={handleStart}
-          attachments={attachments}
-          menu={commands}
-          sendBlocked={sendBlockedReason()}
-          trailing={<ModelPicker />}
+    <div class="scrollbar-thin h-full overflow-y-auto px-6">
+      {/* Centred as one block; a long ledger fills the page and scrolls. */}
+      <div class="mx-auto flex min-h-full w-full max-w-[880px] flex-col justify-center py-8">
+        <HomePlate
+          eyebrow={eyebrow()}
+          greeting={greeting()}
+          digest={digest()}
+          status={plateStatus()}
         />
-      </div>
 
-      <div class="mt-8">
-        <ActivityLedger
-          activity={activity()}
-          loading={sessions() === undefined}
-          failure={
-            sessions() === undefined && sessionsFailed()
-              ? { hint: errorText(sessionsError()) }
-              : undefined
-          }
-          onRetry={refreshSessions}
-          onOpen={openThread}
-        />
-      </div>
+        {/* Always opens a new thread, so it carries no echo of an existing one's ask:
+          those live in the ledger below. */}
+        <div class="mt-6">
+          <Composer
+            size="lg"
+            title="Talos · ready"
+            autofocus
+            storageKey="home-new"
+            placeholder="Ask anything, request a summary, or describe a task…"
+            onSend={handleStart}
+            attachments={attachments}
+            menu={commands}
+            sendBlocked={sendBlockedReason()}
+            trailing={<ModelPicker />}
+          />
+        </div>
 
-      <div class="mt-8">
-        <SystemFooter
-          overview={overview}
-          degraded={lit()}
-          onRetry={refreshOverview}
-          band={(o) =>
-            overviewBand(o, selectedModelLabel(), effectiveContextWindow())
-          }
-        />
+        <div class="mt-8">
+          <ActivityLedger
+            activity={activity()}
+            loading={sessions() === undefined}
+            failure={
+              sessions() === undefined && sessionsFailed()
+                ? { hint: errorText(sessionsError()) }
+                : undefined
+            }
+            onRetry={refreshSessions}
+            onOpen={openThread}
+          />
+        </div>
       </div>
     </div>
   );

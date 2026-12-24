@@ -2,7 +2,6 @@ import {
   preference,
   resolveTheme,
   setTheme,
-  toggleTheme,
   type ThemeMode,
   type ThemePreference,
 } from "./theme-store";
@@ -19,6 +18,5 @@ export function useTheme() {
       return resolveTheme(preference());
     },
     set: setTheme,
-    toggle: toggleTheme,
   };
 }

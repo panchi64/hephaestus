@@ -1,13 +1,6 @@
 import { createEffect, createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import {
-  Button,
-  InstrumentBand,
-  Resource,
-  Stack,
-  StatusFlag,
-  type TextTone,
-} from "~/ui";
+import { Button, Resource, Stack, StatusFlag } from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
 import { clockTime } from "~/lib/format";
 import { createSettled } from "~/lib/settled";
@@ -18,21 +11,11 @@ import {
   useServiceHealth,
 } from "../data";
 import type { ServiceHealth } from "../model";
+import { InstrumentBand } from "../components/InstrumentBand";
 import { RuntimeCard } from "../components/RuntimeCard";
 import { ServiceGrid } from "../components/ServiceGrid";
 import { ServiceDrawer } from "../components/ServiceDrawer";
-import {
-  healthFlag,
-  overallHealth,
-  serviceCount,
-  type OverallHealth,
-} from "../components/status";
-
-const overallTone: Record<OverallHealth, TextTone> = {
-  nominal: "bright",
-  warn: "warn",
-  alert: "alert",
-};
+import { healthFlag, overallHealth, serviceCount } from "../components/status";
 
 export function HealthScreen(): JSX.Element {
   const services = useServiceHealth();
@@ -80,12 +63,7 @@ export function HealthScreen(): JSX.Element {
         section="health"
         status={
           <Show when={rows().length}>
-            <StatusFlag
-              status={healthFlag[overall()]}
-              dot={overall() !== "nominal"}
-            >
-              {overall().toUpperCase()}
-            </StatusFlag>
+            <StatusFlag status={healthFlag[overall()]}>{overall()}</StatusFlag>
           </Show>
         }
         actions={
@@ -115,11 +93,6 @@ export function HealthScreen(): JSX.Element {
           <Stack gap={6}>
             <InstrumentBand
               items={[
-                {
-                  label: "Overall",
-                  value: overall().toUpperCase(),
-                  tone: overallTone[overall()],
-                },
                 {
                   label: "Nominal",
                   value: `${count().nominal} / ${count().active}`,

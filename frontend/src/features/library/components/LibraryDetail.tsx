@@ -270,9 +270,14 @@ export function LibraryDetail(props: LibraryDetailProps): JSX.Element {
                         <Text variant="meta" tone="dim">
                           {p.label}
                         </Text>
-                        <div class="min-w-0 break-words font-mono text-code text-bright">
+                        <Text
+                          as="div"
+                          variant="code"
+                          tone="bright"
+                          class="min-w-0 break-words"
+                        >
                           {p.value}
-                        </div>
+                        </Text>
                       </div>
                     )}
                   </For>

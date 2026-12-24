@@ -7,10 +7,10 @@ import {
   type PermissionLevel,
 } from "../model";
 
-/** Each level's square, warmer the more the level may do without asking. */
+/** Each level's square: hollow, filled, and red for the one level that never asks. */
 const SWATCH: Record<PermissionLevel, string> = {
-  plan: "bg-mark",
-  auto: "bg-warn",
+  plan: "border border-mark",
+  auto: "bg-text",
   full: "bg-alert",
 };
 

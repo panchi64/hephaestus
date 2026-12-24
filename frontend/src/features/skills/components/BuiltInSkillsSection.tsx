@@ -65,20 +65,20 @@ function BuiltInPanel(props: { skills: BuiltInSkill[] }): JSX.Element {
       >
         <For each={skills()} keyed={(skill) => skill.name}>
           {(skill) => (
-            <div class="px-4 py-2">
+            <div class="border-b border-line px-3 py-2 last:border-b-0">
               <Disclosure
                 label={skill().name}
                 labelNode={
                   <span class="flex min-w-0 flex-1 flex-col items-start overflow-hidden">
                     <Text
-                      variant="body"
+                      variant="label"
                       tone="bright"
                       class="block w-full truncate"
                     >
                       {skill().name}
                     </Text>
                     <Text
-                      variant="label"
+                      variant="caption"
                       tone="dim"
                       class="block w-full truncate"
                     >
@@ -97,7 +97,7 @@ function BuiltInPanel(props: { skills: BuiltInSkill[] }): JSX.Element {
                 }
                 trailing={
                   <Show when={skill().shadowed}>
-                    <StatusFlag status="idle">SHADOWED</StatusFlag>
+                    <StatusFlag>Shadowed</StatusFlag>
                   </Show>
                 }
                 actions={
