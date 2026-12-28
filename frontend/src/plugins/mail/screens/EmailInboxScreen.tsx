@@ -31,7 +31,6 @@ export function EmailInboxScreen(): JSX.Element {
   const [accountTask, setAccountTask] = createSignal<AccountTask | null>(null);
   const [signingIn, setSigningIn] = createSignal(false);
   const [compose, setCompose] = createSignal<ComposeStart | null>(null);
-  const [foldersOpen, setFoldersOpen] = createSignal(false);
   /** The open mailbox's readouts, while there is one. */
   const [mailbox, setMailbox] = createSignal<() => HeaderReadout[]>();
 
@@ -84,15 +83,6 @@ export function EmailInboxScreen(): JSX.Element {
           <Show when={account()}>
             {(selected) => (
               <>
-                <Button
-                  variant="ghost"
-                  leading="folder"
-                  class="lg:hidden"
-                  aria-label="Folders"
-                  onClick={() => setFoldersOpen(true)}
-                >
-                  <span class="max-md:hidden">Folders</span>
-                </Button>
                 <AccountPicker
                   accounts={settled.value() ?? []}
                   selected={selected()}
@@ -141,8 +131,6 @@ export function EmailInboxScreen(): JSX.Element {
             {(id) => (
               <Mailbox
                 accountId={id}
-                foldersOpen={foldersOpen()}
-                onFoldersClose={() => setFoldersOpen(false)}
                 onReply={setCompose}
                 onReadouts={(read) => setMailbox(() => read)}
               />

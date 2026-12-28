@@ -58,7 +58,7 @@ export function Panel(props: PanelProps): JSX.Element {
         <header
           class={cx(
             "flex shrink-0 items-center gap-3 border-b border-line bg-raised",
-            props.dense ? "min-h-6 px-2 py-0.5" : "min-h-8 px-3 py-1",
+            props.dense ? "min-h-6 px-2 py-0.5" : "min-h-8 px-3 py-0.5",
           )}
         >
           <Show when={props.label}>

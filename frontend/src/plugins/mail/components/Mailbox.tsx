@@ -1,13 +1,6 @@
 import { createSignal, onSettled, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import {
-  Button,
-  Drawer,
-  Panel,
-  toast,
-  errorText,
-  type HeaderReadout,
-} from "~/ui";
+import { Button, Panel, toast, errorText, type HeaderReadout } from "~/ui";
 import { createSettled } from "~/lib/settled";
 import type { ComposeStart } from "../compose";
 import {
@@ -16,17 +9,15 @@ import {
   useEmailMessages,
   useEmailSpam,
 } from "../data";
+import { foldersCollapsed } from "../folderColumn";
 import { inboxFolderId } from "../folders";
-import type { EmailFolder, EmailMessage } from "../model";
-import { FolderRail } from "./FolderRail";
+import type { EmailMessage } from "../model";
+import { FolderColumn, FolderMenu, type FolderListProps } from "./Folders";
 import { MessageList } from "./MessageList";
 import { ReadingPane } from "./ReadingPane";
 
 export interface MailboxProps {
   accountId: string;
-  /** The small-screen folders drawer. */
-  foldersOpen: boolean;
-  onFoldersClose: () => void;
   onReply: (start: ComposeStart) => void;
   /** Hands the page header this mailbox's readouts, and takes them back on unmount. */
   onReadouts: (read: (() => HeaderReadout[]) | undefined) => void;
@@ -63,7 +54,6 @@ export function Mailbox(props: MailboxProps): JSX.Element {
     setPickedFolderId(folder);
     setSpamView(spamOnly);
     setMessageId(null);
-    props.onFoldersClose();
   }
 
   function openMessage(message: EmailMessage): void {
@@ -76,17 +66,27 @@ export function Mailbox(props: MailboxProps): JSX.Element {
     }
   }
 
-  const rail = () => (
-    <FolderRail
-      folders={folders}
-      selectedFolderId={spamView() ? "" : folderId()}
-      // A count that hasn't been read can't say there is no spam, so the row shows.
-      spam={flagged() === 0 ? undefined : { count: flagged() }}
-      spamSelected={spamView()}
-      onFolderSelect={(folder: EmailFolder) => show(folder.id, false)}
-      onSpamSelect={() => show("", true)}
-    />
-  );
+  const folderList: FolderListProps = {
+    folders,
+    get selectedFolderId() {
+      return spamView() ? "" : folderId();
+    },
+    // A count that hasn't been read can't say there is no spam, so the row shows.
+    get spam() {
+      return flagged() === 0 ? undefined : { count: flagged() };
+    },
+    get spamSelected() {
+      return spamView();
+    },
+    onFolderSelect: (folder) => show(folder.id, false),
+    onSpamSelect: () => show("", true),
+  };
+  /** What the message list is showing, which the closed column no longer says. */
+  const listName = () =>
+    spamView()
+      ? "Spam flagged"
+      : (settledFolders.value()?.find(({ id }) => id === folderId())?.name ??
+        "Messages");
 
   onSettled(() => {
     props.onReadouts(() =>
@@ -99,87 +99,80 @@ export function Mailbox(props: MailboxProps): JSX.Element {
   });
 
   return (
-    <>
-      <Drawer
-        dirty={false}
-        open={props.foldersOpen}
-        onClose={() => props.onFoldersClose()}
-        title="Folders"
-        side="left"
-      >
-        {rail()}
-      </Drawer>
-
-      <div class="flex h-full min-h-0 gap-4">
-        <aside class="hidden w-48 shrink-0 flex-col gap-4 lg:flex">
-          {rail()}
+    <div class="flex h-full min-h-0 gap-4">
+      <Show when={!foldersCollapsed()}>
+        <aside class="w-48 shrink-0 max-lg:hidden">
+          <FolderColumn {...folderList} />
         </aside>
+      </Show>
 
-        {/* Below md the list and the open message take turns. */}
-        <section
-          class={[
-            "min-h-0 min-w-0 flex-col md:flex md:w-72 md:flex-none md:shrink-0",
-            messageId() ? "hidden" : "flex flex-1",
-          ]}
-        >
-          <Panel
-            label={spamView() ? "Spam flagged" : "Messages"}
-            meta={
+      {/* Below md the list and the open message take turns. */}
+      <section
+        class={[
+          "min-h-0 min-w-0 flex-col md:flex md:w-72 md:flex-none md:shrink-0",
+          messageId() ? "hidden" : "flex flex-1",
+        ]}
+      >
+        <Panel
+          label={listName()}
+          meta={
+            <>
               <Show when={spamView()}>
                 <Button
                   variant="ghost"
                   size="sm"
+                  leading="chevron-left"
+                  aria-label="Back to inbox"
                   onClick={() => show("", false)}
                 >
-                  Back to inbox
+                  Inbox
                 </Button>
               </Show>
-            }
-            flush
-            class="flex min-h-0 flex-1 flex-col"
-          >
-            <div class="min-h-0 flex-1 overflow-y-auto">
-              <Show
-                when={spamView()}
-                fallback={
-                  <MessageList
-                    messages={messages}
-                    selectedId={messageId()}
-                    emptyMessage="No messages"
-                    emptyHint="This folder is empty."
-                    onOpen={openMessage}
-                  />
-                }
-              >
+              <div class={foldersCollapsed() ? undefined : "lg:hidden"}>
+                <FolderMenu {...folderList} iconOnly={spamView()} />
+              </div>
+            </>
+          }
+          flush
+          class="flex min-h-0 flex-1 flex-col"
+        >
+          <div class="min-h-0 flex-1 overflow-y-auto">
+            <Show
+              when={spamView()}
+              fallback={
                 <MessageList
-                  messages={spam}
+                  messages={messages}
                   selectedId={messageId()}
-                  emptyMessage="No spam flagged"
+                  emptyMessage="No messages"
+                  emptyHint="This folder is empty."
                   onOpen={openMessage}
                 />
-              </Show>
-            </div>
-          </Panel>
-        </section>
-
-        <section
-          class={[
-            "min-h-0 min-w-0 flex-1 flex-col gap-4 md:flex",
-            messageId() ? "flex" : "hidden",
-          ]}
-        >
-          <div class="md:hidden">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setMessageId(null)}
+              }
             >
-              Back to messages
-            </Button>
+              <MessageList
+                messages={spam}
+                selectedId={messageId()}
+                emptyMessage="No spam flagged"
+                onOpen={openMessage}
+              />
+            </Show>
           </div>
-          <ReadingPane messageId={messageId()} onReply={props.onReply} />
-        </section>
-      </div>
-    </>
+        </Panel>
+      </section>
+
+      <section
+        class={[
+          "min-h-0 min-w-0 flex-1 flex-col gap-4 md:flex",
+          messageId() ? "flex" : "hidden",
+        ]}
+      >
+        <div class="md:hidden">
+          <Button variant="ghost" size="sm" onClick={() => setMessageId(null)}>
+            Back to messages
+          </Button>
+        </div>
+        <ReadingPane messageId={messageId()} onReply={props.onReply} />
+      </section>
+    </div>
   );
 }
