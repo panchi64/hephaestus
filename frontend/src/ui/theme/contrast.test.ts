@@ -238,7 +238,13 @@ describe("diagram tokens", () => {
 
 describe("dim tones", () => {
   // Every ground dim text or a dim mark is drawn on.
-  const GROUNDS = ["bg", "surface", "surface-sunken", "surface-raised"];
+  const GROUNDS = [
+    "bg",
+    "surface",
+    "surface-sunken",
+    "surface-stripe",
+    "surface-raised",
+  ];
   const FLOORS = [
     { fg: "text-dim", floor: 4.5 },
     { fg: "mark-dim", floor: 3 },
@@ -263,6 +269,21 @@ describe("dim tones", () => {
       );
     }
   });
+});
+
+describe("the open row of a striped list", () => {
+  for (const mode of ["phosphor", "paper"] as const)
+    test(`${mode} · stands off both stripes and keeps its text legible`, () => {
+      const fill = token(mode, "surface-selected");
+      for (const stripe of ["bg", "surface-stripe"])
+        expect(
+          contrastRatio(fill, token(mode, stripe))!,
+          `the fill on ${stripe}`,
+        ).toBeGreaterThanOrEqual(1.15);
+      expect(contrastRatio(token(mode, "text"), fill)!).toBeGreaterThanOrEqual(
+        4.5,
+      );
+    });
 });
 
 describe("text selection", () => {

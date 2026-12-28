@@ -14,6 +14,7 @@ import { relativeTime } from "~/lib/format";
 import { replyTo, type ComposeStart } from "../compose";
 import { refreshMail, useEmailMessage, useReplySuggestions } from "../data";
 import type { EmailMessage } from "../model";
+import { shownSummary } from "../summary";
 
 const URGENCY = {
   low: { status: "idle", label: "Low" },
@@ -63,13 +64,6 @@ function OpenMessage(props: {
           {(msg) => (
             <Stack gap={4}>
               <MessagePanel message={msg()} onReply={props.onReply} />
-              <Show when={msg().summary}>
-                <Panel label="AI summary" state="active">
-                  <Text variant="body" tone="default">
-                    {msg().summary}
-                  </Text>
-                </Panel>
-              </Show>
               <SuggestedReplies message={msg()} onReply={props.onReply} />
             </Stack>
           )}
@@ -112,6 +106,24 @@ function MessagePanel(props: {
             </Text>
           </Row>
         </div>
+        {/* Named, so a model's words are never taken for the sender's. */}
+        <Show when={shownSummary(props.message)}>
+          {(summary) => (
+            <div class="bg-sunken px-3 py-2">
+              <Text variant="plate" tone="dim" as="p">
+                AI summary
+              </Text>
+              <Text
+                variant="body"
+                tone="default"
+                as="p"
+                class="mt-1 break-words"
+              >
+                {summary()}
+              </Text>
+            </div>
+          )}
+        </Show>
         <Text
           variant="body"
           tone="default"

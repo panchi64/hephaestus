@@ -264,6 +264,8 @@ The base is pure neutral. Both modes are built on true black and true white — 
 | `surface` | `#0A0A0A` | Panels, cards |
 | `surface-raised` | `#161616` | Hover, selected, nested surfaces |
 | `surface-sunken` | `#0F0F0F` | A fill *set into* the page, not lifted off it — one speaker's turn in a transcript. Nowhere below black to go, so it steps up. **Matched to Paper perceptually, not by hex delta:** the same raw step off `#000` carries far less perceived lightness than off `#FFF`, so a mirrored value read visibly fainter than its Paper twin. ΔL\* ≈ 4.3 from `bg`, against Paper's ≈ 4.2 |
+| `surface-stripe` | `#0A0A0A` | Every other row of a striped list (§10.7), over `bg`. Fainter than `surface-sunken`, which marks a change of speaker |
+| `surface-selected` | `#1F1F1F` | The open row of a striped list (§10.7). Quiet text on it is `text`, not `text-dim` |
 | `line` | `#212121` | Hairline borders (the default rule) |
 | `line-strong` | `#333333` | Emphasized borders, active control outlines |
 | `text-dim` | `#858585` | Quiet text that is still read: telemetry, hints, inactive labels (5.7:1 on `bg`, 4.9:1 on `surface-raised`) |
@@ -288,6 +290,8 @@ The base is pure neutral. Both modes are built on true black and true white — 
 | `surface` | `#FFFFFF` | Panels sit *level* with the page; a hairline and a shadow separate them, not a fill (§6) |
 | `surface-raised` | `#F5F5F4` | Hover, selected, nested surfaces |
 | `surface-sunken` | `#F4F3F0` | **The one place Paper cannot hold "panels sit level with the page."** A transcript alternates two voices and tells them apart by fill; with `surface` = `bg` = white, that distinction vanishes. So it steps *down* — but only to a tint. Push it further (`#F0EFEC` was tried) and it crosses into a visible panel behind every operator turn, which is the thing this must not become |
+| `surface-stripe` | `#F9F9F7` | Every other row of a striped list (§10.7), over `bg` |
+| `surface-selected` | `#E9E9E5` | The open row of a striped list (§10.7). Quiet text on it is `text` |
 | `line` | `#E4E4E1` | Hairline borders |
 | `line-strong` | `#CFCFCB` | Emphasized borders |
 | `text-dim` | `#6B6B67` | Quiet text that is still read (5.4:1 on `bg`, 4.8:1 on `surface-sunken`) |
@@ -617,7 +621,7 @@ The exception is `warn` and `alert`, which keep the accent on the label too. Tho
 
 Single line, square, label left (`label`, or `name` for what a person or a model wrote), mono meta right. Hover fills `surface-raised`. Disabled drops to `text-dim` with a lock glyph.
 
-**A row of several lines**, such as an email, alternates `bg` and `surface-sunken` so neighbours read apart without a rule between them. Unread is an 8px `text-bright` square in the leading gutter with the sender and subject in `text-bright`; once read, the square goes and both turn `text-dim`, and the gutter stays so nothing shifts.
+**A row of several lines**, such as an email, alternates `bg` and `surface-stripe` so neighbours read apart without a rule between them. The open row is `surface-selected` with the selected edge, since `surface-raised` is too close to a stripe in Paper; hover is the same fill at 65%. A `warn` or `alert` flag on the open row sits on `bg`, where its accent is legible. Unread is an 8px `text-bright` square in the leading gutter with the sender and subject in `text-bright`; once read, the square goes and both turn `text-dim`, and the gutter stays so nothing shifts.
 
 #### Ledger row: the Agents roster
 
@@ -1056,6 +1060,7 @@ A run is Queued, Running, Waiting, Done, Failed, Stopped or Limit reached, and r
   /* ---- INK (dark, default) ---- */
   --bg: #000000;         --surface: #0a0a0a;      --surface-raised: #161616;
   --surface-sunken: #0f0f0f;
+  --surface-stripe: #0a0a0a;     --surface-selected: #1f1f1f;
   --line: #212121;       --line-strong: #333333;
   --text-dim: #858585;   --text: #a8a8a8;         --text-bright: #ffffff;
   --mark-dim: #6e6e6e;           /* non-text marks only */
@@ -1074,6 +1079,7 @@ A run is Queued, Running, Waiting, Done, Failed, Stopped or Limit reached, and r
 [data-theme="paper"] {
   --bg: #ffffff;         --surface: #ffffff;      --surface-raised: #f5f5f4;
   --surface-sunken: #f4f3f0;
+  --surface-stripe: #f9f9f7;     --surface-selected: #e9e9e5;
   --line: #e4e4e1;       --line-strong: #cfcfcb;
   --text-dim: #6b6b67;   --text: #3d3d3a;         --text-bright: #000000;
   --mark-dim: #8a8a85;           /* non-text marks only */
