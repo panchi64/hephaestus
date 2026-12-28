@@ -7,6 +7,32 @@ export interface EmailAccount {
   name: string;
   address: string;
   provider: string;
+  /** Signs in with Google or Microsoft rather than a stored password. */
+  signsIn: boolean;
+  /** Connection settings by backend key, such as `imap_host`. */
+  config: Record<string, unknown>;
+  /** Off while paused: nothing syncs it, and Talos leaves it alone. */
+  enabled: boolean;
+  /** Why the last connection failed; null while it works or is untried. */
+  failure: string | null;
+}
+
+/** What a password account is saved with. A missing password keeps the stored one. */
+export interface AccountInput {
+  name: string;
+  address: string;
+  config: Record<string, unknown>;
+  password?: string;
+}
+
+export type SignInService = "google" | "microsoft";
+
+/** This install's registration with Google or Microsoft. */
+export interface OAuthClient {
+  service: SignInService;
+  clientId: string;
+  hasSecret: boolean;
+  consoleUrl: string;
 }
 
 export interface EmailFolder {

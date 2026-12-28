@@ -18,6 +18,7 @@ import {
 } from "../data";
 import { inboxFolderId } from "../folders";
 import type { EmailAccount, EmailFolder, EmailMessage } from "../model";
+import type { AccountTask } from "./AccountDialog";
 import { AccountFolderRail } from "./AccountFolderRail";
 import { MessageList } from "./MessageList";
 import { ReadingPane } from "./ReadingPane";
@@ -26,6 +27,7 @@ export interface MailboxProps {
   accounts: Accessor<EmailAccount[]>;
   accountId: string;
   onAccountSelect: (account: EmailAccount) => void;
+  onAccountTask: (task: AccountTask) => void;
   /** The small-screen accounts and folders drawer. */
   sidebarOpen: boolean;
   onSidebarClose: () => void;
@@ -91,6 +93,14 @@ export function Mailbox(props: MailboxProps): JSX.Element {
       spam={flagged() === 0 ? undefined : { count: flagged() }}
       spamSelected={spamView()}
       onAccountSelect={selectAccount}
+      onAccountTask={(task) => {
+        props.onSidebarClose();
+        props.onAccountTask(task);
+      }}
+      // The picked folder and message were the removed account's own.
+      onAccountRemoved={(account) => {
+        if (account.id === props.accountId) show("", false);
+      }}
       onFolderSelect={(folder: EmailFolder) => show(folder.id, false)}
       onSpamSelect={() => show("", true)}
     />

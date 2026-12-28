@@ -7,6 +7,7 @@ from dataclasses import replace
 from typing import override
 
 import httpx2
+import pytest
 from fastapi import FastAPI
 from pydantic import JsonValue
 
@@ -123,6 +124,35 @@ async def test_moving_an_account_to_another_mailbox_drops_its_cached_mail():
         assert json_body(moved)["address"] == "other@example.com"
         assert await mail.cache.list_messages("operator", account_id=account.id) == []
         assert transport.closed
+
+
+async def test_a_failed_sync_marks_the_account_until_one_works():
+    class _Expired(FakeTransport):
+        expired: bool = True
+
+        @override
+        async def list_folders(self) -> list[MailFolder]:
+            if self.expired:
+                raise MailAuthError("this account's authorization has expired")
+            return await super().list_folders()
+
+    async with client_app() as (client, app):
+        await _boot(client)
+        account, _transport = await _connected(app)
+        mail = app_state(app).services.get(MailService)
+        transport = _Expired()
+        await install_transport(mail, "operator", account.id, transport)
+
+        with pytest.raises(MailAuthError):
+            await mail.pull("operator", account.id, None)
+        [failing] = json_list(await client.get("/mail/accounts"))
+        assert obj(failing)["status"] == "error"
+        assert "expired" in s(obj(failing)["errorDetail"])
+
+        transport.expired = False
+        await mail.pull("operator", account.id, None)
+        [working] = json_list(await client.get("/mail/accounts"))
+        assert (obj(working)["status"], obj(working)["errorDetail"]) == ("ok", None)
 
 
 async def test_a_missing_account_is_a_404_not_a_crash():

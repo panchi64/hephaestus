@@ -54,7 +54,7 @@ from ..models import (
 )
 from .cache import MailCache, MessageDetail, MessageView
 from .drafts import KIND_SUGGESTED, DraftStore, DraftView, StyleProfileStore
-from .errors import MailConflictError, MailError, MailUnavailableError
+from .errors import MailAuthError, MailConflictError, MailError, MailUnavailableError
 from .fixture import PROVIDER_FIXTURE, FixtureTransport
 from .gmail import GmailTransport
 from .graph import GraphTransport
@@ -590,15 +590,26 @@ class MailService:
         cheap (an IMAP listing costs a fetch per message). That cursor can't see a flag
         another client changed on an older message, so an operator-driven refresh drops it
         and re-lists the newest page, reconciling read/flagged state as well as arrivals.
+
+        An account that can't be reached or signed in to is marked failing until a pull
+        works again.
         """
         account = await self.row(owner_id, account_id)
+        try:
+            await self._pull(account, folder, full=full)
+        except (MailAuthError, MailUnavailableError) as exc:
+            await self._record_health(account_id, "error", str(exc))
+            raise
+
+    async def _pull(self, account: MailAccount, folder: str | None, *, full: bool) -> None:
+        account_id = account.id
         transport = await self.transport(account)
         target = folder or await self._default_folder(transport)
         if target is None:
             return
         since = None if full else await self.cache.newest_uid(account_id, target)
         headers = await transport.list_messages(target, since_uid=since)
-        _ = await self.cache.upsert_headers(owner_id, account_id, target, headers)
+        _ = await self.cache.upsert_headers(account.owner_id, account_id, target, headers)
         # Keyed by the *requested* folder (``None`` for "the account's default"), so the
         # window a listing checks and the window a pull stamps are always the same key.
         self._refreshed[(account_id, folder or "")] = time.monotonic()
