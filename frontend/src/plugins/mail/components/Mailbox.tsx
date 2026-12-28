@@ -1,4 +1,4 @@
-import { createSignal, onSettled, Show, type Accessor } from "solid-js";
+import { createSignal, onSettled, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   Button,
@@ -17,25 +17,23 @@ import {
   useEmailSpam,
 } from "../data";
 import { inboxFolderId } from "../folders";
-import type { EmailAccount, EmailFolder, EmailMessage } from "../model";
-import type { AccountTask } from "./AccountDialog";
-import { AccountFolderRail } from "./AccountFolderRail";
+import type { EmailFolder, EmailMessage } from "../model";
+import { FolderRail } from "./FolderRail";
 import { MessageList } from "./MessageList";
 import { ReadingPane } from "./ReadingPane";
 
 export interface MailboxProps {
-  accounts: Accessor<EmailAccount[]>;
   accountId: string;
-  onAccountSelect: (account: EmailAccount) => void;
-  onAccountTask: (task: AccountTask) => void;
-  /** The small-screen accounts and folders drawer. */
-  sidebarOpen: boolean;
-  onSidebarClose: () => void;
+  /** The small-screen folders drawer. */
+  foldersOpen: boolean;
+  onFoldersClose: () => void;
   onReply: (start: ComposeStart) => void;
   /** Hands the page header this mailbox's readouts, and takes them back on unmount. */
   onReadouts: (read: (() => HeaderReadout[]) | undefined) => void;
 }
 
+/** One account's folders, messages and open message. Mounted anew for each account, since
+ *  the folder and message picked in one mean nothing in another. */
 export function Mailbox(props: MailboxProps): JSX.Element {
   const [pickedFolderId, setPickedFolderId] = createSignal("");
   const [spamView, setSpamView] = createSignal(false);
@@ -65,12 +63,7 @@ export function Mailbox(props: MailboxProps): JSX.Element {
     setPickedFolderId(folder);
     setSpamView(spamOnly);
     setMessageId(null);
-    props.onSidebarClose();
-  }
-
-  function selectAccount(account: EmailAccount): void {
-    show("", false);
-    props.onAccountSelect(account);
+    props.onFoldersClose();
   }
 
   function openMessage(message: EmailMessage): void {
@@ -84,23 +77,12 @@ export function Mailbox(props: MailboxProps): JSX.Element {
   }
 
   const rail = () => (
-    <AccountFolderRail
-      accounts={props.accounts}
+    <FolderRail
       folders={folders}
-      selectedAccountId={props.accountId}
       selectedFolderId={spamView() ? "" : folderId()}
       // A count that hasn't been read can't say there is no spam, so the row shows.
       spam={flagged() === 0 ? undefined : { count: flagged() }}
       spamSelected={spamView()}
-      onAccountSelect={selectAccount}
-      onAccountTask={(task) => {
-        props.onSidebarClose();
-        props.onAccountTask(task);
-      }}
-      // The picked folder and message were the removed account's own.
-      onAccountRemoved={(account) => {
-        if (account.id === props.accountId) show("", false);
-      }}
       onFolderSelect={(folder: EmailFolder) => show(folder.id, false)}
       onSpamSelect={() => show("", true)}
     />
@@ -120,9 +102,9 @@ export function Mailbox(props: MailboxProps): JSX.Element {
     <>
       <Drawer
         dirty={false}
-        open={props.sidebarOpen}
-        onClose={() => props.onSidebarClose()}
-        title="Accounts and folders"
+        open={props.foldersOpen}
+        onClose={() => props.onFoldersClose()}
+        title="Folders"
         side="left"
       >
         {rail()}

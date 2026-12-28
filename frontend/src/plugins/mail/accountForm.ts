@@ -165,17 +165,6 @@ export function toInput(
   };
 }
 
-const PROVIDER_LABEL: Record<string, string> = {
-  gmail: "Google",
-  graph: "Microsoft",
-  imap: "IMAP",
-  jmap: "JMAP",
-};
-
-export function accountTypeLabel(account: EmailAccount): string {
-  return PROVIDER_LABEL[account.provider] ?? account.provider;
-}
-
 /** The service an account signs in with, or null for a password account. */
 export function accountService(account: EmailAccount): SignInService | null {
   if (!account.signsIn) return null;

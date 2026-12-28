@@ -617,6 +617,8 @@ The exception is `warn` and `alert`, which keep the accent on the label too. Tho
 
 Single line, square, label left (`label`, or `name` for what a person or a model wrote), mono meta right. Hover fills `surface-raised`. Disabled drops to `text-dim` with a lock glyph.
 
+**A row of several lines**, such as an email, alternates `bg` and `surface-sunken` so neighbours read apart without a rule between them. Unread is an 8px `text-bright` square in the leading gutter with the sender and subject in `text-bright`; once read, the square goes and both turn `text-dim`, and the gutter stays so nothing shifts.
+
 #### Ledger row: the Agents roster
 
 A list row that carries several machine figures per entry: one sub-agent per row, inside one ruled frame.

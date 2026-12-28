@@ -30,9 +30,10 @@ export function MessageList(props: MessageListProps): JSX.Element {
     >
       {(messages) => (
         <For each={messages()}>
-          {(message) => (
+          {(message, index) => (
             <MessageRow
               message={message}
+              striped={index() % 2 === 1}
               selected={message.id === props.selectedId}
               onOpen={() => props.onOpen(message)}
             />
@@ -45,19 +46,32 @@ export function MessageList(props: MessageListProps): JSX.Element {
 
 function MessageRow(props: {
   message: EmailMessage;
+  /** Every other row, so neighbouring messages read apart. */
+  striped: boolean;
   selected: boolean;
   onOpen: () => void;
 }): JSX.Element {
+  const ground = () => {
+    if (props.selected) return "heph-selected-edge bg-raised";
+    return props.striped ? "bg-sunken" : "bg-bg";
+  };
   return (
     <button
       type="button"
       aria-current={props.selected ? "true" : undefined}
       class={[
-        "flex w-full flex-col gap-0.5 px-3 py-2 text-left transition-colors hover:bg-raised",
-        { "bg-raised": props.selected },
+        "relative flex w-full flex-col gap-0.5 py-3 pr-3 pl-7 text-left transition-colors hover:bg-raised",
+        ground(),
       ]}
       onClick={() => props.onOpen()}
     >
+      <Show when={!props.message.read}>
+        <span
+          aria-hidden="true"
+          class="absolute top-4 left-3 size-2 bg-bright"
+        />
+        <span class="sr-only">Unread</span>
+      </Show>
       <Row justify="between" align="start" gap={2}>
         <Text
           variant="name"
@@ -72,7 +86,7 @@ function MessageRow(props: {
       </Row>
       <Text
         variant="body"
-        tone={props.message.read ? "dim" : "default"}
+        tone={props.message.read ? "dim" : "bright"}
         truncate
       >
         {props.message.subject}

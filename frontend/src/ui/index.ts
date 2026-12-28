@@ -268,6 +268,7 @@ export {
 } from "./components/FramedOverlay";
 export { useGatedMount, type GatedMount } from "./components/useGatedMount";
 export { Menu, type MenuProps, type MenuItem } from "./components/Menu";
+export { MenuItems } from "./components/menuItems";
 export {
   ContextMenu,
   createContextMenu,
