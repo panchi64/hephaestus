@@ -77,6 +77,54 @@ async def test_an_account_needs_an_address():
         assert resp.status_code == 422
 
 
+async def test_two_accounts_cannot_share_a_name():
+    async with client_app() as (client, _app):
+        first = {"name": "Work", "address": "a@example.com"}
+        assert (await client.post("/mail/accounts", json=first)).status_code == 201
+        clash = await client.post("/mail/accounts", json={**first, "address": "b@example.com"})
+        assert clash.status_code == 409
+        assert "Work" in clash.text
+
+        other = json_body(
+            await client.post("/mail/accounts", json={"name": "Home", "address": "b@example.com"})
+        )
+        renamed = await client.patch(f"/mail/accounts/{other['id']}", json={"name": "Work"})
+        assert renamed.status_code == 409
+
+
+async def test_an_edit_form_can_start_from_the_accounts_settings():
+    async with client_app() as (client, _app):
+        config: dict[str, JsonValue] = {"imap_host": "mail.example.com", "imap_port": 993}
+        created = await client.post(
+            "/mail/accounts",
+            json={"address": "operator@example.com", "config": config, "password": "hunter2"},
+        )
+        assert json_body(created)["config"] == config
+        [listed] = json_list(await client.get("/mail/accounts"))
+        assert obj(listed)["config"] == config
+
+
+async def test_moving_an_account_to_another_mailbox_drops_its_cached_mail():
+    async with client_app() as (client, app):
+        await _boot(client)
+        account, transport = await _connected(app)
+        _ = await _only_message(client, account.id)
+        mail = app_state(app).services.get(MailService)
+
+        same = await client.patch(
+            f"/mail/accounts/{account.id}", json={"name": "Renamed", "address": account.address}
+        )
+        assert same.status_code == 200
+        assert len(await mail.cache.list_messages("operator", account_id=account.id)) == 1
+
+        moved = await client.patch(
+            f"/mail/accounts/{account.id}", json={"address": "other@example.com"}
+        )
+        assert json_body(moved)["address"] == "other@example.com"
+        assert await mail.cache.list_messages("operator", account_id=account.id) == []
+        assert transport.closed
+
+
 async def test_a_missing_account_is_a_404_not_a_crash():
     async with client_app() as (client, _app):
         assert (await client.get("/mail/accounts/nope/folders")).status_code == 404

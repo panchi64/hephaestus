@@ -27,13 +27,17 @@ from core.exceptions import NotFoundError
 from core.vault import Vault
 from models._fields import utcnow
 
-from ..models import MailDraft, MailMessage
+from ..models import MailAccount, MailDraft, MailMessage
 from .drafts import KIND_SUGGESTED
 from .models import MailAddress, MailBody, MailHeader
 from .quoting import split_body
 
 _ADDRESSES = TypeAdapter(list[str])
 _EVENTS = TypeAdapter(list[dict[str, object]])
+
+_ON_ACTIVE_ACCOUNT = col(MailMessage.account_id).in_(
+    select(MailAccount.id).where(col(MailAccount.enabled).is_(True))
+)
 
 logger = logging.getLogger(__name__)
 
@@ -202,6 +206,22 @@ class MailCache:
 
         await in_session(self._engine, work)
 
+    async def forget_account(self, account_id: str) -> None:
+        """Drop an account's cached messages and the replies suggested for them. Drafts the
+        operator wrote stay."""
+
+        def work(session: Session) -> None:
+            suggested = select(MailDraft).where(
+                MailDraft.account_id == account_id, MailDraft.kind == KIND_SUGGESTED
+            )
+            for draft in session.exec(suggested).all():
+                session.delete(draft)
+            cached = select(MailMessage).where(MailMessage.account_id == account_id)
+            for row in session.exec(cached).all():
+                session.delete(row)
+
+        await in_session(self._engine, work)
+
     # --- reads ----------------------------------------------------------------
 
     async def list_messages(
@@ -213,19 +233,22 @@ class MailCache:
         limit: int = 50,
         unread_only: bool = False,
         include_spam: bool = False,
+        active_only: bool = False,
     ) -> list[MessageView]:
-        """Newest-first page of cached messages."""
+        """Newest-first page of cached messages; ``active_only`` leaves out paused accounts."""
 
         def work(session: Session) -> list[MailMessage]:
             query = select(MailMessage).where(MailMessage.owner_id == owner_id)
             if account_id is not None:
                 query = query.where(MailMessage.account_id == account_id)
+            if active_only:
+                query = query.where(_ON_ACTIVE_ACCOUNT)
             if folder is not None:
                 query = query.where(MailMessage.folder == folder)
             if unread_only:
-                query = query.where(MailMessage.seen == False)  # noqa: E712 — SQL, not Python
+                query = query.where(col(MailMessage.seen).is_(False))
             if not include_spam:
-                query = query.where(MailMessage.spam == False)  # noqa: E712
+                query = query.where(col(MailMessage.spam).is_(False))
             query = query.order_by(col(MailMessage.received_at).desc()).limit(limit)
             return list(session.exec(query).all())
 
@@ -266,12 +289,16 @@ class MailCache:
 
     async def untriaged(self, owner_id: str, *, limit: int = 20) -> list[MessageDetail]:
         """Messages that have never been triaged (`EMAIL-2`), oldest first so a backlog
-        drains in arrival order."""
+        drains in arrival order. Paused accounts wait until they are resumed."""
 
         def work(session: Session) -> list[MailMessage]:
             query = (
                 select(MailMessage)
-                .where(MailMessage.owner_id == owner_id, MailMessage.triaged_at == None)  # noqa: E711
+                .where(
+                    MailMessage.owner_id == owner_id,
+                    col(MailMessage.triaged_at).is_(None),
+                    _ON_ACTIVE_ACCOUNT,
+                )
                 .order_by(col(MailMessage.received_at))
                 .limit(limit)
             )

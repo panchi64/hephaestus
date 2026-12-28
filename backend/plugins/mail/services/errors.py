@@ -28,6 +28,10 @@ class MailUnavailableError(MailError):
     degrades on (serve the cache, park the sync) rather than an operator error."""
 
 
+class MailConflictError(MailError):
+    """Another account already has what this one asked for, such as its name."""
+
+
 class MailUnsupportedError(MailError):
     """The account's provider does not support the requested operation (e.g. moving a
     message on a transport that only labels). Reported from

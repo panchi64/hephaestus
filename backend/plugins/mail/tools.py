@@ -189,12 +189,14 @@ def mail_toolset() -> FunctionToolset[RunDeps]:
                 "id": account.id,
                 "name": account.name,
                 "address": account.address,
-                "enabled": account.enabled,
                 "status": account.status,
             }
             for account in await service.list_accounts(ctx.deps.owner_id)
+            if account.enabled
         ]
         try:
+            if account_id is not None:
+                await service.require_active(ctx.deps.owner_id, account_id)
             messages = await service.list_messages(
                 ctx.deps.owner_id,
                 account_id=account_id,
@@ -202,6 +204,7 @@ def mail_toolset() -> FunctionToolset[RunDeps]:
                 limit=max(1, min(limit, _LIST_MAX)),
                 unread_only=unread_only,
                 include_spam=include_spam,
+                active_only=True,
             )
         except NotFoundError as exc:
             raise _no_such_account(exc) from exc
@@ -233,6 +236,7 @@ def mail_toolset() -> FunctionToolset[RunDeps]:
         """
         service = _service(ctx)
         try:
+            await service.require_active_message(ctx.deps.owner_id, message_id)
             detail = await service.read_message(ctx.deps.owner_id, message_id)
         except NotFoundError as exc:
             raise _no_such_message(exc) from exc
@@ -286,10 +290,14 @@ def mail_toolset() -> FunctionToolset[RunDeps]:
                     hints=["to answer an email, pass its `id` as `in_reply_to`"],
                 )
             )
-        if not draft and not ctx.tool_call_approved:
-            raise ApprovalRequired()
         owner_id = ctx.deps.owner_id
         try:
+            if in_reply_to is not None:
+                await service.require_active_message(owner_id, in_reply_to)
+            elif account_id is not None:
+                await service.require_active(owner_id, account_id)
+            if not draft and not ctx.tool_call_approved:
+                raise ApprovalRequired()
             if draft:
                 saved = await _save_draft(
                     service, owner_id, body, account_id, to, subject, cc, in_reply_to, reply_all
@@ -334,6 +342,7 @@ def mail_toolset() -> FunctionToolset[RunDeps]:
             )
         service = _service(ctx)
         try:
+            await service.require_active_message(ctx.deps.owner_id, message_id)
             await service.set_flags(ctx.deps.owner_id, message_id, seen=seen, flagged=flagged)
         except NotFoundError as exc:
             raise _no_such_message(exc) from exc

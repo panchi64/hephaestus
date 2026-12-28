@@ -105,6 +105,19 @@ class ImapTransport(MailTransport, WatchableTransport):
     async def probe(self) -> None:
         async with self._lock:
             _ = await self._connect()
+        if not self._spec.password:
+            return
+        try:
+            async with self._smtp():
+                pass
+        except aiosmtplib.SMTPAuthenticationError as exc:
+            raise MailAuthError(
+                "receiving works, but the sending (SMTP) server rejected this account's credentials"
+            ) from exc
+        except (aiosmtplib.SMTPException, OSError) as exc:
+            raise MailUnavailableError(
+                f"receiving works, but the sending (SMTP) server could not be reached: {exc}"
+            ) from exc
 
     @override
     async def list_folders(self) -> list[MailFolder]:
@@ -152,18 +165,9 @@ class ImapTransport(MailTransport, WatchableTransport):
     async def send(self, message: OutgoingMail) -> str:
         sender = _self_address(self._spec)
         composed = build_outgoing(sender, message)
-        config = self._spec.config
         try:
-            _ = await aiosmtplib.send(
-                composed,
-                hostname=str(config.get("smtp_host") or config.get("imap_host") or ""),
-                port=_int_setting(config.get("smtp_port"), 587),
-                username=self._username(),
-                password=self._spec.password,
-                use_tls=bool(config.get("smtp_ssl", False)),
-                start_tls=None if config.get("smtp_ssl") else True,
-                timeout=_CONNECT_TIMEOUT_S,
-            )
+            async with self._smtp() as client:
+                _ = await client.send_message(composed)
         except aiosmtplib.SMTPAuthenticationError as exc:
             raise MailAuthError("the mail server rejected this account's credentials") from exc
         except (aiosmtplib.SMTPException, OSError) as exc:
@@ -240,6 +244,20 @@ class ImapTransport(MailTransport, WatchableTransport):
 
     def _username(self) -> str:
         return str(self._spec.config.get("username") or self._spec.address)
+
+    def _smtp(self) -> aiosmtplib.SMTP:
+        """A sending connection, which logs in on entry."""
+        config = self._spec.config
+        ssl = bool(config.get("smtp_ssl", False))
+        return aiosmtplib.SMTP(
+            hostname=str(config.get("smtp_host") or config.get("imap_host") or ""),
+            port=_int_setting(config.get("smtp_port"), 587),
+            username=self._username(),
+            password=self._spec.password,
+            use_tls=ssl,
+            start_tls=None if ssl else True,
+            timeout=_CONNECT_TIMEOUT_S,
+        )
 
     async def _connect(self) -> aioimaplib.IMAP4_SSL:
         if self._client is not None:

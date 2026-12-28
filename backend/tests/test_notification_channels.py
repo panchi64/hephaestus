@@ -31,6 +31,7 @@ def _account(
         address=address,
         provider="imap",
         auth_kind="password",
+        config={},
         enabled=enabled,
         status="ok",
         error_detail=None,

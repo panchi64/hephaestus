@@ -9,14 +9,22 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
+from email.message import EmailMessage
 from typing import override
 
 import aioimaplib
+import aiosmtplib
 import pytest
 
 from plugins.mail.services.errors import MailAuthError, MailError, MailUnavailableError
 from plugins.mail.services.imap import ImapTransport, first_literal, parse_list_line, search_uids
-from plugins.mail.services.models import ROLE_SENT, ROLE_SPAM, AccountSpec
+from plugins.mail.services.models import (
+    ROLE_SENT,
+    ROLE_SPAM,
+    AccountSpec,
+    MailAddress,
+    OutgoingMail,
+)
 
 RAW = (
     b"From: Ada Lovelace <ada@example.org>\r\n"
@@ -138,18 +146,79 @@ def _spec(auth_kind: str = "password", access_token: str | None = None) -> Accou
     )
 
 
-def _install(monkeypatch: pytest.MonkeyPatch, client: _StubClient) -> None:
+class _StubSmtp:
+    """The sending half: records what it was opened with, and can refuse to open."""
+
+    def __init__(self, refusal: Exception | None = None) -> None:
+        self.refusal: Exception | None = refusal
+        self.opened: list[dict[str, object]] = []
+        self.sent: list[EmailMessage] = []
+
+    async def __aenter__(self) -> _StubSmtp:
+        if self.refusal is not None:
+            raise self.refusal
+        return self
+
+    async def __aexit__(self, *_exc: object) -> None:
+        return None
+
+    async def send_message(self, message: EmailMessage) -> None:
+        self.sent.append(message)
+
+
+def _install(
+    monkeypatch: pytest.MonkeyPatch, client: _StubClient, smtp: _StubSmtp | None = None
+) -> None:
+    sender = smtp or _StubSmtp()
+
     def factory(**_kwargs: object) -> _StubClient:
         return client
 
+    def smtp_factory(**kwargs: object) -> _StubSmtp:
+        sender.opened.append(kwargs)
+        return sender
+
     monkeypatch.setattr(aioimaplib, "IMAP4_SSL", factory)
+    monkeypatch.setattr(aiosmtplib, "SMTP", smtp_factory)
 
 
-async def test_probe_logs_in(monkeypatch: pytest.MonkeyPatch):
-    client = _StubClient()
-    _install(monkeypatch, client)
+async def test_probe_logs_in_to_both_servers_and_sends_nothing(monkeypatch: pytest.MonkeyPatch):
+    client, smtp = _StubClient(), _StubSmtp()
+    _install(monkeypatch, client, smtp)
     await ImapTransport(_spec()).probe()
     assert client.commands[0] == ("login", "operator@example.com")
+    [opened] = smtp.opened
+    assert (opened["port"], opened["use_tls"], opened["start_tls"]) == (587, False, True)
+    assert smtp.sent == []
+
+
+@pytest.mark.parametrize(
+    ("refusal", "error"),
+    [
+        (aiosmtplib.SMTPAuthenticationError(535, "no"), MailAuthError),
+        (aiosmtplib.SMTPConnectError("refused"), MailUnavailableError),
+        (OSError("unreachable"), MailUnavailableError),
+    ],
+)
+async def test_a_probe_says_when_only_sending_fails(
+    monkeypatch: pytest.MonkeyPatch, refusal: Exception, error: type[MailError]
+):
+    _install(monkeypatch, _StubClient(), _StubSmtp(refusal))
+    with pytest.raises(error, match=r"receiving works, but the sending \(SMTP\) server"):
+        await ImapTransport(_spec()).probe()
+
+
+async def test_a_send_uses_the_accounts_smtp_settings(monkeypatch: pytest.MonkeyPatch):
+    smtp = _StubSmtp()
+    _install(monkeypatch, _StubClient(), smtp)
+    spec = _spec()
+    spec = replace(spec, config={**spec.config, "smtp_port": 465, "smtp_ssl": True})
+    message_id = await ImapTransport(spec).send(
+        OutgoingMail(to=(MailAddress(address="ada@example.org"),), subject="Hi", body="Hello")
+    )
+    [opened] = smtp.opened
+    assert (opened["port"], opened["use_tls"], opened["start_tls"]) == (465, True, None)
+    assert [m["Message-ID"] for m in smtp.sent] == [message_id]
 
 
 async def test_an_oauth_account_authenticates_with_xoauth2(monkeypatch: pytest.MonkeyPatch):

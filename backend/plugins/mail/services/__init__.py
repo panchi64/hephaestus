@@ -10,7 +10,13 @@ from __future__ import annotations
 
 from .cache import MessageDetail, MessageView
 from .drafts import DraftView, StyleProfileView
-from .errors import MailAuthError, MailError, MailUnavailableError, MailUnsupportedError
+from .errors import (
+    MailAuthError,
+    MailConflictError,
+    MailError,
+    MailUnavailableError,
+    MailUnsupportedError,
+)
 from .models import (
     AccountSpec,
     MailAddress,
@@ -30,6 +36,7 @@ __all__ = [
     "MailAddress",
     "MailAuthError",
     "MailBody",
+    "MailConflictError",
     "MailError",
     "MailFolder",
     "MailHeader",

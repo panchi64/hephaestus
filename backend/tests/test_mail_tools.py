@@ -127,6 +127,30 @@ async def test_a_send_stops_itself_and_a_draft_does_not(wired: _Wired):
     assert transport.sent == []
 
 
+async def test_a_paused_account_is_out_of_the_agents_reach(wired: _Wired):
+    service, account, transport = wired
+    [view] = await service.list_messages("operator", account_id=account.id)
+    _ = await service.update_account("operator", account.id, enabled=False)
+    assert not await service.has_accounts("operator")
+
+    listing = await _call(mail_toolset(), "list", _deps(service))
+    assert (listing["accounts"], listing["messages"]) == ([], [])
+    refused: list[tuple[str, dict[str, str | bool]]] = [
+        ("list", {"account_id": account.id}),
+        ("read", {"message_id": view.id}),
+        ("mark", {"message_id": view.id, "seen": True}),
+        ("send", {"in_reply_to": view.id, "body": "Hi", "explanation": "Replies."}),
+        ("send", {"in_reply_to": view.id, "body": "Hi", "explanation": "Drafts.", "draft": True}),
+    ]
+    for name, args in refused:
+        with pytest.raises(ToolFailed, match="paused"):
+            _ = await _call(mail_toolset(), name, _deps(service), approved=False, **args)
+    assert transport.sent == [] and transport.flagged == []
+    assert await service.cache.untriaged("operator") == []
+    # The operator still reads what was cached.
+    assert len(await service.cache.list_messages("operator", account_id=account.id)) == 1
+
+
 async def test_no_mail_description_promises_an_approval_outcome(wired: _Wired):
     """Whether a call pauses is the thread's permission level to decide, so a description
     that says a tool "needs no approval" or is "shown to the operator first" is wrong at

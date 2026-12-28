@@ -16,8 +16,9 @@ Two things are deliberately *not* here:
   fence would be noise.
 
 Domain errors map here rather than leaking: a missing account/message is 404, a rejected
-credential is 401, an unreachable provider is 503 (the caller retries or reads the cache),
-an unsupported operation is 409, and anything else the operator can act on is 400.
+credential is 502, an unreachable provider is 503 (the caller retries or reads the cache),
+a taken name or an unsupported operation is 409, and anything else the operator can act on
+is 400.
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ from .services import (
     AccountView,
     DraftView,
     MailAuthError,
+    MailConflictError,
     MailError,
     MailFolder,
     MailService,
@@ -55,6 +57,8 @@ class AccountOut(CamelModel):
     address: str
     provider: str
     auth_kind: str
+    # Hosts, ports and the like, so an edit form can start from them.
+    config: dict[str, object]
     enabled: bool
     # Last known reachability, recorded by a probe or a sync (`XC-DEG-3`).
     status: str
@@ -130,6 +134,7 @@ class AccountCreate(BaseModel):
 
 class AccountUpdate(BaseModel):
     name: str | None = None
+    address: str | None = None
     config: dict[str, object] | None = None
     password: str | None = None
     enabled: bool | None = None
@@ -165,6 +170,7 @@ def _account_out(view: AccountView) -> AccountOut:
         address=view.address,
         provider=view.provider,
         auth_kind=view.auth_kind,
+        config=view.config,
         enabled=view.enabled,
         status=view.status,
         error_detail=view.error_detail,
@@ -228,12 +234,19 @@ def _fail(exc: MailError) -> HTTPException:
         return HTTPException(status_code=502, detail=str(exc))
     if isinstance(exc, MailUnavailableError):
         return HTTPException(status_code=503, detail=str(exc))
-    if isinstance(exc, MailUnsupportedError):
+    if isinstance(exc, MailConflictError | MailUnsupportedError):
         return HTTPException(status_code=409, detail=str(exc))
     return HTTPException(status_code=400, detail=str(exc))
 
 
 # --- accounts ----------------------------------------------------------------
+
+
+def _address(raw: str) -> str:
+    address = raw.strip()
+    if not address:
+        raise HTTPException(status_code=422, detail="Enter the account's email address.")
+    return address
 
 
 @router.get("/accounts", response_model=list[AccountOut])
@@ -245,13 +258,12 @@ async def list_accounts(request: Request) -> list[AccountOut]:
 
 @router.post("/accounts", status_code=201, response_model=AccountOut)
 async def create_account(body: AccountCreate, request: Request) -> AccountOut:
-    if not body.address.strip():
-        raise HTTPException(status_code=422, detail="Enter the account's email address.")
+    address = _address(body.address)
     try:
         view = await deps.service(request, MailService).create_account(
             OPERATOR_ID,
-            name=body.name or body.address,
-            address=body.address,
+            name=body.name.strip() or address,
+            address=address,
             provider=body.provider,
             config=body.config,
             password=body.password,
@@ -263,11 +275,13 @@ async def create_account(body: AccountCreate, request: Request) -> AccountOut:
 
 @router.patch("/accounts/{account_id}", response_model=AccountOut)
 async def update_account(account_id: str, body: AccountUpdate, request: Request) -> AccountOut:
+    address = _address(body.address) if body.address is not None else None
     try:
         view = await deps.service(request, MailService).update_account(
             OPERATOR_ID,
             account_id,
-            name=body.name,
+            name=(body.name or "").strip() or None,
+            address=address,
             config=body.config,
             password=body.password,
             enabled=body.enabled,

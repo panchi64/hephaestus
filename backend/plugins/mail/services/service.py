@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from sqlalchemy import Engine
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
 from core.db import in_session
@@ -53,7 +54,7 @@ from ..models import (
 )
 from .cache import MailCache, MessageDetail, MessageView
 from .drafts import KIND_SUGGESTED, DraftStore, DraftView, StyleProfileStore
-from .errors import MailError, MailUnavailableError
+from .errors import MailConflictError, MailError, MailUnavailableError
 from .fixture import PROVIDER_FIXTURE, FixtureTransport
 from .gmail import GmailTransport
 from .graph import GraphTransport
@@ -83,6 +84,13 @@ CACHE_TTL_S = 60.0
 # How often the background loop pulls each enabled account.
 SYNC_INTERVAL_S = 300.0
 
+#: The config keys that decide which mailbox an account reads.
+_MAILBOX_KEYS = ("imap_host", "username", "session_url", "jmap_account_id")
+
+
+def _name_taken(name: str) -> MailConflictError:
+    return MailConflictError(f"another account is already named {name!r}; pick a different name")
+
 
 @dataclass(frozen=True, slots=True)
 class AccountView:
@@ -93,6 +101,7 @@ class AccountView:
     address: str
     provider: str
     auth_kind: str
+    config: dict[str, object]
     enabled: bool
     status: str
     error_detail: str | None
@@ -190,7 +199,7 @@ class MailService:
         return [self._to_view(row) for row in await self._rows(owner_id)]
 
     async def has_accounts(self, owner_id: str) -> bool:
-        """Whether a mailbox has been added at all — one id, and nothing opened.
+        """Whether any account is in use (not paused) — one id, and nothing opened.
 
         Asked on every turn to decide whether the mail tools are worth offering, which is
         a yes/no about existence and must be answerable while the vault is locked. Every
@@ -198,10 +207,27 @@ class MailService:
         """
 
         def work(session: Session) -> bool:
-            query = select(MailAccount.id).where(MailAccount.owner_id == owner_id).limit(1)
+            query = (
+                select(MailAccount.id)
+                .where(MailAccount.owner_id == owner_id, col(MailAccount.enabled).is_(True))
+                .limit(1)
+            )
             return session.exec(query).first() is not None
 
         return await in_session(self._engine, work)
+
+    async def require_active(self, owner_id: str, account_id: str) -> None:
+        """Refuse a paused account, which the agent must leave alone."""
+        account = await self.row(owner_id, account_id)
+        if not account.enabled:
+            raise MailError(
+                f"the account {account.name!r} is paused; it can be resumed on the Email screen"
+            )
+
+    async def require_active_message(self, owner_id: str, message_id: str) -> None:
+        """:meth:`require_active` for the account a cached message belongs to."""
+        message = await self.cache.row_for(owner_id, message_id)
+        await self.require_active(owner_id, message.account_id)
 
     async def get_account(self, owner_id: str, account_id: str) -> AccountView:
         return self._to_view(await self.row(owner_id, account_id))
@@ -239,7 +265,10 @@ class MailService:
         def work(session: Session) -> None:
             session.add(account)
 
-        await in_session(self._engine, work)
+        try:
+            await in_session(self._engine, work)
+        except IntegrityError as exc:
+            raise _name_taken(name) from exc
         return self._to_view(account)
 
     async def update_account(
@@ -248,15 +277,24 @@ class MailService:
         account_id: str,
         *,
         name: str | None = None,
+        address: str | None = None,
         config: dict[str, object] | None = None,
         password: str | None = None,
         tokens: TokenBundle | None = None,
         enabled: bool | None = None,
     ) -> AccountView:
+        """Change an account. Pointing it at another mailbox drops its cached mail, whose
+        message ids mean nothing there."""
         row = await self.row(owner_id, account_id)
         updates: dict[str, object] = {"updated_at": utcnow()}
+        moved = config is not None and any(
+            config.get(key) != (row.config or {}).get(key) for key in _MAILBOX_KEYS
+        )
         if name is not None:
             updates["name"] = name
+        if address is not None and address != self._vault.decrypt_str(row.address_enc):
+            updates["address_enc"] = self._vault.encrypt_str(address)
+            moved = True
         if config is not None:
             updates["config"] = config
         if enabled is not None:
@@ -281,8 +319,15 @@ class MailService:
             session.add(stored)
             return stored
 
-        updated = await in_session(self._engine, work)
+        try:
+            updated = await in_session(self._engine, work)
+        except IntegrityError as exc:
+            raise _name_taken(name or row.name) from exc
         await self.drop_transport(account_id)
+        if moved:
+            await self.cache.forget_account(account_id)
+            for key in [key for key in self._refreshed if key[0] == account_id]:
+                del self._refreshed[key]
         return self._to_view(updated)
 
     async def delete_account(self, owner_id: str, account_id: str) -> None:
@@ -326,6 +371,7 @@ class MailService:
         limit: int = 50,
         unread_only: bool = False,
         include_spam: bool = False,
+        active_only: bool = False,
         refresh: bool = False,
     ) -> list[MessageView]:
         """The inbox listing. Served from the cache; the provider is consulted only when
@@ -341,6 +387,7 @@ class MailService:
             limit=limit,
             unread_only=unread_only,
             include_spam=include_spam,
+            active_only=active_only,
         )
 
     async def read_message(self, owner_id: str, message_id: str) -> MessageDetail:
@@ -677,6 +724,7 @@ class MailService:
             address=self._vault.decrypt_str(row.address_enc),
             provider=row.provider,
             auth_kind=row.auth_kind,
+            config=dict(row.config or {}),
             enabled=row.enabled,
             status=row.last_status or "untested",
             error_detail=row.last_error_detail,
