@@ -72,6 +72,12 @@ class GraphTransport(MailTransport):
     async def probe(self) -> None:
         _ = await self._api.request("GET", "")
 
+    async def address(self) -> str | None:
+        """The mailbox's own address, which a sign-in doesn't otherwise reveal. A personal
+        account can have no ``mail``, and then signs in with its address."""
+        me = await self._api.request("GET", "")
+        return as_str(me.get("mail")) or as_str(me.get("userPrincipalName"))
+
     @override
     async def list_folders(self) -> list[MailFolder]:
         payload = await self._api.request("GET", "mailFolders", params={"$top": "100"})

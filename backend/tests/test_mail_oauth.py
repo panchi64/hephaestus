@@ -80,8 +80,9 @@ def test_the_consent_url_asks_for_a_refresh_token():
     url = authorization_url(
         PROVIDERS["google"],
         client_id="client-id",
-        redirect_uri="http://localhost:8000/mail/oauth/callback",
+        redirect_uri="http://localhost:5173/email",
         state="state-1",
+        code_verifier="verifier-1",
     )
     params = parse_qs(urlparse(url).query)
     # Without offline access + a forced consent, Google returns no refresh token and the
@@ -114,13 +115,15 @@ async def test_a_code_is_exchanged_with_the_client_credentials_in_the_header():
         client_id="client-id",
         client_secret="client-secret",
         code="code-1",
-        redirect_uri="http://localhost:8000/mail/oauth/callback",
+        code_verifier="verifier-1",
+        redirect_uri="http://localhost:5173/email",
         client=client,
     )
     form = parse_qs(seen[0].content.decode())
     assert form["grant_type"] == ["authorization_code"]
     assert form["code"] == ["code-1"]
-    assert form["redirect_uri"] == ["http://localhost:8000/mail/oauth/callback"]
+    assert form["code_verifier"] == ["verifier-1"]
+    assert form["redirect_uri"] == ["http://localhost:5173/email"]
     assert seen[0].headers["authorization"].startswith("Basic ")
     assert "client_secret" not in form
     assert (bundle.access_token, bundle.refresh_token) == ("at", "rt")
@@ -264,7 +267,7 @@ async def test_a_missing_oauth_client_is_reported_as_setup_not_failure(tmp_path:
     init_db(engine)
     vault = Vault(tmp_path / "bare.json")
     await vault.setup("pw")
-    # No client secret stored at all — the operator hasn't been to the API Tokens page.
+    # No client secret stored at all — the operator hasn't set up an OAuth client.
     secrets = MailSecrets(engine, vault, CredentialStore(engine, vault))
     account = await _account(
         engine,
@@ -273,7 +276,7 @@ async def test_a_missing_oauth_client_is_reported_as_setup_not_failure(tmp_path:
             TokenBundle(access_token="x", refresh_token="rt", expires_at=EXPIRED)
         ),
     )
-    with pytest.raises(MailAuthError, match="API Tokens"):
+    with pytest.raises(MailAuthError, match="no Google OAuth client is saved"):
         _ = await secrets.open_access(account)
 
 

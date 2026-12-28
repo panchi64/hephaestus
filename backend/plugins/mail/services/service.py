@@ -356,6 +356,11 @@ class MailService:
         await self._record_health(account_id, status, detail)
         return self._to_view(await self.row(owner_id, account_id))
 
+    async def mark_connected(self, owner_id: str, account_id: str) -> AccountView:
+        """Record a connection something else has just proved, as a sign-in does."""
+        await self._record_health(account_id, "ok", None)
+        return await self.get_account(owner_id, account_id)
+
     # --- reading ---------------------------------------------------------------
 
     async def list_folders(self, owner_id: str, account_id: str) -> list[MailFolder]:

@@ -76,6 +76,10 @@ class GmailTransport(MailTransport):
     async def probe(self) -> None:
         _ = await self._api.request("GET", "profile")
 
+    async def address(self) -> str | None:
+        """The mailbox's own address, which a sign-in doesn't otherwise reveal."""
+        return as_str((await self._api.request("GET", "profile")).get("emailAddress"))
+
     @override
     async def list_folders(self) -> list[MailFolder]:
         payload = await self._api.request("GET", "labels")

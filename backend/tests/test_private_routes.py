@@ -306,6 +306,10 @@ _exempt(
     "GET /mail/style-profile",
     "PUT /mail/style-profile",
     "POST /mail/accounts/{account_id}/learn-style",
+    "GET /mail/oauth/clients",
+    "PUT /mail/oauth/clients/{service}",
+    "POST /mail/oauth/start",
+    "POST /mail/oauth/finish",
 )
 _exempt(
     "projects and the operator's own folders",

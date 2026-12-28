@@ -163,7 +163,7 @@ class StyleProfileUpdate(BaseModel):
     profile: str
 
 
-def _account_out(view: AccountView) -> AccountOut:
+def account_out(view: AccountView) -> AccountOut:
     return AccountOut(
         id=view.id,
         name=view.name,
@@ -226,7 +226,7 @@ def _profile_out(stored: StyleProfileView | None) -> StyleProfileOut | None:
     )
 
 
-def _fail(exc: MailError) -> HTTPException:
+def fail(exc: MailError) -> HTTPException:
     """The one place the domain's error taxonomy becomes status codes, so every endpoint
     reports the same failure the same way."""
     if isinstance(exc, MailAuthError):
@@ -252,7 +252,7 @@ def _address(raw: str) -> str:
 @router.get("/accounts", response_model=list[AccountOut])
 async def list_accounts(request: Request) -> list[AccountOut]:
     return [
-        _account_out(v) for v in await deps.service(request, MailService).list_accounts(OPERATOR_ID)
+        account_out(v) for v in await deps.service(request, MailService).list_accounts(OPERATOR_ID)
     ]
 
 
@@ -269,8 +269,8 @@ async def create_account(body: AccountCreate, request: Request) -> AccountOut:
             password=body.password,
         )
     except MailError as exc:
-        raise _fail(exc) from exc
-    return _account_out(view)
+        raise fail(exc) from exc
+    return account_out(view)
 
 
 @router.patch("/accounts/{account_id}", response_model=AccountOut)
@@ -289,8 +289,8 @@ async def update_account(account_id: str, body: AccountUpdate, request: Request)
     except NotFoundError:
         raise gone("mail account") from None
     except MailError as exc:
-        raise _fail(exc) from exc
-    return _account_out(view)
+        raise fail(exc) from exc
+    return account_out(view)
 
 
 @router.delete("/accounts/{account_id}", status_code=204)
@@ -309,7 +309,7 @@ async def probe_account(account_id: str, request: Request) -> AccountOut:
         view = await deps.service(request, MailService).probe_account(OPERATOR_ID, account_id)
     except NotFoundError:
         raise gone("mail account") from None
-    return _account_out(view)
+    return account_out(view)
 
 
 @router.get("/accounts/{account_id}/folders", response_model=list[FolderOut])
@@ -319,7 +319,7 @@ async def list_folders(account_id: str, request: Request) -> list[FolderOut]:
     except NotFoundError:
         raise gone("mail account") from None
     except MailError as exc:
-        raise _fail(exc) from exc
+        raise fail(exc) from exc
     return [_folder_out(account_id, folder) for folder in folders]
 
 
@@ -351,7 +351,7 @@ async def list_messages(
     except NotFoundError:
         raise gone("mail account") from None
     except MailError as exc:
-        raise _fail(exc) from exc
+        raise fail(exc) from exc
     return [_message_out(v) for v in views]
 
 
@@ -362,7 +362,7 @@ async def read_message(message_id: str, request: Request) -> MessageOut:
     except NotFoundError:
         raise gone("message") from None
     except MailError as exc:
-        raise _fail(exc) from exc
+        raise fail(exc) from exc
     return _message_out(detail.message, detail)
 
 
@@ -377,7 +377,7 @@ async def update_message(message_id: str, body: MessageUpdate, request: Request)
     except NotFoundError:
         raise gone("message") from None
     except MailError as exc:
-        raise _fail(exc) from exc
+        raise fail(exc) from exc
 
 
 @router.delete("/messages/{message_id}", status_code=204)
@@ -387,7 +387,7 @@ async def delete_message(message_id: str, request: Request) -> None:
     except NotFoundError:
         raise gone("message") from None
     except MailError as exc:
-        raise _fail(exc) from exc
+        raise fail(exc) from exc
 
 
 @router.get("/messages/{message_id}/suggestions", response_model=list[ReplySuggestionOut])
@@ -405,7 +405,7 @@ async def reply_suggestions(
     except NotFoundError:
         raise gone("message") from None
     except MailError as exc:
-        raise _fail(exc) from exc
+        raise fail(exc) from exc
     return [_suggestion_out(d) for d in drafts]
 
 
@@ -429,7 +429,7 @@ async def send_message(body: SendRequest, request: Request) -> SendResult:
     except NotFoundError:
         raise gone("mail account") from None
     except MailError as exc:
-        raise _fail(exc) from exc
+        raise fail(exc) from exc
     return SendResult(message_id=sent_id)
 
 
@@ -442,7 +442,7 @@ async def reply_to_message(message_id: str, body: ReplyRequest, request: Request
     except NotFoundError:
         raise gone("message") from None
     except MailError as exc:
-        raise _fail(exc) from exc
+        raise fail(exc) from exc
     return SendResult(message_id=sent_id)
 
 
@@ -477,5 +477,5 @@ async def learn_style(account_id: str, request: Request) -> StyleProfileOut | No
     except NotFoundError:
         raise gone("mail account") from None
     except MailError as exc:
-        raise _fail(exc) from exc
+        raise fail(exc) from exc
     return _profile_out(await service.profiles.get(OPERATOR_ID))
