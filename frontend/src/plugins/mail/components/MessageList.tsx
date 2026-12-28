@@ -1,6 +1,6 @@
 import { For, Show, type Accessor } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { EmptyState, Resource, Row, StatusFlag, Text } from "~/ui";
+import { EmptyState, Resource, Row, Tag, Text } from "~/ui";
 import { relativeTime } from "~/lib/format";
 import { refreshMail } from "../data";
 import type { EmailMessage } from "../model";
@@ -57,8 +57,6 @@ function MessageRow(props: {
   };
   // Dim text would be too faint on the open row's fill.
   const quiet = () => (props.selected ? "default" : "dim");
-  // The accents are only legible on the page's own ground.
-  const flagGround = () => (props.selected ? "bg-bg px-1" : undefined);
   const loud = () => (props.message.read ? quiet() : "bright");
   return (
     <button
@@ -91,23 +89,15 @@ function MessageRow(props: {
       <Text variant="caption" tone={quiet()} truncate>
         {props.message.snippet}
       </Text>
-      <Row gap={1} wrap>
+      <Row gap={1} wrap class="mt-1">
         <Show when={props.message.urgency === "high"}>
-          <StatusFlag status="alert" class={flagGround()}>
-            Urgent
-          </StatusFlag>
+          <Tag status="alert">Urgent</Tag>
         </Show>
         <Show when={props.message.spam}>
-          <StatusFlag status="warn" class={flagGround()}>
-            Spam
-          </StatusFlag>
+          <Tag status="warn">Spam</Tag>
         </Show>
         <For each={props.message.tags.slice(0, 2)}>
-          {(tag) => (
-            <Text variant="meta" tone={quiet()} class="py-0.5">
-              {tag}
-            </Text>
-          )}
+          {(tag) => <Tag>{tag}</Tag>}
         </For>
       </Row>
     </button>
