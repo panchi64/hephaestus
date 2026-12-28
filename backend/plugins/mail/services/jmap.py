@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from typing import override
+from urllib.parse import urlsplit
 
 import httpx2
 
@@ -292,6 +293,10 @@ class JmapTransport(MailTransport):
         return results
 
     async def _request(self, method: str, url: str, *, json: object = None) -> dict[str, object]:
+        # Checked here because the server names the API address itself, and every request
+        # carries the account's token.
+        if urlsplit(url).scheme != "https":
+            raise MailError("that mail server address is not allowed: it must use https")
         # Re-resolved per request, never once at account-add: a hostname that later
         # points at a private address must still be refused.
         try:

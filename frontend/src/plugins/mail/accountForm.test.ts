@@ -64,11 +64,12 @@ describe("formProblems", () => {
     expect(formProblems(formOf(account()), "imap", true)).toEqual({});
   });
 
-  test("asks a JMAP account for a web address and nothing about servers", () => {
+  test("asks a JMAP account for an https address and nothing about servers", () => {
     const form = { ...blankForm("jmap"), address: "a@b.c", password: "t" };
     const at = (sessionUrl: string) =>
       Object.keys(formProblems({ ...form, sessionUrl }, "jmap", false));
     expect(at("api.example.org")).toEqual(["sessionUrl"]);
+    expect(at("http://api.example.org/session")).toEqual(["sessionUrl"]);
     expect(at("https://api.example.org/session")).toEqual([]);
   });
 });

@@ -4,6 +4,7 @@ that stands between an operator-supplied server URL and the host's own network."
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 
 import httpx2
 import pytest
@@ -83,6 +84,7 @@ class _Server:
 
     def __init__(self, *, status: int = 200) -> None:
         self.status: int = status
+        self.session: dict[str, JsonValue] = SESSION
         self.requests: list[httpx2.Request] = []
         self.handlers: dict[str, Callable[[dict[str, JsonValue]], JsonValue]] = {
             "Mailbox/get": lambda _args: MAILBOXES,
@@ -114,7 +116,7 @@ class _Server:
         if self.status != 200:
             return httpx2.Response(self.status, json={})
         if request.method == "GET":
-            return httpx2.Response(200, json=SESSION)
+            return httpx2.Response(200, json=self.session)
         body = obj(parse_json(request.content))
         self.last_calls = []
         for call in arr(body["methodCalls"]):
@@ -251,6 +253,21 @@ async def test_send_creates_a_draft_and_submits_it():
 async def test_an_unauthorized_response_is_an_auth_error():
     with pytest.raises(MailAuthError):
         _ = await _transport(_Server(status=401)).probe()
+
+
+async def test_the_token_never_travels_unencrypted():
+    plain = _Server()
+    spec = replace(_spec(), config={"session_url": SESSION_URL.replace("https", "http")})
+    with pytest.raises(MailError, match="must use https"):
+        await _transport(plain, spec).probe()
+    assert plain.requests == []
+
+    # The server picks the API address, so a downgrade there is refused as well.
+    downgrading = _Server()
+    downgrading.session = {**SESSION, "apiUrl": API_URL.replace("https", "http")}
+    with pytest.raises(MailError, match="must use https"):
+        _ = await _transport(downgrading).list_folders()
+    assert [r.method for r in downgrading.requests] == ["GET"]
 
 
 async def test_a_private_server_url_is_refused(monkeypatch: pytest.MonkeyPatch):

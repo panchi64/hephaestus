@@ -109,8 +109,8 @@ export type FormProblems = Partial<Record<keyof AccountForm, string>>;
 const isPort = (value: string): boolean =>
   /^\d+$/.test(value.trim()) && Number(value) >= 1 && Number(value) <= 65535;
 
-const isWebAddress = (value: string): boolean =>
-  /^https?:$/.test(URL.parse(value.trim())?.protocol ?? "");
+const isSecureAddress = (value: string): boolean =>
+  URL.parse(value.trim())?.protocol === "https:";
 
 /** What stops the form from being saved, by field. `stored` is whether a password is
  *  already saved, so a blank one can stay blank. */
@@ -126,7 +126,7 @@ export function formProblems(
     problems.password =
       kind === "jmap" ? "Enter the API token." : "Enter the password.";
   if (kind === "jmap") {
-    if (!isWebAddress(form.sessionUrl))
+    if (!isSecureAddress(form.sessionUrl))
       problems.sessionUrl = "Enter an address that starts with https://.";
     return problems;
   }
