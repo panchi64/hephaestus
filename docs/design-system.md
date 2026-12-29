@@ -397,7 +397,7 @@ The order of preference for separating two things:
 - it is a **panel** (§10.2): the frame, and the hairline under its band. The console is built of ruled panels, and the band is where each says what it is;
 - it is the **strip** at the head of every column (§10.3). Its rules meet as one line across the window.
 
-**A border is not justified** around a panel inside a panel, under every list row, or around a chip. All of those were borders drawn where the eye had already found the break.
+**A border is not justified** around a panel inside a panel, under every list row, or around a chip. All of those were borders drawn where the eye had already found the break. A tag (§10.5) is outlined because side by side its words have no other break, and a fill there outweighs the subject line above it.
 
 - **Hairline (1px, `line`)** for the justified cases above.
 - **`line-strong`** marks an emphasized or hovered edge.
@@ -617,7 +617,7 @@ A square lamp and a `meta` word, no fill, no border. This is machine state, so i
 
 The exception is `warn` and `alert`, which keep the accent on the label too. Those are the two states that genuinely need to interrupt, and a failure the operator can miss is worse than one more colour on the page. That exception is what makes the rule worth having: when only real problems are coloured, a coloured word means something.
 
-**A tag** (`Tag`) is for labels that sit side by side, where unboxed words run together: an email's Urgent, Spam and category. It is a solid 14px box, 4px of padding at the sides, holding 10px capitals in the page's own colour (white in Paper, black in Ink). `alert` and `warn` fill with their accent; a label that only describes fills with `text-dim`.
+**A tag** (`Tag`) is for labels that sit side by side, where unboxed words run together: an email's Urgent, Spam and category. It is a 14px box, 4px of padding at the sides, holding 10px capitals. The outline and the word share one colour: the accent for `alert` and `warn`, `text-dim` for a label that only describes. The inside is `bg`, so the word stays legible on a selected row.
 
 ### 10.7 List row
 

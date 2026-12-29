@@ -8,20 +8,21 @@ export interface TagProps {
   children: string;
 }
 
-const FILL: Record<NonNullable<TagProps["status"]>, string> = {
-  idle: "bg-dim",
-  warn: "bg-warn",
-  alert: "bg-alert",
+const COLOR: Record<NonNullable<TagProps["status"]>, string> = {
+  idle: "border-dim text-dim",
+  warn: "border-warn text-warn",
+  alert: "border-alert text-alert",
 };
 
-/** A small solid label (§10.5), for several side by side, where unboxed words would read
- *  as one phrase. */
+/** A small outlined label (§10.5), for several side by side, where unboxed words would
+ *  read as one phrase. It carries the page's ground, so its colour stays legible on a
+ *  selected row. */
 export function Tag(props: TagProps): JSX.Element {
   return (
     <span
       class={cx(
-        "inline-block px-1 text-plate font-mono font-medium uppercase tracking-label text-bg",
-        FILL[props.status ?? "idle"],
+        "inline-block border bg-bg px-1 text-plate leading-3 font-mono font-medium uppercase tracking-label",
+        COLOR[props.status ?? "idle"],
       )}
     >
       {props.children}
