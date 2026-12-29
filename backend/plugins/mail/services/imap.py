@@ -19,9 +19,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
-from collections.abc import AsyncIterator, Awaitable
-from contextlib import suppress
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Collection, Sequence
+from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from typing import override
 
@@ -29,25 +28,27 @@ import aioimaplib
 import aiosmtplib
 
 from .errors import MailAuthError, MailError, MailUnavailableError
-from .gmail_imap import GMAIL_CAPABILITY, LABELS_ITEM, decode_name, own_labels
+from .gmail_imap import (
+    GMAIL_CAPABILITY,
+    LABELS_ITEM,
+    GmailImapLabels,
+    is_label,
+    labels_in,
+    without,
+)
+from .imap_wire import fetched, first_literal, flags_of, parse_list_line, quote, search_uids
 from .models import (
-    ROLE_ARCHIVE,
-    ROLE_DRAFTS,
-    ROLE_INBOX,
-    ROLE_OTHER,
-    ROLE_SENT,
-    ROLE_SPAM,
-    ROLE_TRASH,
     AccountSpec,
     MailAddress,
     MailBody,
     MailFolder,
     MailHeader,
+    MessageState,
     OutgoingMail,
     TransportCapabilities,
 )
 from .parse import build_outgoing, parse_message
-from .transport import MailTransport, WatchableTransport
+from .transport import LabelStore, MailTransport, WatchableTransport
 
 logger = logging.getLogger(__name__)
 
@@ -55,34 +56,6 @@ _CONNECT_TIMEOUT_S = 20.0
 # How long an IDLE wait is held before it is renewed. RFC 2177 requires a re-issue at
 # least every 29 minutes; servers are stricter in practice, so renew well inside that.
 _IDLE_RENEW_S = 240.0
-
-# IMAP special-use flags (RFC 6154) → our normalized roles. A server without special-use
-# falls back to the well-known-name map below.
-_SPECIAL_USE = {
-    "\\inbox": ROLE_INBOX,
-    "\\sent": ROLE_SENT,
-    "\\drafts": ROLE_DRAFTS,
-    "\\trash": ROLE_TRASH,
-    "\\archive": ROLE_ARCHIVE,
-    "\\junk": ROLE_SPAM,
-    "\\all": ROLE_ARCHIVE,
-}
-_NAME_ROLES = {
-    "inbox": ROLE_INBOX,
-    "sent": ROLE_SENT,
-    "sent items": ROLE_SENT,
-    "sent mail": ROLE_SENT,
-    "drafts": ROLE_DRAFTS,
-    "trash": ROLE_TRASH,
-    "deleted items": ROLE_TRASH,
-    "archive": ROLE_ARCHIVE,
-    "junk": ROLE_SPAM,
-    "spam": ROLE_SPAM,
-    "junk e-mail": ROLE_SPAM,
-}
-
-# `LIST` replies look like: (\HasNoChildren \Sent) "/" "[Gmail]/Sent Mail"
-_LIST_LINE = re.compile(r'^\((?P<flags>[^)]*)\)\s+("?(?P<sep>[^"]*)"?|NIL)\s+(?P<name>.+)$')
 
 
 class ImapTransport(MailTransport, WatchableTransport):
@@ -122,34 +95,61 @@ class ImapTransport(MailTransport, WatchableTransport):
 
     @override
     async def list_folders(self) -> list[MailFolder]:
-        async with self._lock:
-            client = await self._connect()
+        async with self._session() as client:
             status, lines = await self._command(client.list('""', "*"))
             if status != "OK":
                 raise MailError("the server refused to list this account's folders")
-            return [folder for folder in map(parse_list_line, lines) if folder is not None]
+            labelled = client.has_capability(GMAIL_CAPABILITY)
+            found = [parse_list_line(line, by_name=not labelled) for line in lines]
+            folders = [folder for folder in found if folder is not None]
+            return [f for f in folders if not is_label(f)] if labelled else folders
+
+    @override
+    def labels(self) -> LabelStore:
+        return GmailImapLabels(self._session, self._select, self._command)
 
     @override
     async def list_messages(
-        self, folder: str, *, limit: int = 50, since_uid: str | None = None
+        self, folder: str, *, limit: int = 50, known: Collection[str] = ()
     ) -> list[MailHeader]:
-        async with self._lock:
-            client = await self._connect()
-            await self._select(client, folder)
+        async with self._session() as client:
             # `UNDELETED`, not `ALL`: a message flagged `\Deleted` is gone as far as every
             # mail client is concerned, and on a server without UIDPLUS that flag is all a
             # delete leaves behind (see `_expunge`) — listing it would resurrect it.
-            criteria = f"UID {int(since_uid) + 1}:* UNDELETED" if since_uid else "UNDELETED"
-            status, lines = await self._command(client.uid_search(criteria))
-            if status != "OK":
-                raise MailError(f"the server refused to search {folder!r}")
-            uids = search_uids(lines)
-            # A `since_uid` search that finds nothing still returns the highest uid on
-            # some servers (the `:*` range always matches one message); drop it.
-            if since_uid:
-                uids = [uid for uid in uids if int(uid) > int(since_uid)]
-            wanted = uids[-limit:][::-1]
+            criteria = "UNDELETED"
+            if known:
+                # Whatever enters a mailbox gets a higher uid than anything in it, so there
+                # is nothing to find below the newest one known.
+                newest = max(int(uid) for uid in known)
+                criteria = f"UID {newest + 1}:* UNDELETED"
+            uids = await self._search(client, folder, criteria)
+            # A range that finds nothing still returns the highest uid on some servers (the
+            # `:*` always matches one message).
+            wanted = [uid for uid in uids if uid not in known][-limit:][::-1]
             return [await self._fetch_header(client, uid) for uid in wanted]
+
+    @override
+    async def check(self, folder: str, uids: Sequence[str]) -> dict[str, MessageState | None]:
+        if not uids:
+            return {}
+        async with self._session() as client:
+            there = await self._search(client, folder, f"UID {','.join(uids)} UNDELETED")
+            states: dict[str, MessageState | None] = {uid: None for uid in uids if uid not in there}
+            if not there:
+                return states
+            labelled = client.has_capability(GMAIL_CAPABILITY)
+            items = f"(FLAGS {LABELS_ITEM})" if labelled else "(FLAGS)"
+            status, lines = await self._command(client.uid("fetch", ",".join(there), items))
+            if status != "OK":
+                raise MailError(f"the server refused to read {folder!r}")
+            for uid, (text, flags) in fetched(lines).items():
+                if uid in there:
+                    states[uid] = MessageState(
+                        seen="\\seen" in flags,
+                        flagged="\\flagged" in flags,
+                        labels=labels_in(text, folder) if labelled else (),
+                    )
+            return states
 
     @override
     async def fetch(self, folder: str, uid: str) -> MailBody:
@@ -197,7 +197,7 @@ class ImapTransport(MailTransport, WatchableTransport):
             if await self._moved(client, uid, destination):
                 return
             # Pre-RFC 6851 servers have no MOVE: copy, then flag the original deleted.
-            _ = await self._command(client.uid("copy", uid, destination))
+            _ = await self._command(client.uid("copy", uid, quote(destination)))
             _ = await self._command(client.uid("store", uid, "+FLAGS", "(\\Deleted)"))
             await self._expunge(client, uid)
 
@@ -242,6 +242,19 @@ class ImapTransport(MailTransport, WatchableTransport):
             yield None
 
     # --- internals -------------------------------------------------------------
+
+    @asynccontextmanager
+    async def _session(self) -> AsyncGenerator[aioimaplib.IMAP4_SSL]:
+        """The connection, held for as long as a run of commands needs it."""
+        async with self._lock:
+            yield await self._connect()
+
+    async def _search(self, client: aioimaplib.IMAP4_SSL, folder: str, criteria: str) -> list[str]:
+        await self._select(client, folder)
+        status, lines = await self._command(client.uid_search(criteria))
+        if status != "OK":
+            raise MailError(f"the server refused to search {folder!r}")
+        return search_uids(lines)
 
     def _username(self) -> str:
         return str(self._spec.config.get("username") or self._spec.address)
@@ -304,7 +317,7 @@ class ImapTransport(MailTransport, WatchableTransport):
     async def _select(self, client: aioimaplib.IMAP4_SSL, folder: str) -> None:
         if self._selected == folder:
             return
-        status, _lines = await self._command(client.select(folder))
+        status, _lines = await self._command(client.select(quote(folder)))
         if status != "OK":
             raise MailError(f"no such folder: {folder!r}")
         self._selected = folder
@@ -320,7 +333,7 @@ class ImapTransport(MailTransport, WatchableTransport):
         """
         if not client.has_capability("MOVE"):
             return False
-        status, _lines = await self._command(client.uid("move", uid, destination))
+        status, _lines = await self._command(client.uid("move", uid, quote(destination)))
         return status == "OK"
 
     async def _expunge(self, client: aioimaplib.IMAP4_SSL, uid: str) -> None:
@@ -373,14 +386,13 @@ class ImapTransport(MailTransport, WatchableTransport):
         raw = first_literal(lines)
         if status != "OK" or raw is None:
             raise MailError(f"message {uid} could not be read")
-        flags = _flags_of(lines)
-        labels = own_labels(lines, raw) if labelled else ()
-        folder = decode_name(self._selected or "")
+        text = without(lines, raw)
+        flags = flags_of(text)
         return replace(
             parse_message(raw, uid=uid).header,
             seen="\\seen" in flags,
             flagged="\\flagged" in flags,
-            labels=tuple(label for label in labels if label != folder),
+            labels=labels_in(text, self._selected or "") if labelled else (),
         )
 
 
@@ -401,54 +413,6 @@ def _self_address(spec: AccountSpec) -> MailAddress:
     return MailAddress(address=spec.address, name=display or None)
 
 
-def _flags_of(lines: list[object]) -> set[str]:
-    for line in lines:
-        text = line.decode("utf-8", "replace") if isinstance(line, bytes | bytearray) else str(line)
-        match = re.search(r"FLAGS \(([^)]*)\)", text)
-        if match:
-            return {flag.lower() for flag in match.group(1).split()}
-    return set()
-
-
-def first_literal(lines: list[object]) -> bytes | None:
-    """The first literal in a FETCH response — the raw RFC 5322 message.
-
-    aioimaplib returns a flat list mixing the untagged response line, the literal
-    payload(s) as ``bytearray``, and the closing paren. The message is the longest literal;
-    picking by length rather than position is what keeps this robust across the
-    server-to-server variation in how many chunks a FETCH is split into.
-    """
-    chunks = [line for line in lines if isinstance(line, bytes | bytearray) and len(line) > 32]
-    # A line of many labels can be longer than a short message.
-    literals = [chunk for chunk in chunks if isinstance(chunk, bytearray)] or chunks
-    return bytes(max(literals, key=len)) if literals else None
-
-
-def search_uids(lines: list[object]) -> list[str]:
-    for line in lines:
-        text = line.decode("utf-8", "replace") if isinstance(line, bytes | bytearray) else str(line)
-        tokens = text.split()
-        if tokens and all(token.isdigit() for token in tokens):
-            return tokens
-    return []
-
-
 def _int_setting(value: object, default: int) -> int:
     """A port-like account setting, falling back to ``default`` when it is unset or empty."""
     return int(value) if value and isinstance(value, str | int | float) else default
-
-
-def parse_list_line(line: object) -> MailFolder | None:
-    text = line.decode("utf-8", "replace") if isinstance(line, bytes | bytearray) else str(line)
-    match = _LIST_LINE.match(text.strip())
-    if match is None:
-        return None
-    flags = {flag.lower() for flag in match.group("flags").split()}
-    if "\\noselect" in flags:
-        return None
-    path = match.group("name").strip().strip('"')
-    separator = match.group("sep") or "/"
-    display = decode_name(path.split(separator)[-1] if separator else path)
-    role = next((_SPECIAL_USE[flag] for flag in flags if flag in _SPECIAL_USE), None)
-    role = role or _NAME_ROLES.get(display.lower(), ROLE_OTHER)
-    return MailFolder(id=path, name=display, role=role)

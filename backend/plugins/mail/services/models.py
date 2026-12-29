@@ -9,6 +9,7 @@ agent's tools) is written once against one shape.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -48,6 +49,28 @@ class MailFolder:
 
 
 @dataclass(frozen=True, slots=True)
+class MailLabel:
+    """One of the operator's own labels: a Gmail label, an Outlook category, or a JMAP mailbox
+    without a role."""
+
+    id: str  # also lists the messages that carry it, wherever a folder id is taken
+    name: str  # in full, as in "Clients/Acme"
+
+
+def by_name(labels: Iterable[MailLabel]) -> tuple[MailLabel, ...]:
+    return tuple(sorted(labels, key=lambda label: label.name.casefold()))
+
+
+@dataclass(frozen=True, slots=True)
+class MessageState:
+    """What can change about a message after it arrives."""
+
+    seen: bool
+    flagged: bool
+    labels: tuple[MailLabel, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class MailHeader:
     """A listing entry — everything the inbox view needs without fetching a body."""
 
@@ -65,8 +88,8 @@ class MailHeader:
     flagged: bool = False
     has_attachments: bool = False
     size_bytes: int | None = None
-    # The operator's own labels, without the listed folder's. Only a listing fills them in.
-    labels: tuple[str, ...] = ()
+    # Only a listing fills these in.
+    labels: tuple[MailLabel, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

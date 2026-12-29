@@ -14,6 +14,7 @@ from .errors import (
     MailAuthError,
     MailConflictError,
     MailError,
+    MailReconnectError,
     MailUnavailableError,
     MailUnsupportedError,
 )
@@ -40,6 +41,7 @@ __all__ = [
     "MailError",
     "MailFolder",
     "MailHeader",
+    "MailReconnectError",
     "MailService",
     "MailTransport",
     "MailUnavailableError",

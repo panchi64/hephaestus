@@ -83,6 +83,8 @@ _TRANSPORTS: dict[str, Callable[[AccountSpec], MailTransport]] = {
 CACHE_TTL_S = 60.0
 # How often the background loop pulls each enabled account.
 SYNC_INTERVAL_S = 300.0
+# How many of a folder's cached messages each sync asks the provider about, newest first.
+CHECK_LIMIT = 200
 
 #: The config keys that decide which mailbox an account reads.
 _MAILBOX_KEYS = ("imap_host", "username", "session_url", "jmap_account_id")
@@ -326,8 +328,7 @@ class MailService:
         await self.drop_transport(account_id)
         if moved:
             await self.cache.forget_account(account_id)
-            for key in [key for key in self._refreshed if key[0] == account_id]:
-                del self._refreshed[key]
+            self.expire(account_id)
         return self._to_view(updated)
 
     async def delete_account(self, owner_id: str, account_id: str) -> None:
@@ -381,10 +382,15 @@ class MailService:
     ) -> list[MessageView]:
         """The inbox listing. Served from the cache; the provider is consulted only when
         the window has lapsed or ``refresh`` forces it, and a provider that can't be
-        reached degrades to the cache rather than erroring (`XC-DEG-3`)."""
+        reached degrades to the cache rather than erroring (`XC-DEG-3`).
+
+        Only ``refresh`` waits for the messages already cached to be checked. Otherwise that
+        is queued, since it can take a request per message."""
         if account_id is not None and (refresh or self._stale(account_id, folder)):
             with suppress(MailError):
-                await self.pull(owner_id, account_id, folder, full=refresh)
+                await self.pull(owner_id, account_id, folder, check=refresh)
+                if not refresh:
+                    self.queue_sync(owner_id, account_id, folder)
         return await self.cache.list_messages(
             owner_id,
             account_id=account_id,
@@ -581,35 +587,35 @@ class MailService:
         await self._triage_backlog(job.owner_id)
 
     async def pull(
-        self, owner_id: str, account_id: str, folder: str | None, *, full: bool = False
+        self, owner_id: str, account_id: str, folder: str | None, *, check: bool = True
     ) -> None:
-        """Reconcile one folder from the provider into the cache.
-
-        **Incremental by default, full on an explicit refresh.** The background sync asks
-        only for what arrived after the newest cached uid, which is what keeps a poll
-        cheap (an IMAP listing costs a fetch per message). That cursor can't see a flag
-        another client changed on an older message, so an operator-driven refresh drops it
-        and re-lists the newest page, reconciling read/flagged state as well as arrivals.
+        """Bring one folder's cache in line with the provider: what isn't cached among its
+        newest messages is read, and with ``check``, what is cached is asked about, so that
+        a label, a read mark or a deletion from another client shows here.
 
         An account that can't be reached or signed in to is marked failing until a pull
         works again.
         """
         account = await self.row(owner_id, account_id)
         try:
-            await self._pull(account, folder, full=full)
+            await self._pull(account, folder, check=check)
         except (MailAuthError, MailUnavailableError) as exc:
             await self._record_health(account_id, "error", str(exc))
             raise
 
-    async def _pull(self, account: MailAccount, folder: str | None, *, full: bool) -> None:
+    async def _pull(self, account: MailAccount, folder: str | None, *, check: bool) -> None:
         account_id = account.id
         transport = await self.transport(account)
         target = folder or await self._default_folder(transport)
         if target is None:
             return
-        since = None if full else await self.cache.newest_uid(account_id, target)
-        headers = await transport.list_messages(target, since_uid=since)
+        known = await self.cache.known_uids(account_id, target)
+        headers = await transport.list_messages(target, known=frozenset(known))
         _ = await self.cache.upsert_headers(account.owner_id, account_id, target, headers)
+        if check:
+            asked_at = time.monotonic()
+            states = await transport.check(target, known[:CHECK_LIMIT])
+            await self.cache.reconcile(account_id, target, states, asked_at=asked_at)
         # Keyed by the *requested* folder (``None`` for "the account's default"), so the
         # window a listing checks and the window a pull stamps are always the same key.
         self._refreshed[(account_id, folder or "")] = time.monotonic()
@@ -644,6 +650,11 @@ class MailService:
             )
 
     # --- internals -------------------------------------------------------------
+
+    def expire(self, account_id: str) -> None:
+        """Have every folder's next listing ask the provider, however recent the last was."""
+        for key in [key for key in self._refreshed if key[0] == account_id]:
+            del self._refreshed[key]
 
     def _stale(self, account_id: str, folder: str | None) -> bool:
         last = self._refreshed.get((account_id, folder or ""))

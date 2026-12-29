@@ -49,7 +49,8 @@ async def test_the_seeded_inbox_is_served_newest_first(tmp_path: Path) -> None:
         "Lunch Thursday?",
     ]
     assert headers[0].sender == MailAddress("dana@northwind.example", "Dana Whitfield")
-    assert [h.uid for h in await transport.list_messages("INBOX", since_uid="4")] == ["6", "5"]
+    unknown = await transport.list_messages("INBOX", known={"1", "2", "3", "4"})
+    assert [h.uid for h in unknown] == ["6", "5"]
     body = await transport.fetch("INBOX", headers[1].uid)
     assert "Casa Lume" in body.text
 

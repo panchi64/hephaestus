@@ -21,10 +21,11 @@ from services.plugins.contributions.background import Background
 from services.registry import ModelRegistry
 from services.settings_store import SettingsStore
 
-from . import oauth_routes
+from . import label_routes, oauth_routes
 from . import routes as mail_routes
 from .services import MailService
 from .services.channel import EmailChannel
+from .services.labels import MailLabels
 from .services.oauth import OAUTH_CLIENT_SERVICES
 from .services.signin import MailSignIn
 from .tools import mail_toolset
@@ -79,7 +80,7 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
         mail, settings, ctx.services.get(CredentialStore), origins=ctx.settings.cors_origins
     )
     return FeatureRuntime(
-        services=(mail, sign_in),
+        services=(mail, sign_in, MailLabels(mail)),
         capabilities=(mail,),
         contributions=(
             Background("mail-sync", mail.start, mail.stop),
@@ -98,7 +99,7 @@ MANIFEST = FeatureManifest(
         ),
     ),
     after=("notifications",),
-    routers=(mail_routes.router, oauth_routes.router),
+    routers=(mail_routes.router, label_routes.router, oauth_routes.router),
     toolsets=(("mail", mail_toolset),),
     available=_available,
     tool_reach=_REACH,

@@ -8,6 +8,7 @@ construction part of the published seam rather than an IMAP detail that leaked u
 
 from __future__ import annotations
 
+from collections.abc import Collection, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import cast
@@ -20,11 +21,12 @@ from plugins.mail.services.models import (
     MailBody,
     MailFolder,
     MailHeader,
+    MessageState,
     OutgoingMail,
     TransportCapabilities,
 )
 from plugins.mail.services.service import LiveTransport, MailService
-from plugins.mail.services.transport import MailTransport
+from plugins.mail.services.transport import LabelStore, MailTransport
 
 
 def sample_header(uid: str = "1", **overrides: object) -> MailHeader:
@@ -74,6 +76,7 @@ class FakeTransport:
         self.closed: bool = False
         self.probe_error: Exception | None = None
         self.supports_move: bool = True
+        self.label_store: LabelStore | None = None
 
     def capabilities(self) -> TransportCapabilities:
         return TransportCapabilities(
@@ -91,16 +94,24 @@ class FakeTransport:
             for name, bodies in self.messages.items()
         ]
 
+    def labels(self) -> LabelStore | None:
+        return self.label_store
+
     async def list_messages(
-        self, folder: str, *, limit: int = 50, since_uid: str | None = None
+        self, folder: str, *, limit: int = 50, known: Collection[str] = ()
     ) -> list[MailHeader]:
         bodies = self.messages.get(folder)
         if bodies is None:
             raise MailError(f"no such folder: {folder!r}")
-        headers = [body.header for body in bodies]
-        if since_uid is not None:
-            headers = [h for h in headers if int(h.uid) > int(since_uid)]
-        return headers[-limit:][::-1]
+        newest = [body.header for body in bodies][-limit:][::-1]
+        return [header for header in newest if header.uid not in known]
+
+    async def check(self, folder: str, uids: Sequence[str]) -> dict[str, MessageState | None]:
+        there = {
+            header.uid: MessageState(header.seen, header.flagged, header.labels)
+            for header in (body.header for body in self.messages.get(folder, []))
+        }
+        return {uid: there.get(uid) for uid in uids}
 
     async def fetch(self, folder: str, uid: str) -> MailBody:
         for body in self.messages.get(folder, []):

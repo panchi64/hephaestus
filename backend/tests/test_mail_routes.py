@@ -13,7 +13,7 @@ from pydantic import JsonValue
 
 from plugins.mail.services import MailService
 from plugins.mail.services.errors import MailAuthError
-from plugins.mail.services.models import MailBody, MailFolder
+from plugins.mail.services.models import MailBody, MailFolder, MailLabel
 from plugins.mail.services.service import AccountView
 from routes.deps import app_state
 
@@ -185,7 +185,8 @@ async def test_the_operators_labels_come_before_the_categories_and_are_not_repea
     async with client_app() as (client, app):
         await _boot(client)
         account, transport = await _connected(app)
-        header = replace(sample_header("1"), labels=("Clients/Acme", "Work"))
+        labels = (MailLabel("L1", "Clients/Acme"), MailLabel("L2", "Work"))
+        header = replace(sample_header("1"), labels=labels)
         transport.messages["INBOX"] = [MailBody(header=header, text="hello")]
         listed = await _only_message(client, account.id)
         mail = app_state(app).services.get(MailService)

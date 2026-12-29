@@ -22,6 +22,19 @@ class MailAuthError(MailError):
     the stored password is wrong. Distinguished so the routes can say which."""
 
 
+class MailPermissionError(MailAuthError):
+    """The provider knows the account but won't allow this one request."""
+
+
+class MailReconnectError(MailError):
+    """The account works, but its sign-in doesn't cover what was asked. Signing in again
+    does. Not a :class:`MailAuthError`, which marks the whole account as failing."""
+
+
+class MailGoneError(MailError):
+    """The provider says that message no longer exists."""
+
+
 class MailUnavailableError(MailError):
     """The account can't be reached right now — the server is down, the network is out, or
     the vault is locked so the secret can't be opened. A transient precondition the caller
@@ -29,7 +42,7 @@ class MailUnavailableError(MailError):
 
 
 class MailConflictError(MailError):
-    """Another account already has what this one asked for, such as its name."""
+    """Another account or label already has the name asked for."""
 
 
 class MailUnsupportedError(MailError):

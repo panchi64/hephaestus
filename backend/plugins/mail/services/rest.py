@@ -18,7 +18,13 @@ import httpx2
 from core.serde import parse_json
 from services.shapes import as_dict
 
-from .errors import MailAuthError, MailError, MailUnavailableError
+from .errors import (
+    MailAuthError,
+    MailError,
+    MailGoneError,
+    MailPermissionError,
+    MailUnavailableError,
+)
 from .models import AccountSpec
 
 _TIMEOUT_S = 30.0
@@ -60,10 +66,12 @@ class RestApi:
         return self._decode(response)
 
     def _decode(self, response: httpx2.Response) -> dict[str, object]:
-        if response.status_code in (401, 403):
+        if response.status_code == 401:
             raise MailAuthError("the mail provider rejected this account's authorization")
+        if response.status_code == 403:
+            raise MailPermissionError("the mail provider rejected this account's authorization")
         if response.status_code == 404:
-            raise MailError("that message is no longer on the server")
+            raise MailGoneError("that message is no longer on the server")
         if response.status_code == 429:
             raise MailUnavailableError("the mail provider is rate-limiting this account")
         if response.status_code >= 400:

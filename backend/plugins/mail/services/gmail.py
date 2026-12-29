@@ -1,9 +1,9 @@
 """Gmail over its REST API.
 
 Gmail's model is labels, not folders: a message carries a set of label ids and "moving"
-it means swapping one label for another. The adapter presents that as folders anyway —
-the label *is* the folder id — so nothing above the seam has to know, which is the point
-of the transport being a Protocol.
+it means swapping one label for another. Gmail's own (the inbox, sent, trash) are presented
+as folders and the operator's as labels (:mod:`plugins.mail.services.gmail_labels`); either
+kind's id lists its messages.
 
 Reading uses ``format=RAW``: Gmail hands back the original RFC 5322 bytes, so the message
 goes through the same :mod:`plugins.mail.services.parse` layer as an IMAP fetch. One parser for
@@ -13,7 +13,7 @@ every provider, and the quoted/signature split (`EMAIL-4`) behaves identically.
 from __future__ import annotations
 
 import base64
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import override
@@ -23,7 +23,8 @@ import httpx2
 from core.concurrency import gather_bounded
 from services.shapes import as_int, as_list, as_str, dict_list
 
-from .errors import MailError
+from .errors import MailError, MailGoneError
+from .gmail_labels import GmailLabels
 from .models import (
     ROLE_ARCHIVE,
     ROLE_DRAFTS,
@@ -37,12 +38,15 @@ from .models import (
     MailBody,
     MailFolder,
     MailHeader,
+    MailLabel,
+    MessageState,
     OutgoingMail,
     TransportCapabilities,
+    by_name,
 )
 from .parse import build_outgoing, parse_message, snippet_of
 from .rest import RestApi
-from .transport import MailTransport
+from .transport import LabelStore, MailTransport
 
 _BASE_URL = "https://gmail.googleapis.com/gmail/v1/users/me"
 
@@ -68,6 +72,7 @@ class GmailTransport(MailTransport):
     def __init__(self, spec: AccountSpec, *, client: httpx2.AsyncClient | None = None) -> None:
         self._spec: AccountSpec = spec
         self._api: RestApi = RestApi(spec, _BASE_URL, client=client)
+        self._labels: GmailLabels = GmailLabels(self._api)
 
     @override
     def capabilities(self) -> TransportCapabilities:
@@ -86,6 +91,8 @@ class GmailTransport(MailTransport):
         payload = await self._api.request("GET", "labels")
         folders: list[MailFolder] = []
         for label in dict_list(payload.get("labels")):
+            if label.get("type") == "user":
+                continue
             label_id = str(label["id"])
             folders.append(
                 MailFolder(
@@ -99,30 +106,36 @@ class GmailTransport(MailTransport):
         return folders
 
     @override
+    def labels(self) -> LabelStore:
+        return self._labels
+
+    @override
     async def list_messages(
-        self, folder: str, *, limit: int = 50, since_uid: str | None = None
+        self, folder: str, *, limit: int = 50, known: Collection[str] = ()
     ) -> list[MailHeader]:
         params = {"labelIds": folder, "maxResults": str(limit)}
         listing = await self._api.request("GET", "messages", params=params)
-        wanted: list[str] = []
-        for stub in dict_list(listing.get("messages")):
-            message_id = str(stub["id"])
-            if since_uid is not None and message_id == since_uid:
-                break  # Gmail lists newest-first — stop at what the caller last saw.
-            wanted.append(message_id)
-        # Gmail's list endpoint returns id stubs only, so a page of headers costs one
-        # request per message no matter what. What it need not cost is one *round trip* per
-        # message: awaited in a loop, a 50-message page was fifty sequential round trips to
-        # Google. The window is applied before fetching (rather than breaking mid-loop) so
-        # the concurrent form reads exactly the messages the serial form would have, and
-        # `gather_bounded` preserves listing order.
+        listed = [str(stub["id"]) for stub in dict_list(listing.get("messages"))]
+        wanted = [message_id for message_id in listed if message_id not in known]
         if not wanted:
             return []
-        names = await self._own_labels()
-        # Every message in a folder carries that folder's label.
-        _ = names.pop(folder, None)
-        bodies = await gather_bounded([self._read(mid, names) for mid in wanted], _LIST_CONCURRENCY)
+        labels = await self._labels_by_id()
+        # The listing holds ids only, so each header is a request of its own, sent several
+        # at a time: one by one, a page is fifty round trips.
+        bodies = await gather_bounded(
+            [self._read(message_id, labels) for message_id in wanted], _LIST_CONCURRENCY
+        )
         return [body.header for body in bodies]
+
+    @override
+    async def check(self, folder: str, uids: Sequence[str]) -> dict[str, MessageState | None]:
+        if not uids:
+            return {}
+        labels = await self._labels_by_id()
+        states = await gather_bounded(
+            [self._state(folder, uid, labels) for uid in uids], _LIST_CONCURRENCY
+        )
+        return dict(zip(uids, states, strict=True))
 
     @override
     async def fetch(self, folder: str, uid: str) -> MailBody:
@@ -177,17 +190,29 @@ class GmailTransport(MailTransport):
 
     # --- internals -------------------------------------------------------------
 
-    async def _own_labels(self) -> dict[str, str]:
-        """The labels the operator made, as id → name, leaving out Gmail's own."""
-        payload = await self._api.request("GET", "labels")
-        return {
-            str(label["id"]): str(label.get("name") or label["id"])
-            for label in dict_list(payload.get("labels"))
-            if label.get("type") == "user"
-        }
+    async def _labels_by_id(self) -> dict[str, MailLabel]:
+        return {label.id: label for label in await self._labels.all()}
 
-    async def _read(self, message_id: str, label_names: Mapping[str, str]) -> MailBody:
-        """One message, carrying those of its labels that ``label_names`` names."""
+    async def _state(
+        self, folder: str, uid: str, labels: Mapping[str, MailLabel]
+    ) -> MessageState | None:
+        try:
+            payload = await self._api.request(
+                "GET", f"messages/{uid}", params={"format": "MINIMAL"}
+            )
+        except MailGoneError:
+            return None
+        carried = _label_ids(payload)
+        if folder not in carried:
+            return None
+        return MessageState(
+            seen="UNREAD" not in carried,
+            flagged="STARRED" in carried,
+            labels=by_name(labels[label] for label in carried & labels.keys()),
+        )
+
+    async def _read(self, message_id: str, own: Mapping[str, MailLabel]) -> MailBody:
+        """One message, with those of its labels that are in ``own``."""
         payload = await self._api.request("GET", f"messages/{message_id}", params={"format": "RAW"})
         raw = payload.get("raw")
         if not raw:
@@ -195,7 +220,7 @@ class GmailTransport(MailTransport):
         body = parse_message(
             _b64url_decode(str(raw)), uid=message_id, thread_id=as_str(payload.get("threadId"))
         )
-        labels = {str(label) for label in as_list(payload.get("labelIds")) or ()}
+        labels = _label_ids(payload)
         snippet = snippet_of(str(payload.get("snippet") or "")) or body.header.snippet
         header = _stamp(
             body.header,
@@ -205,9 +230,12 @@ class GmailTransport(MailTransport):
             received_at=_internal_date(payload.get("internalDate")),
             size_bytes=as_int(payload.get("sizeEstimate")),
         )
-        own = [label_names[label] for label in labels & label_names.keys()]
-        header = replace(header, labels=tuple(sorted(own, key=str.casefold)))
+        header = replace(header, labels=by_name(own[label] for label in labels & own.keys()))
         return MailBody(header=header, text=body.text, html=body.html, attachments=body.attachments)
+
+
+def _label_ids(message: Mapping[str, object]) -> set[str]:
+    return {str(label) for label in as_list(message.get("labelIds")) or ()}
 
 
 def _stamp(

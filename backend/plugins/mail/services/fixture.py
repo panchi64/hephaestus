@@ -8,9 +8,10 @@ account of this kind.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, override
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -23,9 +24,13 @@ from .models import (
     MailBody,
     MailFolder,
     MailHeader,
+    MailLabel,
+    MessageState,
     OutgoingMail,
     TransportCapabilities,
+    by_name,
 )
+from .transport import LabelStore
 
 PROVIDER_FIXTURE = "fixture"
 #: The account ``config`` key holding the mailbox file's path.
@@ -56,25 +61,89 @@ class Mailbox(BaseModel):
     messages: list[FixtureMessage] = Field(default_factory=list)
 
 
+class FixtureLabels(LabelStore):
+    """Labels known by name, as in Outlook. A change to a message's labels outranks the file
+    from then on; the others keep following it."""
+
+    def __init__(self, messages: Callable[[], list[FixtureMessage]]) -> None:
+        self._messages: Callable[[], list[FixtureMessage]] = messages
+        self._created: set[str] = set()
+        self._changed: dict[str, set[str]] = {}
+
+    def on(self, message: FixtureMessage) -> tuple[MailLabel, ...]:
+        names = self._changed.get(message.uid, message.labels)
+        return by_name(MailLabel(id=name, name=name) for name in names)
+
+    @override
+    async def all(self) -> list[MailLabel]:
+        used = {label for message in self._messages() for label in self.on(message)}
+        return list(by_name(used | {MailLabel(id=name, name=name) for name in self._created}))
+
+    @override
+    async def create(self, name: str) -> MailLabel:
+        self._created.add(name)
+        return MailLabel(id=name, name=name)
+
+    @override
+    async def rename(self, label: MailLabel, name: str) -> dict[str, MailLabel]:
+        renamed = {
+            old.id: name + old.name[len(label.name) :]
+            for old in await self.all()
+            if old.id == label.id or old.name.startswith(f"{label.name}/")
+        }
+        self._replace(renamed)
+        return {old: MailLabel(id=new, name=new) for old, new in renamed.items()}
+
+    @override
+    async def delete(self, label: MailLabel) -> None:
+        self._replace({label.id: None})
+
+    @override
+    async def apply(
+        self, folder: str, uid: str, *, add: Sequence[MailLabel], remove: Sequence[MailLabel]
+    ) -> None:
+        message = next((m for m in self._messages() if m.uid == uid), None)
+        if message is None:
+            raise MailError("that message is no longer on the server")
+        carried = {label.id for label in self.on(message)}
+        self._changed[uid] = (carried | {label.id for label in add}) - {
+            label.id for label in remove
+        }
+
+    def _replace(self, names: Mapping[str, str | None]) -> None:
+        def followed(labels: Iterable[str]) -> set[str]:
+            return {new for old in labels if (new := names.get(old, old)) is not None}
+
+        for message in self._messages():
+            carried = {label.id for label in self.on(message)}
+            if carried & names.keys():
+                self._changed[message.uid] = followed(carried)
+        # A label is kept even once no message has it.
+        self._created = followed(self._created | {old for old in names if names[old]})
+
+
 class FixtureTransport:
     """Implements :class:`~plugins.mail.services.transport.MailTransport` over one file.
 
-    The file is read on every call, so a reseed shows up without a restart. Sends, flags
-    and deletes are kept in memory, reach nothing, and are gone on restart."""
+    The file is read on every call, so a reseed shows up without a restart. Sends, flags,
+    labels and deletes are kept in memory, reach nothing, and are gone on restart."""
 
     def __init__(self, spec: AccountSpec) -> None:
         self._path: Path = Path(str(spec.config.get(MAILBOX_KEY, "")))
+        self._labels: FixtureLabels = FixtureLabels(self._messages)
         self._owner: MailAddress = MailAddress(spec.address)
         self._sent: list[MailBody] = []
         self._gone: set[str] = set()
         self._seen: dict[str, bool] = {}
         self._flagged: dict[str, bool] = {}
 
-    def _inbox(self) -> list[MailBody]:
+    def _messages(self) -> list[FixtureMessage]:
         try:
-            mailbox = Mailbox.model_validate_json(self._path.read_text())
+            return Mailbox.model_validate_json(self._path.read_text()).messages
         except (OSError, ValueError) as exc:
             raise MailUnavailableError(f"the fixture mailbox can't be read: {exc}") from exc
+
+    def _inbox(self) -> list[MailBody]:
         return [
             MailBody(
                 header=MailHeader(
@@ -87,19 +156,25 @@ class FixtureTransport:
                     message_id=f"<{m.uid}@fixture.invalid>",
                     seen=self._seen.get(m.uid, m.seen),
                     flagged=self._flagged.get(m.uid, False),
-                    labels=m.labels,
+                    labels=self._labels.on(m),
                 ),
                 text=m.text,
             )
-            for m in mailbox.messages
+            for m in self._messages()
             if m.uid not in self._gone
         ]
 
-    def _folder(self, folder: str) -> list[MailBody]:
+    async def _folder(self, folder: str) -> list[MailBody]:
         if folder == _INBOX:
             return self._inbox()
         if folder == _SENT:
             return self._sent
+        if any(label.id == folder for label in await self._labels.all()):
+            return [
+                body
+                for body in self._inbox()
+                if any(label.id == folder for label in body.header.labels)
+            ]
         raise MailError(f"no such folder: {folder!r}")
 
     def capabilities(self) -> TransportCapabilities:
@@ -114,17 +189,24 @@ class FixtureTransport:
             MailFolder(id=_SENT, name=_SENT, role=ROLE_SENT, total=len(self._sent)),
         ]
 
+    def labels(self) -> LabelStore:
+        return self._labels
+
     async def list_messages(
-        self, folder: str, *, limit: int = 50, since_uid: str | None = None
+        self, folder: str, *, limit: int = 50, known: Collection[str] = ()
     ) -> list[MailHeader]:
-        headers = [body.header for body in self._folder(folder)]
-        if since_uid is not None:
-            seen = [h.uid for h in headers]
-            headers = headers[seen.index(since_uid) + 1 :] if since_uid in seen else headers
-        return headers[-limit:][::-1]
+        newest = [body.header for body in await self._folder(folder)][-limit:][::-1]
+        return [header for header in newest if header.uid not in known]
+
+    async def check(self, folder: str, uids: Sequence[str]) -> dict[str, MessageState | None]:
+        there = {
+            body.header.uid: MessageState(body.header.seen, body.header.flagged, body.header.labels)
+            for body in await self._folder(folder)
+        }
+        return {uid: there.get(uid) for uid in uids}
 
     async def fetch(self, folder: str, uid: str) -> MailBody:
-        for body in self._folder(folder):
+        for body in await self._folder(folder):
             if body.header.uid == uid:
                 return body
         raise MailError("that message is no longer on the server")

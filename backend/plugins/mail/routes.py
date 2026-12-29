@@ -17,8 +17,8 @@ Two things are deliberately *not* here:
 
 Domain errors map here rather than leaking: a missing account/message is 404, a rejected
 credential is 502, an unreachable provider is 503 (the caller retries or reads the cache),
-a taken name or an unsupported operation is 409, and anything else the operator can act on
-is 400.
+a taken name, an unsupported operation or a sign-in that doesn't cover one is 409, and
+anything else the operator can act on is 400.
 """
 
 from __future__ import annotations
@@ -40,6 +40,7 @@ from .services import (
     MailConflictError,
     MailError,
     MailFolder,
+    MailReconnectError,
     MailService,
     MailUnavailableError,
     MailUnsupportedError,
@@ -76,6 +77,13 @@ class FolderOut(CamelModel):
     count: int
 
 
+class LabelOut(CamelModel):
+    """One of the operator's own labels. Its id also lists its messages, as a folder's does."""
+
+    id: str
+    name: str
+
+
 class MessageOut(CamelModel):
     """A message as the inbox renders it. ``body`` is empty on a listing and filled on a
     read — one shape either way, so the list and the reading pane share a type."""
@@ -95,7 +103,9 @@ class MessageOut(CamelModel):
     read: bool
     flagged: bool
     urgency: str
+    # What a row shows: label names, then triage categories. `labels` is what can be changed.
     tags: list[str]
+    labels: list[LabelOut]
     spam: bool
     summary: str
     # `EMAIL-4`: the sender's own prose, split from what they quoted and their sign-off, so
@@ -191,9 +201,11 @@ def _folder_out(account_id: str, folder: MailFolder) -> FolderOut:
 
 
 def _tags_out(view: MessageView) -> list[str]:
-    """The operator's own labels, then the triage categories that don't repeat one."""
-    own = {label.casefold() for label in view.labels}
-    return [*view.labels, *(tag for tag in view.tags if tag.casefold() not in own)]
+    """The operator's own labels, then the triage categories that don't repeat one. Every
+    email listed under a label has it, so that one goes unsaid."""
+    own = [label.name for label in view.labels if label.id != view.folder]
+    said = {label.name.casefold() for label in view.labels}
+    return [*own, *(tag for tag in view.tags if tag.casefold() not in said)]
 
 
 def _message_out(view: MessageView, detail: MessageDetail | None = None) -> MessageOut:
@@ -212,6 +224,7 @@ def _message_out(view: MessageView, detail: MessageDetail | None = None) -> Mess
         flagged=view.flagged,
         urgency=view.urgency,
         tags=_tags_out(view),
+        labels=[LabelOut(id=label.id, name=label.name) for label in view.labels],
         spam=view.spam,
         summary=view.summary or "",
         reply_text=detail.reply_text if detail is not None else "",
@@ -240,7 +253,7 @@ def fail(exc: MailError) -> HTTPException:
         return HTTPException(status_code=502, detail=str(exc))
     if isinstance(exc, MailUnavailableError):
         return HTTPException(status_code=503, detail=str(exc))
-    if isinstance(exc, MailConflictError | MailUnsupportedError):
+    if isinstance(exc, MailConflictError | MailUnsupportedError | MailReconnectError):
         return HTTPException(status_code=409, detail=str(exc))
     return HTTPException(status_code=400, detail=str(exc))
 

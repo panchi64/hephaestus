@@ -123,7 +123,14 @@ PROVIDERS: dict[str, OAuthProvider] = {
         label="Microsoft",
         authorize_url="https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
         token_url="https://login.microsoftonline.com/common/oauth2/v2.0/token",
-        scopes=("offline_access", "Mail.ReadWrite", "Mail.Send", "User.Read"),
+        # `MailboxSettings.ReadWrite` is for the list of categories, which are its labels.
+        scopes=(
+            "offline_access",
+            "Mail.ReadWrite",
+            "Mail.Send",
+            "MailboxSettings.ReadWrite",
+            "User.Read",
+        ),
         credential_service="microsoft_oauth",
     ),
 }

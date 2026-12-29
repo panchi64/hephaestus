@@ -115,7 +115,7 @@ class MailMessage(Table, table=True):
     cc_enc: str | None = None  # JSON list of addresses
     subject_enc: str | None = None
     snippet_enc: str | None = None
-    labels_enc: str | None = None  # JSON list of the operator's own label names
+    labels_enc: str | None = None  # JSON list of the operator's own labels, `{id, name}`
     # The full plain-text body, then the `EMAIL-4` split of it: the sender's own new
     # prose, the quoted history below it, and the trailing signature block.
     body_enc: str | None = None

@@ -159,7 +159,7 @@ async def test_folders_map_jmap_roles():
     assert folders["mb1"].role == ROLE_INBOX
     assert folders["mb1"].unread == 1
     assert folders["mb2"].role == ROLE_SENT
-    assert folders["mb3"].role == "other"
+    assert "mb3" not in folders  # one without a role is a label
 
 
 async def test_a_listing_is_one_batched_round_trip():
@@ -167,7 +167,8 @@ async def test_a_listing_is_one_batched_round_trip():
     headers = await _transport(server).list_messages("mb1", limit=10)
     # Session GET + a single POST carrying both the query and the get.
     assert len([r for r in server.requests if r.method == "POST"]) == 1
-    assert [name for name, _args, _id in server.last_calls] == ["Email/query", "Email/get"]
+    names = [name for name, _args, _id in server.last_calls]
+    assert names == ["Email/query", "Email/get", "Mailbox/get"]
     assert obj(server.last_calls[1][1]["#ids"])["resultOf"] == "q0"
     assert [h.uid for h in headers] == ["e2", "e1"]
     assert headers[0].sender == MailAddress(address="ada@example.org", name="Ada")
@@ -176,8 +177,8 @@ async def test_a_listing_is_one_batched_round_trip():
     assert headers[1].seen is False
 
 
-async def test_incremental_listing_stops_at_the_last_seen_message():
-    headers = await _transport(_Server()).list_messages("mb1", since_uid="e1")
+async def test_a_listing_leaves_out_what_is_known():
+    headers = await _transport(_Server()).list_messages("mb1", known={"e1"})
     assert [h.uid for h in headers] == ["e2"]
 
 

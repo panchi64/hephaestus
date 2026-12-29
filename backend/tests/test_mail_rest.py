@@ -22,6 +22,7 @@ from plugins.mail.services.models import (
     ROLE_TRASH,
     AccountSpec,
     MailAddress,
+    MailLabel,
     OutgoingMail,
 )
 
@@ -102,7 +103,7 @@ GMAIL_ROUTES: dict[str, JsonValue] = {
 }
 
 
-async def test_gmail_labels_are_presented_as_folders():
+async def test_gmails_own_labels_are_presented_as_folders():
     folders = {
         f.id: f
         for f in await GmailTransport(
@@ -113,7 +114,7 @@ async def test_gmail_labels_are_presented_as_folders():
     assert folders["INBOX"].unread == 2
     assert folders["SENT"].role == ROLE_SENT
     assert folders["SPAM"].role == ROLE_SPAM
-    assert folders["Label_7"].role == "other"  # a user label is just a folder
+    assert "Label_7" not in folders  # the operator's own is a label
 
 
 async def test_gmail_reads_raw_rfc5322_through_the_shared_parser():
@@ -129,24 +130,25 @@ async def test_gmail_reads_raw_rfc5322_through_the_shared_parser():
     assert body.header.size_bytes == 812
 
 
-async def test_gmail_listing_stops_at_the_last_seen_message():
-    headers = await GmailTransport(
-        _spec("gmail"), client=_client(_Recorder(GMAIL_ROUTES))
-    ).list_messages("INBOX", since_uid="m1")
+async def test_gmail_listing_reads_only_what_is_not_known():
+    recorder = _Recorder(GMAIL_ROUTES)
+    headers = await GmailTransport(_spec("gmail"), client=_client(recorder)).list_messages(
+        "INBOX", known={"m1"}
+    )
     assert [h.uid for h in headers] == ["m2"]
+    assert not any(path.endswith("/messages/m1") for _method, path, _body in recorder.calls)
 
 
-@pytest.mark.parametrize(
-    ("folder", "labels"),
-    [("INBOX", ("Clients/Acme", "Receipts")), ("Label_7", ("Clients/Acme",))],
-)
-async def test_gmail_listing_names_the_operators_own_labels(folder: str, labels: tuple[str, ...]):
-    """Gmail's own (INBOX, UNREAD) are left out, and so is the listed folder's."""
+async def test_gmail_listing_names_the_operators_own_labels():
+    """Gmail's own, such as INBOX and UNREAD, are left out."""
     unlabelled, labelled = await GmailTransport(
         _spec("gmail"), client=_client(_Recorder(GMAIL_ROUTES))
-    ).list_messages(folder)
+    ).list_messages("INBOX")
     assert unlabelled.labels == ()
-    assert labelled.labels == labels
+    assert labelled.labels == (
+        MailLabel(id="Label_8", name="Clients/Acme"),
+        MailLabel(id="Label_7", name="Receipts"),
+    )
 
 
 async def test_gmail_marks_read_by_removing_the_unread_label():

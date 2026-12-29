@@ -7,7 +7,7 @@ behaviour when the provider is unreachable.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import NoReturn
@@ -21,7 +21,13 @@ from core.vault import Vault
 from plugins.mail.models import MailMessage
 from plugins.mail.services.drafts import KIND_SUGGESTED
 from plugins.mail.services.errors import MailUnavailableError
-from plugins.mail.services.models import MailAddress, MailBody, MailHeader
+from plugins.mail.services.models import (
+    MailAddress,
+    MailBody,
+    MailHeader,
+    MailLabel,
+    MessageState,
+)
 from plugins.mail.services.service import AccountView, MailService
 from plugins.mail.services.triage import TriageVerdict
 from services.credential_store import CredentialStore
@@ -38,16 +44,14 @@ class _NoModels:
 def _spy_list_messages(
     monkeypatch: pytest.MonkeyPatch,
     transport: FakeTransport,
-    on_call: Callable[[str, str | None], None],
+    on_call: Callable[[str, set[str]], None],
 ) -> None:
     """Report each listing the provider is asked for, then answer it as before."""
     original = transport.list_messages
 
-    async def spy(
-        folder: str, *, limit: int = 50, since_uid: str | None = None
-    ) -> list[MailHeader]:
-        on_call(folder, since_uid)
-        return await original(folder, limit=limit, since_uid=since_uid)
+    async def spy(folder: str, *, limit: int = 50, known: Collection[str] = ()) -> list[MailHeader]:
+        on_call(folder, set(known))
+        return await original(folder, limit=limit, known=known)
 
     monkeypatch.setattr(transport, "list_messages", spy)
 
@@ -106,7 +110,7 @@ async def test_the_listing_is_served_from_cache_inside_the_freshness_window(
 ):
     service, account, transport, _engine, _vault = mail
     calls: list[str] = []
-    _spy_list_messages(monkeypatch, transport, lambda folder, _since_uid: calls.append(folder))
+    _spy_list_messages(monkeypatch, transport, lambda folder, _known: calls.append(folder))
     _ = await service.list_messages("operator", account_id=account.id)
     _ = await service.list_messages("operator", account_id=account.id)
     assert len(calls) == 1  # the second read never touched the provider
@@ -130,7 +134,7 @@ async def test_a_lapsed_window_re_consults_the_provider(
     transport = FakeTransport()
     await install_transport(service, "operator", account.id, transport)
     calls: list[str] = []
-    _spy_list_messages(monkeypatch, transport, lambda folder, _since_uid: calls.append(folder))
+    _spy_list_messages(monkeypatch, transport, lambda folder, _known: calls.append(folder))
     _ = await service.list_messages("operator", account_id=account.id)
     _ = await service.list_messages("operator", account_id=account.id)
     assert len(calls) == 2
@@ -168,14 +172,14 @@ async def test_a_full_refresh_reconciles_flags_rather_than_duplicating(mail: _Ma
 
 
 async def test_a_background_pull_is_incremental(mail: _Mail, monkeypatch: pytest.MonkeyPatch):
-    """The cheap path asks only for what arrived after the newest cached uid — the
-    reason a five-minute poll doesn't re-fetch the whole mailbox."""
+    """Only what isn't cached is read in full — the reason a five-minute poll doesn't
+    re-fetch the whole mailbox."""
     service, account, transport, _engine, _vault = mail
     _ = await service.list_messages("operator", account_id=account.id, refresh=True)
-    seen: list[str | None] = []
-    _spy_list_messages(monkeypatch, transport, lambda _folder, since_uid: seen.append(since_uid))
+    seen: list[set[str]] = []
+    _spy_list_messages(monkeypatch, transport, lambda _folder, known: seen.append(known))
     await service.pull("operator", account.id, None)
-    assert seen == ["2"]
+    assert seen == [{"1", "2"}]
 
 
 async def test_reading_a_message_fetches_and_splits_its_body_once(
@@ -283,11 +287,12 @@ def test_a_verdict_keeps_up_to_three_categories_that_say_something(
 async def test_labels_are_sealed_and_follow_the_mailbox_on_a_refresh(mail: _Mail):
     service, account, transport, engine, _vault = mail
 
-    async def labels_after(labels: tuple[str, ...]) -> tuple[str, ...]:
+    async def labels_after(names: tuple[str, ...]) -> tuple[str, ...]:
+        labels = tuple(MailLabel(id=f"id-{name}", name=name) for name in names)
         header = replace(sample_header("1"), labels=labels)
         transport.messages["INBOX"] = [MailBody(header=header, text="hello")]
         [view] = await service.list_messages("operator", account_id=account.id, refresh=True)
-        return view.labels
+        return tuple(label.name for label in view.labels)
 
     assert await labels_after(("Clients/Acme", "Taxes")) == ("Clients/Acme", "Taxes")
     [row] = await in_session(engine, lambda session: session.exec(select(MailMessage)).all())
@@ -295,6 +300,74 @@ async def test_labels_are_sealed_and_follow_the_mailbox_on_a_refresh(mail: _Mail
     assert "Acme" not in row.labels_enc
     assert await labels_after(("Taxes",)) == ("Taxes",)
     assert await labels_after(()) == ()
+
+
+async def test_a_message_that_left_the_folder_leaves_the_list_and_keeps_its_draft(mail: _Mail):
+    service, account, transport, _engine, _vault = mail
+    [newer, older] = await service.list_messages("operator", account_id=account.id)
+    written = await service.drafts.create("operator", account.id, in_reply_to_id=older.id, body="x")
+    del transport.messages["INBOX"][0]  # archived in another client
+
+    await service.pull("operator", account.id, None)
+
+    assert [m.id for m in await service.cache.list_messages("operator")] == [newer.id]
+    assert (await service.drafts.get("operator", written.id)).in_reply_to_id is None
+
+
+async def test_a_check_that_fails_drops_nothing(mail: _Mail, monkeypatch: pytest.MonkeyPatch):
+    service, account, transport, _engine, _vault = mail
+    _ = await service.list_messages("operator", account_id=account.id)
+
+    async def dead(*_args: object, **_kwargs: object) -> NoReturn:
+        raise MailUnavailableError("the server is down")
+
+    monkeypatch.setattr(transport, "check", dead)
+    with pytest.raises(MailUnavailableError):
+        await service.pull("operator", account.id, None)
+    assert len(await service.cache.list_messages("operator")) == 2
+
+
+async def test_a_change_made_during_a_check_is_not_undone_by_it(
+    mail: _Mail, monkeypatch: pytest.MonkeyPatch
+):
+    service, account, transport, _engine, _vault = mail
+    [view, _other] = await service.list_messages("operator", account_id=account.id)
+    original = transport.check
+
+    async def slow(folder: str, uids: Sequence[str]) -> dict[str, MessageState | None]:
+        states = await original(folder, uids)
+        await service.cache.set_flags(view.id, seen=True)
+        return states
+
+    monkeypatch.setattr(transport, "check", slow)
+    await service.pull("operator", account.id, None)
+    assert (await service.cache.get("operator", view.id)).message.seen is True
+
+
+async def test_an_older_message_moved_into_a_folder_is_found(mail: _Mail):
+    service, account, transport, _engine, _vault = mail
+    first, second = transport.messages["INBOX"]
+    transport.messages["INBOX"] = [second]
+    _ = await service.list_messages("operator", account_id=account.id)
+    transport.messages["INBOX"] = [first, second]
+    await service.pull("operator", account.id, None)
+    assert {m.uid for m in await service.cache.list_messages("operator")} == {"1", "2"}
+
+
+async def test_an_email_under_two_labels_is_triaged_once_and_marked_read_everywhere(mail: _Mail):
+    service, account, transport, _engine, _vault = mail
+    [view, _other] = await service.list_messages("operator", account_id=account.id)
+    await service.cache.apply_triage(
+        view.id, summary="Ada asks", urgency="high", tags=["work"], spam=False
+    )
+    transport.messages["Taxes"] = [MailBody(header=sample_header(view.uid), text="hello")]
+
+    [copy] = await service.list_messages("operator", account_id=account.id, folder="Taxes")
+
+    assert (copy.summary, copy.urgency, copy.tags) == ("Ada asks", "high", ("work",))
+    assert copy.id not in {d.message.id for d in await service.cache.untriaged("operator")}
+    await service.set_flags("operator", view.id, seen=True)
+    assert (await service.cache.get("operator", copy.id)).message.seen is True
 
 
 async def test_reply_threads_and_prefixes_the_subject(mail: _Mail):

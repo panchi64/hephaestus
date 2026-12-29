@@ -53,7 +53,7 @@ async def test_listing_is_newest_first_and_incremental():
     transport = FakeTransport()
     headers = await transport.list_messages("INBOX")
     assert [h.uid for h in headers] == ["2", "1"]
-    assert [h.uid for h in await transport.list_messages("INBOX", since_uid="1")] == ["2"]
+    assert [h.uid for h in await transport.list_messages("INBOX", known={"1"})] == ["2"]
 
 
 async def test_folders_carry_normalized_roles():

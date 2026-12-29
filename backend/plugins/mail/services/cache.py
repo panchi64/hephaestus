@@ -15,12 +15,15 @@ from __future__ import annotations
 
 import json
 import logging
+import time
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
 from pydantic import TypeAdapter
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
+from sqlmodel.sql.expression import SelectOfScalar
 
 from core.db import in_session
 from core.exceptions import NotFoundError
@@ -29,11 +32,26 @@ from models._fields import utcnow
 
 from ..models import MailAccount, MailDraft, MailMessage
 from .drafts import KIND_SUGGESTED
-from .models import MailAddress, MailBody, MailHeader
+from .models import MailAddress, MailBody, MailHeader, MailLabel, MessageState, by_name
 from .quoting import split_body
 
 _STRINGS = TypeAdapter(list[str])
+_LABELS = TypeAdapter(tuple[MailLabel, ...])
 _EVENTS = TypeAdapter(list[dict[str, object]])
+
+#: What reading and triaging an email leaves on its row.
+_READING = (
+    "body_enc",
+    "reply_text_enc",
+    "quoted_text_enc",
+    "signature_enc",
+    "summary_enc",
+    "implied_events_enc",
+    "urgency",
+    "spam",
+    "tags",
+    "triaged_at",
+)
 
 _ON_ACTIVE_ACCOUNT = col(MailMessage.account_id).in_(
     select(MailAccount.id).where(col(MailAccount.enabled).is_(True))
@@ -42,10 +60,41 @@ _ON_ACTIVE_ACCOUNT = col(MailMessage.account_id).in_(
 logger = logging.getLogger(__name__)
 
 
-def _uid_order(uid: str) -> tuple[int, str]:
-    """Sort key for a provider uid: numeric uids compare as numbers (IMAP), everything
-    else lexically. Zero-padding keeps both in one comparable tuple."""
-    return (0, uid.rjust(20, "0")) if uid.isdigit() else (1, uid)
+def _in_folder(account_id: str, folder: str) -> SelectOfScalar[MailMessage]:
+    return select(MailMessage).where(
+        MailMessage.account_id == account_id, MailMessage.folder == folder
+    )
+
+
+def _copies(session: Session, row: MailMessage) -> list[MailMessage]:
+    """The same email cached under the account's other folders and labels."""
+    if not row.message_id:
+        return []
+    same = select(MailMessage).where(
+        MailMessage.account_id == row.account_id,
+        MailMessage.message_id == row.message_id,
+        MailMessage.id != row.id,
+    )
+    return list(session.exec(same).all())
+
+
+def _share_reading(copies: list[MailMessage], row: MailMessage) -> None:
+    """Give a new row what was already read and triaged on a copy of it, so that listing a
+    label doesn't spend a model call on each email under it."""
+    read = next((copy for copy in copies if copy.triaged_at is not None), None)
+    if read is None:
+        return
+    for field in _READING:
+        setattr(row, field, getattr(read, field))
+
+
+def _forget(session: Session, row: MailMessage) -> None:
+    suggested = select(MailDraft).where(
+        MailDraft.in_reply_to_id == row.id, MailDraft.kind == KIND_SUGGESTED
+    )
+    for draft in session.exec(suggested).all():
+        session.delete(draft)
+    session.delete(row)
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,7 +120,7 @@ class MessageView:
     summary: str | None
     thread_id: str | None = None
     message_id: str | None = None
-    labels: tuple[str, ...] = ()
+    labels: tuple[MailLabel, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +140,8 @@ class MailCache:
     def __init__(self, engine: Engine, vault: Vault) -> None:
         self._engine: Engine = engine
         self._vault: Vault = vault
+        # When each row was last changed from here, for `reconcile`.
+        self._edited: dict[str, float] = {}
 
     # --- writes ---------------------------------------------------------------
 
@@ -105,25 +156,19 @@ class MailCache:
         now = utcnow()
 
         def work(session: Session) -> list[str]:
-            existing = {
-                row.uid: row
-                for row in session.exec(
-                    select(MailMessage).where(
-                        MailMessage.account_id == account_id, MailMessage.folder == folder
-                    )
-                ).all()
-            }
+            existing = {row.uid: row for row in session.exec(_in_folder(account_id, folder)).all()}
             fresh: list[str] = []
             for header in headers:
                 row = existing.get(header.uid)
                 if row is None:
                     row = self._new_row(owner_id, account_id, folder, header, now)
+                    _share_reading(_copies(session, row), row)
                     fresh.append(row.id)
                 else:
                     # Flags and labels change remotely; content doesn't.
                     row.seen = header.seen
                     row.flagged = header.flagged
-                    row.labels_enc = self._seal_list(header.labels)
+                    row.labels_enc = self._seal_labels(header.labels)
                     row.cached_at = now
                 session.add(row)
             return fresh
@@ -184,11 +229,98 @@ class MailCache:
             row = session.get(MailMessage, message_id)
             if row is None:
                 return
-            if seen is not None:
-                row.seen = seen
-            if flagged is not None:
-                row.flagged = flagged
-            session.add(row)
+            for copy in (row, *_copies(session, row)):
+                if seen is not None:
+                    copy.seen = seen
+                if flagged is not None:
+                    copy.flagged = flagged
+                session.add(copy)
+                self._edited[copy.id] = time.monotonic()
+
+        await in_session(self._engine, work)
+
+    async def reconcile(
+        self,
+        account_id: str,
+        folder: str,
+        states: Mapping[str, MessageState | None],
+        *,
+        asked_at: float,
+    ) -> None:
+        """Bring a folder's cached messages in line with what the server said about them,
+        dropping the ones it said are gone. ``asked_at`` is when it was asked, on the
+        monotonic clock: a message changed here since then keeps the newer change."""
+
+        def work(session: Session) -> None:
+            for row in session.exec(_in_folder(account_id, folder)).all():
+                if row.uid not in states or self._edited.get(row.id, asked_at) > asked_at:
+                    continue
+                state = states[row.uid]
+                if state is None:
+                    _forget(session, row)
+                    continue
+                known = MessageState(row.seen, row.flagged, self._open_labels(row.labels_enc))
+                if state != known:
+                    row.seen = state.seen
+                    row.flagged = state.flagged
+                    row.labels_enc = self._seal_labels(state.labels)
+                    row.cached_at = utcnow()
+                    session.add(row)
+
+        await in_session(self._engine, work)
+        self._edited = {row: at for row, at in self._edited.items() if at > asked_at}
+
+    async def change_labels(
+        self, message_id: str, *, add: Sequence[MailLabel], remove: Sequence[MailLabel]
+    ) -> None:
+        """Change a message's labels wherever it is cached. The copy listed under a label it
+        lost goes."""
+        lost = {label.id for label in remove}
+
+        def work(session: Session) -> None:
+            row = session.get(MailMessage, message_id)
+            if row is None:
+                return
+            for copy in (row, *_copies(session, row)):
+                if copy.folder in lost:
+                    _forget(session, copy)
+                    continue
+                carried = {label.id: label for label in self._open_labels(copy.labels_enc)}
+                carried |= {label.id: label for label in add}
+                kept = by_name(label for label in carried.values() if label.id not in lost)
+                copy.labels_enc = self._seal_labels(kept)
+                session.add(copy)
+                self._edited[copy.id] = time.monotonic()
+
+        await in_session(self._engine, work)
+
+    async def relabel(self, account_id: str, changes: Mapping[str, MailLabel | None]) -> None:
+        """Follow labels that were renamed, or deleted where the change is ``None``, by their
+        old id."""
+
+        def work(session: Session) -> None:
+            cached = session.exec(
+                select(MailMessage).where(MailMessage.account_id == account_id)
+            ).all()
+            taken = {(row.folder, row.uid) for row in cached}
+            for row in cached:
+                listed_under = changes.get(row.folder)
+                if row.folder in changes and listed_under is None:
+                    _forget(session, row)
+                    continue
+                if listed_under is not None and listed_under.id != row.folder:
+                    if (listed_under.id, row.uid) in taken:
+                        _forget(session, row)
+                        continue
+                    row.folder = listed_under.id
+                carried = self._open_labels(row.labels_enc)
+                followed = by_name(
+                    new for label in carried if (new := changes.get(label.id, label)) is not None
+                )
+                if followed != carried:
+                    row.labels_enc = self._seal_labels(followed)
+                    self._edited[row.id] = time.monotonic()
+                session.add(row)
 
         await in_session(self._engine, work)
 
@@ -197,14 +329,8 @@ class MailCache:
 
         def work(session: Session) -> None:
             row = session.get(MailMessage, message_id)
-            if row is None:
-                return
-            suggested = select(MailDraft).where(
-                MailDraft.in_reply_to_id == message_id, MailDraft.kind == KIND_SUGGESTED
-            )
-            for draft in session.exec(suggested).all():
-                session.delete(draft)
-            session.delete(row)
+            if row is not None:
+                _forget(session, row)
 
         await in_session(self._engine, work)
 
@@ -265,29 +391,14 @@ class MailCache:
         uid) to act on the remote mailbox."""
         return await self._row(owner_id, message_id)
 
-    async def newest_uid(self, account_id: str, folder: str) -> str | None:
-        """The newest uid cached for a folder — the incremental sync's cursor.
-
-        Picked in Python rather than by SQL ordering because uid ordering is
-        provider-shaped: IMAP uids are ascending integers (so ``"10"`` is newer than
-        ``"9"``, which a lexical sort gets backwards), while a REST provider's ids are
-        opaque strings with no order at all — for those the cursor is only ever used as
-        an equality boundary ("stop when you reach this one"), which
-        :meth:`~plugins.mail.services.transport.MailTransport.list_messages` honours.
-        """
+    async def known_uids(self, account_id: str, folder: str) -> list[str]:
+        """The uids cached for a folder, most recently received first."""
 
         def work(session: Session) -> list[str]:
-            return [
-                row.uid
-                for row in session.exec(
-                    select(MailMessage).where(
-                        MailMessage.account_id == account_id, MailMessage.folder == folder
-                    )
-                ).all()
-            ]
+            query = _in_folder(account_id, folder).order_by(col(MailMessage.received_at).desc())
+            return [row.uid for row in session.exec(query).all()]
 
-        uids = await in_session(self._engine, work)
-        return max(uids, key=_uid_order) if uids else None
+        return await in_session(self._engine, work)
 
     async def untriaged(self, owner_id: str, *, limit: int = 20) -> list[MessageDetail]:
         """Messages that have never been triaged (`EMAIL-2`), oldest first so a backlog
@@ -337,7 +448,7 @@ class MailCache:
             cc_enc=self._seal_addresses(header.cc),
             subject_enc=self._seal(header.subject),
             snippet_enc=self._seal(header.snippet),
-            labels_enc=self._seal_list(header.labels),
+            labels_enc=self._seal_labels(header.labels),
             received_at=header.received_at or now,
             seen=header.seen,
             flagged=header.flagged,
@@ -349,11 +460,15 @@ class MailCache:
     def _seal(self, value: str | None) -> str | None:
         return self._vault.encrypt_str(value) if value else None
 
-    def _seal_list(self, values: tuple[str, ...]) -> str | None:
-        return self._seal(json.dumps(values)) if values else None
-
     def _seal_addresses(self, addresses: tuple[MailAddress, ...]) -> str | None:
-        return self._seal_list(tuple(a.address for a in addresses))
+        return self._seal(json.dumps([a.address for a in addresses])) if addresses else None
+
+    def _seal_labels(self, labels: tuple[MailLabel, ...]) -> str | None:
+        return self._seal(_LABELS.dump_json(labels).decode()) if labels else None
+
+    def _open_labels(self, token: str | None) -> tuple[MailLabel, ...]:
+        raw = self._open(token)
+        return _LABELS.validate_json(raw) if raw else ()
 
     def _open(self, token: str | None) -> str | None:
         return self._vault.decrypt_str(token) if token else None
@@ -383,7 +498,7 @@ class MailCache:
             summary=self._open(row.summary_enc),
             thread_id=row.thread_id,
             message_id=row.message_id,
-            labels=self._open_list(row.labels_enc),
+            labels=self._open_labels(row.labels_enc),
         )
 
     def _to_detail(self, row: MailMessage) -> MessageDetail:

@@ -17,7 +17,13 @@ import aiosmtplib
 import pytest
 
 from plugins.mail.services.errors import MailAuthError, MailError, MailUnavailableError
-from plugins.mail.services.imap import ImapTransport, first_literal, parse_list_line, search_uids
+from plugins.mail.services.imap import ImapTransport
+from plugins.mail.services.imap_wire import (
+    encode_name,
+    first_literal,
+    parse_list_line,
+    search_uids,
+)
 from plugins.mail.services.models import (
     ROLE_SENT,
     ROLE_SPAM,
@@ -357,7 +363,7 @@ async def _labels_listed(
     [header] = await ImapTransport(_spec()).list_messages(folder, limit=1)
     assert ("fetch", "3", "(X-GM-LABELS FLAGS RFC822.SIZE BODY.PEEK[])") in client.commands
     assert (header.subject, header.seen) == ("Analytical Engine", True)
-    return header.labels
+    return tuple(label.name for label in header.labels)
 
 
 async def test_gmail_over_imap_names_the_operators_own_labels(monkeypatch: pytest.MonkeyPatch):
@@ -373,10 +379,21 @@ async def test_gmail_over_imap_names_the_operators_own_labels(monkeypatch: pytes
     )
 
 
-async def test_the_listed_folders_own_label_is_left_out(monkeypatch: pytest.MonkeyPatch):
-    line = rb'3 FETCH (X-GM-LABELS ("Caf&AOk-" Taxes) UID 3 FLAGS (\Seen) BODY[] {230}'
+async def test_the_open_labels_own_name_is_added(monkeypatch: pytest.MonkeyPatch):
+    """Gmail doesn't list the label whose mailbox is open."""
+    line = rb"3 FETCH (X-GM-LABELS (Taxes) UID 3 FLAGS (\Seen) BODY[] {230}"
     listed = await _labels_listed(monkeypatch, [line, bytearray(RAW), b")"], folder="Caf&AOk-")
-    assert listed == ("Taxes",)
+    assert listed == ("Café", "Taxes")
+
+
+async def test_a_folder_with_a_space_in_its_name_is_quoted(monkeypatch: pytest.MonkeyPatch):
+    client = _StubClient()
+    _install(monkeypatch, client)
+    transport = ImapTransport(_spec())
+    _ = await transport.list_messages("[Gmail]/Sent Mail")
+    await transport.move("[Gmail]/Sent Mail", "1", 'Say "hi"')
+    assert client.selected == ['"[Gmail]/Sent Mail"']
+    assert ("move", "1", r'"Say \"hi\""') in client.commands
 
 
 async def test_a_label_sent_as_a_literal_is_read(monkeypatch: pytest.MonkeyPatch):
@@ -404,12 +421,14 @@ def test_folder_names_are_decoded(encoded: str, name: str):
     folder = parse_list_line(f'(\\HasNoChildren) "/" "{encoded}"')
     assert folder is not None
     assert (folder.id, folder.name) == (encoded, name)
+    if name != encoded or name.isalpha():
+        assert encode_name(name) == encoded
 
 
 async def test_incremental_listing_drops_the_boundary_uid(monkeypatch: pytest.MonkeyPatch):
     client = _StubClient()
     _install(monkeypatch, client)
-    headers = await ImapTransport(_spec()).list_messages("INBOX", since_uid="2")
+    headers = await ImapTransport(_spec()).list_messages("INBOX", known={"1", "2"})
     assert ("search", "UID 3:* UNDELETED") in client.commands
     assert [h.uid for h in headers] == ["3"]
 
