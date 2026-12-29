@@ -39,7 +39,7 @@ function harness(
   };
   const fold = createFolder({
     state,
-    patchById: createPatchById(messages, setMessages),
+    patchById: createPatchById(setMessages),
     setMessages,
     inbox: {
       get: () => inbox,

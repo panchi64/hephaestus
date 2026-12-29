@@ -8,7 +8,14 @@ from collections.abc import Sequence
 from core.broadcast import SUBSCRIBER_QUEUE_MAX
 from core.shutdown import begin_shutdown, reset_shutdown
 from runs import Event, RunStream
-from runs.events import AnswerDelta, StepCompleted, ThinkingDelta
+from runs.events import (
+    AnswerDelta,
+    RunMetrics,
+    StepCompleted,
+    ThinkingDelta,
+    ToolPreparing,
+    ToolStarted,
+)
 
 from ._helpers import leave_stream, watch_stream
 
@@ -69,6 +76,40 @@ async def test_backlog_coalesces_only_adjacent_same_type_deltas():
     ]
     # The buffer itself keeps every frame.
     assert len(stream.replay()) == 6
+
+
+def _tick(call_id: str, chars: int, replaces: str | None = None) -> ToolPreparing:
+    return ToolPreparing(tool_call_id=call_id, name="t", args_chars=chars, replaces=replaces)
+
+
+async def test_backlog_drops_frames_a_later_one_supersedes():
+    stream = RunStream()
+    kept = [
+        _tick("a", 1),
+        AnswerDelta(text="between"),
+        ToolStarted(tool_call_id="a", name="t", args={}),
+        _tick("b", 1),
+        # The new id's first tick, which names the row it takes over.
+        _tick("c", 2, replaces="b"),
+        RunMetrics(steps=2),
+        # Still being written, so its latest size counts.
+        _tick("c", 9),
+    ]
+    for body in (
+        kept[0],
+        _tick("a", 5),
+        RunMetrics(steps=1),
+        kept[1],
+        _tick("a", 8),
+        *kept[2:5],
+        _tick("c", 4),
+        *kept[5:],
+    ):
+        _ = stream.emit(body)
+    stream.close()
+    got = [e async for e in stream.subscribe()]
+    assert [e.body for e in got] == kept
+    assert [e.seq for e in got] == [1, 4, 6, 7, 8, 10, 11]
 
 
 async def test_live_events_are_not_coalesced():

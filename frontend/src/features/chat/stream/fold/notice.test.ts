@@ -24,7 +24,7 @@ function harness() {
   let inbox: InboxState = emptyInbox;
   const fold = createFolder({
     state,
-    patchById: createPatchById(messages, setMessages),
+    patchById: createPatchById(setMessages),
     setMessages,
     setSnapshots: () => {},
     setTasks: () => {},

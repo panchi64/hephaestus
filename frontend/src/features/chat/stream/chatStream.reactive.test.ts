@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { createRoot, createSignal, flush, OBSERVE } from "solid-js";
+import {
+  createEffect,
+  createRoot,
+  createSignal,
+  flush,
+  OBSERVE,
+} from "solid-js";
 import type { RunEvent } from "~/lib/stream";
 import { emptyInbox, type InboxState } from "../inbox";
 import { toMessage } from "../data/messages";
@@ -28,7 +34,7 @@ const turn = (): ChatMessage[] => [
 ];
 
 function harness() {
-  const { messages, setMessages } = createTranscript();
+  const { messages, setMessages, inOneWrite } = createTranscript();
   setMessages(reconcileTranscript(turn()));
   let inbox: InboxState = emptyInbox;
   const state: FoldState = {
@@ -41,7 +47,7 @@ function harness() {
     epoch: 0,
     replayThrough: 0,
   };
-  const patchById = createPatchById(messages, setMessages);
+  const patchById = createPatchById(setMessages);
   const fold = createFolder({
     state,
     patchById,
@@ -61,7 +67,7 @@ function harness() {
     setErrored: () => {},
     setTitlePending: () => {},
   });
-  return { messages, setMessages, patchById, state, fold };
+  return { messages, setMessages, inOneWrite, patchById, state, fold };
 }
 
 let seq = 0;
@@ -117,6 +123,70 @@ describe.skipIf(!OBSERVE)(
         expect(h.messages[3].id).toBe(h.state.foldTarget ?? "");
         expect(textOf(h.messages[3])).toBe("lo");
       });
+    });
+
+    test("a backlog folds in one render and lands as it would event by event", () => {
+      const h = harness();
+      const renders: number[] = [];
+      const dispose = createRoot((d) => {
+        createEffect(
+          () => h.messages.map((m) => m.blocks?.length ?? 0),
+          (sizes) => {
+            renders.push(sizes.length);
+          },
+        );
+        return d;
+      });
+      flush();
+      renders.length = 0;
+      const call = (id: string): RunEvent[] => [
+        delta(`before ${id}`),
+        {
+          type: "tool.started",
+          seq: ++seq,
+          ts: "",
+          tool_call_id: id,
+          name: "files_read_file",
+          args: {},
+        },
+        {
+          type: "tool.completed",
+          seq: ++seq,
+          ts: "",
+          tool_call_id: id,
+          name: "files_read_file",
+          result: `read ${id}`,
+        },
+      ];
+      const backlog: RunEvent[] = [
+        ...call("t1"),
+        {
+          type: "message.queued",
+          seq: ++seq,
+          ts: "",
+          message_id: "q2",
+          text: "and then?",
+        },
+        { type: "message.injected", seq: ++seq, ts: "", message_id: "q2" },
+        ...call("t2"),
+      ];
+      h.inOneWrite(() => {
+        for (const ev of backlog) h.fold("a-live-1", ev);
+      });
+
+      expect(renders).toEqual([4]);
+      expect(textOf(h.messages[1])).toBe("before t1");
+      expect(textOf(h.messages[3])).toBe("before t2");
+      const results = h.messages.flatMap((m) =>
+        (m.blocks ?? []).flatMap((b) =>
+          b.kind === "tool" ? [`${b.tool.status} ${b.tool.result}`] : [],
+        ),
+      );
+      expect(results).toEqual(["ok read t1", "ok read t2"]);
+      // Closed again: the next write renders by itself.
+      h.fold("a-live-1", delta(" more"));
+      expect(textOf(h.messages[3])).toBe("before t2 more");
+      dispose();
     });
 
     test("a reseat onto the backend's ids keeps the finished turn's identity", () => {

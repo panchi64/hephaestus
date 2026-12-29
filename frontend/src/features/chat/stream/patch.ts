@@ -17,23 +17,43 @@ import type { TranscriptSetter } from "./branching";
 
 let counter = 0;
 
-/** A transcript store with two setters. `setMessages` flushes after every write: the
- *  fold reads the transcript right after writing it, within one event and across the
- *  events of one chunk. `setMessagesUnflushed` is for an effect callback, where a flush
- *  is not allowed; nothing may read the transcript back in the same callback. */
+/** A transcript store with two setters. `setMessages` flushes after every write, so what it
+ *  wrote can be read right back. `setMessagesUnflushed` is for an effect callback, where a
+ *  flush is not allowed; nothing may read the transcript back in the same callback.
+ *
+ *  `inOneWrite` renders once for every `setMessages` made inside it. Those see each other's
+ *  writes through their drafts; `messages` itself lags until the end. */
 export function createTranscript(): {
   messages: ChatMessage[];
   setMessages: TranscriptSetter;
   setMessagesUnflushed: TranscriptSetter;
+  inOneWrite: (run: () => void) => void;
 } {
   const [messages, setMessagesUnflushed] = createStore<ChatMessage[]>([]);
+  let open: ChatMessage[] | null = null;
+  const setMessages: TranscriptSetter = (update) => {
+    if (open) {
+      update(open);
+      return;
+    }
+    setMessagesUnflushed(update);
+    flush();
+  };
   return {
     messages,
-    setMessages: (update) => {
-      setMessagesUnflushed(update);
-      flush();
-    },
+    setMessages,
     setMessagesUnflushed,
+    inOneWrite: (run) => {
+      if (open) return run();
+      setMessages((draft) => {
+        open = draft;
+        try {
+          run();
+        } finally {
+          open = null;
+        }
+      });
+    },
   };
 }
 
@@ -43,21 +63,19 @@ export type PatchById = (id: string, fn: (m: ChatMessage) => void) => void;
 /**
  * Bind a `patchById` to one transcript store. It remembers the last hit and checks it
  * first: every streamed token patches by id, and a scan materializes a store proxy per
- * message. A message that moved misses the hint and falls back to the scan.
+ * message. A message that moved misses the hint and falls back to the scan. The lookup is
+ * made on the draft, the only place an unflushed write shows.
  */
-export function createPatchById(
-  messages: ChatMessage[],
-  setMessages: TranscriptSetter,
-): PatchById {
+export function createPatchById(setMessages: TranscriptSetter): PatchById {
   let hint = -1;
   return (id, fn) => {
-    const i =
-      hint >= 0 && hint < messages.length && messages[hint].id === id
-        ? hint
-        : messages.findIndex((m) => m.id === id);
-    if (i < 0) return;
-    hint = i;
     setMessages((m) => {
+      const i =
+        hint >= 0 && hint < m.length && m[hint].id === id
+          ? hint
+          : m.findIndex((each) => each.id === id);
+      if (i < 0) return;
+      hint = i;
       fn(m[i]);
     });
   };

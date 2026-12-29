@@ -21,7 +21,45 @@ from core.broadcast import SUBSCRIBER_QUEUE_MAX, Broadcast
 from core.callbacks import Callbacks
 from core.shutdown import is_shutting_down
 
-from .events import AnswerDelta, Event, EventBody, ThinkingDelta, now_utc
+from .events import (
+    AnswerDelta,
+    Event,
+    EventBody,
+    RunMetrics,
+    ThinkingDelta,
+    ToolPreparing,
+    ToolStarted,
+    now_utc,
+)
+
+
+def drop_superseded(events: list[Event]) -> list[Event]:
+    """Leave out the frames a later one in ``events`` makes moot: every ``run.metrics`` but
+    the last, and a call's argument-size ticks once it has a newer tick or has started.
+
+    A call's first tick always stays, since it fixes where the call sits in the turn.
+    """
+    announced: set[str] = set()
+    # Where each call was last heard of, and where the last metrics are.
+    newest: dict[str, int] = {}
+    metrics_at = -1
+    for at, event in enumerate(events):
+        body = event.body
+        if isinstance(body, ToolPreparing | ToolStarted):
+            newest[body.tool_call_id] = at
+        elif isinstance(body, RunMetrics):
+            metrics_at = at
+    out: list[Event] = []
+    for at, event in enumerate(events):
+        body = event.body
+        if isinstance(body, RunMetrics) and at != metrics_at:
+            continue
+        if isinstance(body, ToolPreparing):
+            if body.tool_call_id in announced and at != newest[body.tool_call_id]:
+                continue
+            announced.add(body.tool_call_id)
+        out.append(event)
+    return out
 
 
 def coalesce_deltas(events: list[Event]) -> list[Event]:
@@ -122,7 +160,7 @@ class RunStream:
         return self._buffer[max(0, after_seq - self._buffer[0].seq + 1) :]
 
     def subscribe(self, after_seq: int = 0, *, watching: bool = True) -> AsyncGenerator[Event]:
-        """Replay missed events (``seq > after_seq``, adjacent text deltas merged by
+        """Replay missed events (``seq > after_seq``, thinned by :func:`drop_superseded` and
         :func:`coalesce_deltas`) then stream live ones, one frame per event.
 
         Ends when the stream is closed (the run reached a terminal state) or the app
@@ -134,7 +172,7 @@ class RunStream:
         in front of it, so it never counts toward ``watcher_count``.
         """
         return self._feed.subscribe(
-            lambda: coalesce_deltas(self.replay(after_seq)),
+            lambda: coalesce_deltas(drop_superseded(self.replay(after_seq))),
             on_attach=self._watch if watching else None,
             on_detach=self._unwatch if watching else None,
         )

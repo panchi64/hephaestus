@@ -72,8 +72,8 @@ export interface FoldDeps {
   /** The controller's, not a second one: the index hint it keeps only pays off if
    *  every delta goes through the same instance. */
   patchById: PatchById;
-  /** Must make each write readable before it returns: the fold reads the transcript
-   *  right after writing it, within one event and across the events of one chunk. */
+  /** Each update's draft must show every earlier write, within one event and across the
+   *  events of one chunk. The fold reads the transcript only through these drafts. */
   setMessages: TranscriptSetter;
   /** The conversation's inbox, which the `message.*` and `inbox.waiting` events keep
    *  current. Optional for a caller that never folds one. `get` must return the latest

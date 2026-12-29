@@ -1,15 +1,6 @@
-/** Side-by-side compare — the data seam for the compare bench.
- *
- *  Compare is a thin *view* over the chat engine: each pane is one ordinary chat
- *  conversation pinned to its own model, and a comparison is just the same prompt
- *  fanned to both. No orchestration lives here — every run's lifecycle, tool
- *  dispatch, approval gating, and persistence is backend-owned through the chat
- *  stream controller (`POST /chat` → run SSE). This file only wires two of those
- *  controllers together and broadcasts one prompt to both.
- *
- *  The pane conversations are created **ephemeral**: real, resumable threads the
- *  backend deliberately keeps out of the chat listing (they're scratch, not saved
- *  history). */
+/** Side-by-side compare: two chat streams, each pinned to its own model, sent the same
+ *  prompt. The pane conversations are created ephemeral, which the backend keeps out of
+ *  the chat listing. */
 
 import {
   createEffect,
@@ -18,7 +9,6 @@ import {
   onCleanup,
   type Accessor,
 } from "solid-js";
-import { api } from "~/lib/api";
 import { createChatStream } from "~/features/chat";
 import {
   effectiveSelection,
@@ -26,6 +16,7 @@ import {
   sameSelection,
   type ModelSelection,
 } from "~/lib/stores/models";
+import { discardThread } from "./discardThread";
 
 export interface ComparePane {
   /** The model this pane's turns run on — locally owned, not the global picker. */
@@ -65,20 +56,15 @@ function flatChoices(): ModelSelection[] {
   );
 }
 
-/** One pane: a locally-owned model pick plus a chat stream bound to a fresh
- *  ephemeral conversation. Seeds its model from `defaultSelection` until the
- *  operator makes an explicit choice (models discover asynchronously, so the
- *  default lands once discovery resolves). */
+/** One pane: its own model pick and a chat stream bound to a fresh ephemeral conversation. */
 function createComparePane(
   defaultSelection: () => ModelSelection | null,
 ): ComparePane {
   const [selection, setSelectionRaw] = createSignal<ModelSelection | null>(
     null,
   );
-  // Seed from the computed default until the pane is *committed* — the operator
-  // picks a model, or a comparison turn is sent on it. After that the default
-  // must not reseed the pane out from under the operator (e.g. the global picker
-  // changing elsewhere while a comparison is open would otherwise swap the model).
+  // The default lands late, once models are discovered, and follows the global picker. After
+  // a pick or a send it must not swap this pane's model.
   let committed = false;
   createEffect(defaultSelection, (def) => {
     if (!committed && def) setSelectionRaw(def);
@@ -95,10 +81,8 @@ function createComparePane(
     onConversationStarted: setConversationId,
   });
 
-  // Track the in-flight turn so teardown can wait for it to settle. A new turn's
-  // backend conversation id is only adopted in the run's `finally`; tearing down
-  // before that resolves would either miss the id (orphan) or fight the late
-  // re-bind, so reset/cleanup await this first.
+  // A first turn's conversation id is adopted only as its run ends, so a teardown waits for
+  // this or it would miss the id, or be bound to the deleted thread again.
   let inflight: Promise<unknown> | null = null;
   const send = (text: string, attachmentIds?: string[]) => {
     committed = true; // sending locks the pane's model for this comparison
@@ -107,39 +91,23 @@ function createComparePane(
     });
   };
 
-  // Hard-delete the scratch thread on the backend. Compare conversations are
-  // throwaway, so discarding one removes it for real rather than leaving a hidden
-  // orphan behind. Best-effort: a failed delete just leaves a listing-hidden row.
-  const discard = (id: string | null) => {
-    if (id) void api.del(`/conversations/${id}`).catch(() => {});
-  };
-
-  // Stop the live run, let its bookkeeping settle so the conversation id is final,
-  // then clear the pane and delete the scratch thread. Awaiting the in-flight run
-  // is what makes the id stable: without it the run's `finally` re-binds the pane
-  // to the conversation we just deleted (and the next send would 404), or — on a
-  // first turn whose id hasn't been adopted yet — the discard misses it entirely.
   const teardown = async () => {
     await stream.cancel();
     if (inflight) await inflight.catch(() => {});
     const id = conversationId();
     setConversationId(null);
-    discard(id);
+    if (id) await discardThread(id);
   };
 
   const reset = () => void teardown();
   // Leaving the compare surface discards its scratch threads too. Disposal may not
-  // write the pane's signals, so this skips `stream.cancel()`'s local clearing; the
-  // drive's own cleanup aborts the reader. Only a hard tab-close can't be caught.
+  // write the pane's signals, so this skips `stream.cancel()`; the drive's own cleanup
+  // aborts the reader. Only a hard tab-close can't be caught.
   const discardOnLeave = async () => {
-    const runId = stream.activeRunId();
-    const id = conversationId();
-    if (runId)
-      await api
-        .post(`/runs/${runId}/cancel`, { hold_inbox: true })
-        .catch(() => {});
     if (inflight) await inflight.catch(() => {});
-    discard(id);
+    // The stream's id, not the pane's: a first turn's never reaches the pane once it is gone.
+    const id = stream.conversationId();
+    if (id) await discardThread(id);
   };
   onCleanup(() => void discardOnLeave());
 

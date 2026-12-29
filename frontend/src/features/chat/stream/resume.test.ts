@@ -3,19 +3,6 @@ import type { ConversationDetailDTO } from "../data/wire";
 import type { ChatMessage } from "../model";
 import { createResumeOps, type ResumeDeps } from "./resume";
 
-/**
- * The stale-thread guard, which is the whole reason these reconcilers live in one file.
- *
- * Each of them has an `await` in the middle, and the store on the other side of it
- * belongs to whichever thread is open *then*. Reseating one thread's history over
- * another's replaces the transcript of a turn that is still streaming and freezes it —
- * so "the operator switched threads while the read was in flight" is the case that has
- * to be written down, and it was the one written three different ways and forgotten in
- * the fourth.
- *
- * `fetchDetail` is a dependency, so the read resolves exactly when this says it does.
- */
-
 function detailFor(id: string): ConversationDetailDTO {
   return {
     id,
@@ -55,8 +42,6 @@ function harness(
 
 describe("an answer about a thread the operator has left is dropped", () => {
   test("the lost-run recovery does not reseat over the new thread", async () => {
-    // This is the one that had no guard at all: `reattachRun`'s fallback read the
-    // detail and reseated with no second look at which thread was open.
     const h = harness({ openAfterFetch: "B" });
     await h.ops.recoverLostRun();
     expect(h.reseated).toEqual([]);
@@ -83,7 +68,7 @@ describe("an answer about a thread the operator has left is dropped", () => {
 
   test("nor does the read that finds a run's prompt row", async () => {
     const h = harness({ openAfterFetch: "B" });
-    expect(await h.ops.refetchRun("r1")).toBeNull();
+    expect(await h.ops.refetchRun("r1", () => true)).toBeNull();
     expect(h.reseated).toEqual([]);
   });
 });
@@ -115,8 +100,7 @@ describe("a run's end takes the backend's rows", () => {
   });
 
   test("a cancel that left only the prompt reseats too", async () => {
-    // The backend keeps the operator's prompt when a run is cancelled before it answered,
-    // so there is no 'persisted nothing' case left to protect the optimistic store from.
+    // The backend keeps the operator's prompt when a run is cancelled before it answered.
     const h = harness({
       messages: [{ id: "u-1" }, { id: "a-1" }] as ChatMessage[],
       detail: (id) =>
@@ -192,14 +176,14 @@ describe("finding the run that is answering", () => {
 
   test("it reseats and hands back the run with the prompt row it names", async () => {
     const h = harness({ detail: withRun("r1", "p1") });
-    const found = await h.ops.refetchRun("r1");
+    const found = await h.ops.refetchRun("r1", () => true);
     expect(h.reseated).toEqual(["A"]);
     expect(found?.promptMessageId).toBe("p1");
   });
 
   test("a different run is not the one asked about", async () => {
     const h = harness({ detail: withRun("r2", "p2") });
-    expect(await h.ops.refetchRun("r1")).toBeNull();
+    expect(await h.ops.refetchRun("r1", () => true)).toBeNull();
   });
 });
 

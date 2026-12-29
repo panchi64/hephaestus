@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { createRoot, createSignal, flush } from "solid-js";
 import { api } from "~/lib/api";
+import { API_BASE } from "~/lib/config";
 import { agent } from "./__fixtures__/subagent";
 import type { Subagent } from "./data";
 import { createChatStream } from "./stream/chatStream";
@@ -104,6 +105,121 @@ test("a thread that could not be read is read again on request", async () => {
   expect(transcript.failed()).toBe(true);
   get.mockRestore();
   dispose();
+});
+
+/** A backend where agent `x` waits in line on run `r-x`, with no prompt written down yet. Its
+ *  streams stay open until they are aborted. */
+function queuedAgents() {
+  const realFetch = globalThis.fetch;
+  const connections: { run: string; open: boolean }[] = [];
+  globalThis.fetch = Object.assign(
+    (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const path = String(input).slice(API_BASE.length);
+      const run = /^\/runs\/(.+)\/events$/.exec(path)?.[1];
+      if (run) {
+        const connection = { run, open: true };
+        connections.push(connection);
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            connection.open = false;
+            reject(new DOMException("aborted", "AbortError"));
+          });
+        });
+      }
+      const [, id, inbox] =
+        /^\/conversations\/c-(\w+?)(\/inbox.*)?$/.exec(path) ?? [];
+      if (id && inbox)
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              messages: [],
+              waiting_for_operator: false,
+              agents_paused: false,
+              run_id: `r-${id}`,
+            }),
+          ),
+        );
+      const thread = {
+        id: `c-${id}`,
+        title: null,
+        messages: [],
+        context: null,
+        active_run: {
+          id: `r-${id}`,
+          kind: "subagent",
+          status: "queued",
+          last_seq: 0,
+          prompt_message_id: null,
+        },
+      };
+      return Promise.resolve(
+        new Response(JSON.stringify(id ? thread : { items: [] })),
+      );
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  return {
+    connections,
+    openRuns: () => connections.filter((c) => c.open).map((c) => c.run),
+    restore: () => {
+      globalThis.fetch = realFetch;
+    },
+  };
+}
+
+const queued = (id: string): Subagent => agent(id, { status: "queued" });
+
+test("a closed view of a live agent does not attach to its run again", async () => {
+  const { connections, openRuns, restore } = queuedAgents();
+  for (const id of ["a", "b", "c"]) {
+    const dispose = createRoot((end) => {
+      useSubagentTranscript(() => queued(id));
+      return end;
+    });
+    flush();
+    await Bun.sleep(10);
+    expect(openRuns()).toEqual([`r-${id}`]);
+    dispose();
+    await Bun.sleep(10);
+    expect(openRuns()).toEqual([]);
+  }
+  expect(connections).toHaveLength(3);
+  restore();
+});
+
+test("of two attaches to one run, the late one leaves the first one's bubble alone", async () => {
+  const { openRuns, restore } = queuedAgents();
+  const answer = globalThis.fetch;
+  const reads: (() => void)[] = [];
+  globalThis.fetch = Object.assign(
+    async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input) === `${API_BASE}/conversations/c-a`)
+        await new Promise<void>((resolve) => reads.push(resolve));
+      return answer(input, init);
+    },
+    { preconnect: answer.preconnect },
+  );
+  const { stream, dispose } = createRoot((end) => ({
+    stream: createChatStream(
+      () => undefined,
+      () => "c-a",
+    ),
+    dispose: end,
+  }));
+  flush();
+  void stream.reattachRun("r-a", { fromSeq: 0 });
+  void stream.reattachRun("r-a", { fromSeq: 0 });
+  await Bun.sleep(5);
+  expect(reads).toHaveLength(2);
+  for (const land of reads) {
+    land();
+    await Bun.sleep(5);
+  }
+  expect(stream.messages.map((m) => m.runId)).toEqual(["r-a"]);
+  expect(openRuns()).toEqual(["r-a"]);
+  dispose();
+  await Bun.sleep(10);
+  restore();
 });
 
 test("coming back online picks up the run in flight, and nothing after the view closes", () => {

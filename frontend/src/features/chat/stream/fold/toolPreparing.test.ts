@@ -24,7 +24,7 @@ function harness(replayThrough = 0) {
   let opened = 0;
   const fold = createFolder({
     state,
-    patchById: createPatchById(messages, setMessages),
+    patchById: createPatchById(setMessages),
     setMessages,
     inbox: {
       get: () => inbox,

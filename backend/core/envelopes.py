@@ -40,6 +40,11 @@ _ENVELOPE = re.compile(
 )
 
 
+#: Every match of ``_ENVELOPE`` contains one of these. The pattern has no fixed prefix, so
+#: scanning a long result with it is slow, and most results hold no envelope.
+_OPENERS = ('<untrusted id="', '<context-file path="')
+
+
 class ContentPart(BaseModel):
     kind: Literal["text", "untrusted", "context_file"]
     text: str
@@ -59,6 +64,8 @@ def split_envelopes(text: str, *, vouched_only: bool = False) -> list[ContentPar
     ``vouched_only`` is for text the operator typed into: only a fence led by its own
     preamble (what :func:`core.untrusted.wrap_untrusted` writes, nonce for nonce) is lifted,
     so a block the operator pasted stays in their words where they put it."""
+    if not any(opener in text for opener in _OPENERS):
+        return _text(text)
     parts: list[ContentPart] = []
     cursor = 0
     for match in _ENVELOPE.finditer(text):

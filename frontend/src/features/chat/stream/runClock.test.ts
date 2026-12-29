@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { createStore } from "solid-js";
 import type { RunEvent } from "~/lib/stream";
 import type { ChatMessage } from "../model";
+import type { TranscriptSetter } from "./branching";
 import {
   createFolder,
   type FoldState,
@@ -18,9 +18,10 @@ import { createPatchById } from "./patch";
  */
 
 function harness() {
-  const [messages, setMessages] = createStore<ChatMessage[]>([
+  const messages: ChatMessage[] = [
     { id: "a1", role: "assistant", content: "", blocks: [], createdAt: "" },
-  ]);
+  ];
+  const setMessages: TranscriptSetter = (update) => update(messages);
   const state: FoldState = {
     maxFoldedSeq: 0,
     foldTarget: null,
@@ -35,7 +36,7 @@ function harness() {
   let queue: RunQueue | null = null;
   const fold = createFolder({
     state,
-    patchById: createPatchById(messages, setMessages),
+    patchById: createPatchById(setMessages),
     setMessages,
     setSnapshots: () => {},
     setTasks: () => {},

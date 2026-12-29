@@ -20,6 +20,8 @@ export interface RunDriveDeps {
   messages: ChatMessage[];
   setMessages: TranscriptSetter;
   patchById: PatchById;
+  /** Makes every transcript write inside it one render; see `createTranscript`. */
+  inOneWrite: (run: () => void) => void;
   /** The run-scoped bookkeeping, shared by reference with the folder. */
   state: FoldState;
   /** `epoch` is the drive's own; the fold drops an event whose epoch is not current. */
@@ -47,7 +49,10 @@ export interface RunDriveDeps {
   recoverLostRun: () => Promise<void>;
   /** Re-read the thread when the row a reattach needs to seat after is not in the
    *  transcript, returning the run as the backend now describes it. Late-bound too. */
-  refetchRun: (runId: string) => Promise<ActiveRun | null>;
+  refetchRun: (
+    runId: string,
+    stillCurrent: () => boolean,
+  ) => Promise<ActiveRun | null>;
   onConversationStarted?: (id: string) => void;
   onTurnComplete?: () => void;
   /** The backend refuses the run because the Private area is locked. Resolves once the
@@ -154,6 +159,8 @@ export function createRunDrive(deps: RunDriveDeps): RunDrive {
   // A drive whose generation is stale skips its teardown, so it can't clear state or refetch
   // out from under the drive or thread that replaced it.
   let driveGen = 0;
+  // The owner is gone, so a reader opened by a read still in flight would never be closed.
+  let disposed = false;
   // Lets `supersede` tell leaving a live turn from merely switching threads.
   let inFlight = false;
   // Settles once the latest drive has let go of the room, before it re-reads the thread.
@@ -172,6 +179,7 @@ export function createRunDrive(deps: RunDriveDeps): RunDrive {
     onConnected?: () => void,
     replayThrough = 0,
   ): Promise<void> {
+    if (disposed) return;
     const myGen = ++driveGen;
     let released = (): void => {};
     ended = new Promise((resolve) => {
@@ -207,7 +215,9 @@ export function createRunDrive(deps: RunDriveDeps): RunDrive {
     };
     const gate = createReplayGate(replayThrough, (events) => {
       if (myGen !== driveGen) return;
-      for (const ev of events) deps.foldEvent(assistantId, ev, myGen);
+      deps.inOneWrite(() => {
+        for (const ev of events) deps.foldEvent(assistantId, ev, myGen);
+      });
       // A reattach's "RESYNCING…" badge drops once what it caught up on is on screen,
       // not when the backlog starts arriving.
       if (!shown) {
@@ -216,6 +226,8 @@ export function createRunDrive(deps: RunDriveDeps): RunDrive {
       }
     });
     try {
+      // A reader dropped unaborted keeps its connection, and a browser allows six in all.
+      controller?.abort();
       controller = new AbortController();
       try {
         await streamRun(runId, {
@@ -301,6 +313,7 @@ export function createRunDrive(deps: RunDriveDeps): RunDrive {
     runId: string,
     opts: ReattachOptions,
   ): Promise<void> {
+    if (disposed) return;
     // Abort a stalled/old reader first so it can't keep folding beside the new one
     // (its drive is superseded by the generation bump inside the next driveRun).
     controller?.abort();
@@ -320,10 +333,12 @@ export function createRunDrive(deps: RunDriveDeps): RunDrive {
       if (at === null) {
         // The run began after the transcript was loaded, so re-read once; still missing
         // (no prompt on record yet) means append.
-        const boundTo = deps.conversationId();
-        const live = await deps.refetchRun(runId);
-        // The operator may have moved on; seating now would plant the bubble in another thread.
-        if (deps.conversationId() !== boundTo) return;
+        const genAtRead = driveGen;
+        const stillCurrent = (): boolean => driveGen === genAtRead;
+        const live = await deps.refetchRun(runId, stillCurrent);
+        // Another drive took over, or the operator moved on: seating now would plant a second
+        // bubble, or one in another thread.
+        if (!stillCurrent()) return;
         at =
           seatAfterPrompt(deps.messages, live?.promptMessageId) ??
           deps.messages.length;
@@ -372,7 +387,12 @@ export function createRunDrive(deps: RunDriveDeps): RunDrive {
       await deps.recoverLostRun();
   }
 
-  onCleanup(() => controller?.abort());
+  onCleanup(() => {
+    controller?.abort();
+    disposed = true;
+    // The view went, not the run: a teardown would find it live and attach to it again.
+    driveGen++;
+  });
 
   return {
     detached,

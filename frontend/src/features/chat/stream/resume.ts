@@ -37,8 +37,12 @@ export interface ResumeOps {
   reattachToLiveRun: (conversationId: string) => Promise<void>;
   reconcileStaleDecision: (opts?: ReconcileOptions) => Promise<void>;
   recoverLostRun: () => Promise<void>;
-  /** Re-read the thread and return the run (if it is still live) that is answering. */
-  refetchRun: (runId: string) => Promise<ActiveRun | null>;
+  /** Re-read the thread and return the run (if it is still live) that is answering. The
+   *  answer is dropped if `stillCurrent` turned false while the thread was read. */
+  refetchRun: (
+    runId: string,
+    stillCurrent: () => boolean,
+  ) => Promise<ActiveRun | null>;
 }
 
 export function createResumeOps(deps: ResumeDeps): ResumeOps {
@@ -111,9 +115,14 @@ export function createResumeOps(deps: ResumeDeps): ResumeOps {
 
   /** A reattach found the run's prompt missing from the transcript. Re-read once and
    *  reseat, so the row exists to seat the streaming answer after. */
-  async function refetchRun(runId: string): Promise<ActiveRun | null> {
+  async function refetchRun(
+    runId: string,
+    stillCurrent: () => boolean,
+  ): Promise<ActiveRun | null> {
     let found: ActiveRun | null = null;
     await withFreshDetail(deps.conversationId(), (detail) => {
+      // Another drive is streaming into a bubble the detail does not hold.
+      if (!stillCurrent()) return;
       deps.reseat(detail);
       const ar = toActiveRun(detail.active_run);
       if (ar?.id === runId) found = ar;

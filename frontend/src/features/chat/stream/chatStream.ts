@@ -113,7 +113,8 @@ export function createChatStream(
   key: () => string | null = () => null,
   options: ChatStreamOptions = {},
 ) {
-  const { messages, setMessages, setMessagesUnflushed } = createTranscript();
+  const { messages, setMessages, setMessagesUnflushed, inOneWrite } =
+    createTranscript();
   const [snapshots, setSnapshots] = createSignal<ViewSnapshotRef[]>([]);
   const [sending, setSendingSignal] = createSignal(false);
   // Picked up rather than sent. Written in the same frame as `sending`, so an edge reader
@@ -211,7 +212,7 @@ export function createChatStream(
     setMessages(reconcileTranscript(next));
   };
 
-  const patchById = createPatchById(messages, setMessages);
+  const patchById = createPatchById(setMessages);
 
   // Declared before the fold, which keeps the inbox current from `message.*` events.
   const steering = createSteeringOps({
@@ -267,6 +268,7 @@ export function createChatStream(
     messages,
     setMessages,
     patchById,
+    inOneWrite,
     state: foldState,
     foldEvent,
     setSending,

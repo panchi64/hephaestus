@@ -136,7 +136,7 @@ export function WorkLog(
         <For each={segmentKeys()}>
           {(key) => {
             const ids = () => segmentByKey().get(key)?.ids ?? [];
-            const rows = (
+            const list = () => (
               <For each={ids()}>
                 {(id) => {
                   const trace = arrives(id);
@@ -162,11 +162,12 @@ export function WorkLog(
               </For>
             );
             /* The key carries the kind, so a segment never changes kind in place. */
-            return key.startsWith("p:") ? (
-              rows
-            ) : (
-              <Collapse open={open()}>{rows}</Collapse>
-            );
+            if (key.startsWith("p:")) return list();
+            // Built on the first open, then kept, so a row stays as it was left when the
+            // log is shut and opened again.
+            const opened = createMemo<boolean>((was) => was === true || open());
+            const rows = createMemo(() => (opened() ? list() : undefined));
+            return <Collapse open={open()}>{rows()}</Collapse>;
           }}
         </For>
       </SchematicContext>

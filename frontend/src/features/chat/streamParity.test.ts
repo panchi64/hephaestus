@@ -34,7 +34,7 @@ function foldLive(events: RunEvent[]): ChatMessage {
   };
   const fold = createFolder({
     state,
-    patchById: createPatchById(messages, setMessages),
+    patchById: createPatchById(setMessages),
     setMessages,
     setSnapshots: () => {},
     setTasks: () => {},
