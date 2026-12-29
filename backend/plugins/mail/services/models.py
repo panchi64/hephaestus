@@ -68,6 +68,8 @@ class MessageState:
     seen: bool
     flagged: bool
     labels: tuple[MailLabel, ...] = ()
+    # `MailHeader.server_id`, where it isn't the uid, for a message cached without one.
+    server_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

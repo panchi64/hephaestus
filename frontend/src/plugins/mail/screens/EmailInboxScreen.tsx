@@ -132,6 +132,7 @@ export function EmailInboxScreen(): JSX.Element {
             {(id) => (
               <Mailbox
                 accountId={id}
+                paused={pickedIn(list())?.enabled === false}
                 onReply={setCompose}
                 onReadouts={(read) => setMailbox(() => read)}
               />

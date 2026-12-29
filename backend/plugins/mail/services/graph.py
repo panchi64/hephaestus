@@ -11,6 +11,7 @@ thing downstream.
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import replace
 from typing import override
 
@@ -56,10 +57,15 @@ _ROLES = {
 
 _LIST_FIELDS = (
     "id,conversationId,internetMessageId,subject,from,toRecipients,ccRecipients,"
-    "receivedDateTime,isRead,flag,categories,hasAttachments,bodyPreview"
+    "receivedDateTime,isRead,flag,categories,hasAttachments,bodyPreview,parentFolderId"
 )
-_STATE_FIELDS = "id,isRead,flag,categories"
+_STATE_FIELDS = "id,isRead,flag,categories,parentFolderId"
 _CONCURRENCY = 4
+
+# Where an email keeps its categories but shouldn't be listed under them.
+_SET_ASIDE = ("deleteditems", "junkemail")
+# How far a category's listing reads on to replace the emails left out of it.
+_MAX_PAGES = 5
 
 
 class GraphTransport(MailTransport):
@@ -69,6 +75,7 @@ class GraphTransport(MailTransport):
         self._spec: AccountSpec = spec
         self._api: RestApi = RestApi(spec, _BASE_URL, client=client)
         self._categories: GraphCategories = GraphCategories(self._api)
+        self._set_aside_ids: frozenset[str] | None = None
 
     @override
     def capabilities(self) -> TransportCapabilities:
@@ -154,8 +161,7 @@ class GraphTransport(MailTransport):
         }
         payload: dict[str, object] = {"message": envelope, "saveToSentItems": True}
         if message.in_reply_to:
-            # Graph has no In-Reply-To field on `sendMail`; the internet message headers
-            # extension is how a reply is threaded without fetching the parent first.
+            # `sendMail` has no In-Reply-To field of its own.
             envelope["internetMessageHeaders"] = [
                 {"name": "In-Reply-To", "value": message.in_reply_to},
                 {
@@ -164,9 +170,7 @@ class GraphTransport(MailTransport):
                 },
             ]
         _ = await self._api.request("POST", "sendMail", json=payload)
-        # Graph mints the Message-ID server-side and `sendMail` returns nothing, so there
-        # is genuinely no id to hand back — better an honest empty string than a fabricated
-        # one the caller might record as the sent message's identity.
+        # Graph makes the Message-ID itself, and `sendMail` doesn't return it.
         return ""
 
     @override
@@ -201,30 +205,56 @@ class GraphTransport(MailTransport):
     # --- internals -------------------------------------------------------------
 
     async def _newest(self, folder: str, limit: int, fields: str) -> list[dict[str, object]]:
-        """The newest messages in a folder, or in a category across all of them."""
+        """The newest messages in a folder, or in a category across all of them but the deleted
+        and the junk."""
         params = {
             "$top": str(limit),
             "$orderby": "receivedDateTime desc",
             "$select": fields,
         }
-        path = f"mailFolders/{folder}/messages"
         category = category_of(folder)
-        if category is not None:
-            path = "messages"
-            params["$filter"] = carrying(category)
-        return dict_list((await self._api.request("GET", path, params=params)).get("value"))
+        if category is None:
+            path = f"mailFolders/{folder}/messages"
+            return dict_list((await self._api.request("GET", path, params=params)).get("value"))
+        params["$filter"] = carrying(category)
+        set_aside = await self._set_aside()
+        kept: list[dict[str, object]] = []
+        for page in range(_MAX_PAGES):
+            params["$skip"] = str(page * limit)
+            payload = await self._api.request("GET", "messages", params=params)
+            found = dict_list(payload.get("value"))
+            kept += [each for each in found if each.get("parentFolderId") not in set_aside]
+            if len(kept) >= limit or len(found) < limit:
+                break
+        return kept[:limit]
+
+    async def _set_aside(self) -> frozenset[str]:
+        """The ids of the Deleted Items and Junk folders."""
+        if self._set_aside_ids is None:
+            found: set[str] = set()
+            for name in _SET_ASIDE:
+                with suppress(MailGoneError):
+                    folder = await self._api.request(
+                        "GET", f"mailFolders/{name}", params={"$select": "id"}
+                    )
+                    found.add(str(folder.get("id")))
+            self._set_aside_ids = frozenset(found)
+        return self._set_aside_ids
 
     async def _state(self, folder: str, uid: str) -> MessageState | None:
         try:
             message = await self._api.request(
-                "GET", f"messages/{uid}", params={"$select": f"{_STATE_FIELDS},parentFolderId"}
+                "GET", f"messages/{uid}", params={"$select": _STATE_FIELDS}
             )
         except MailGoneError:
             return None
         state = _to_state(message)
         category = category_of(folder)
+        parent = message.get("parentFolderId")
         if category is None:
-            return state if message.get("parentFolderId") == folder else None
+            return state if parent == folder else None
+        if parent in await self._set_aside():
+            return None
         return state if any(label.name == category for label in state.labels) else None
 
 

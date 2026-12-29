@@ -13,7 +13,12 @@ import httpx2
 import pytest
 from pydantic import JsonValue
 
-from plugins.mail.services.errors import MailError, MailReconnectError, MailUnsupportedError
+from plugins.mail.services.errors import (
+    MailConflictError,
+    MailError,
+    MailReconnectError,
+    MailUnsupportedError,
+)
 from plugins.mail.services.gmail import GmailTransport
 from plugins.mail.services.graph import GraphTransport
 from plugins.mail.services.imap import ImapTransport
@@ -57,6 +62,7 @@ class _Gmail:
             "Label_3": "Taxes",
         }
         self.messages: dict[str, set[str]] = {"m1": {"INBOX", "Label_1", "UNREAD"}, "m2": {"SENT"}}
+        self.refuse: str | None = None
 
     def handle(self, request: httpx2.Request) -> httpx2.Response:
         path, body = request.url.path.split("/users/me/")[1], _body(request)
@@ -69,6 +75,8 @@ class _Gmail:
             self.labels["Label_9"] = s(body["name"])
             return httpx2.Response(200, json={"id": "Label_9", "name": body["name"]})
         if kind == "labels" and request.method == "PATCH":
+            if rest == self.refuse:
+                return httpx2.Response(429, json={})
             self.labels[rest] = s(body["name"])
             return httpx2.Response(200, json={"id": rest})
         if kind == "labels":
@@ -93,6 +101,39 @@ async def test_gmail_renames_the_labels_nested_under_one():
         "Label_3": "Taxes",
     }
     assert renamed["Label_2"] == MailLabel("Label_2", "Customers/Acme")
+
+
+async def test_a_gmail_rename_that_stopped_partway_is_finished_by_asking_again():
+    server = _Gmail()
+    labels = GmailTransport(_spec("gmail"), client=_client(server.handle)).labels()
+    clients = MailLabel("Label_1", "Clients")
+    for refused in ("Label_2", "Label_1"):
+        server.refuse = refused
+        with pytest.raises(MailError):
+            _ = await labels.rename(clients, "Customers")
+        assert server.labels["Label_1"] == "Clients"
+    server.refuse = None
+    _ = await labels.rename(clients, "Customers")
+    assert set(server.labels.values()) == {"Customers", "Customers/Acme", "Taxes"}
+
+
+async def test_a_gmail_rename_that_would_clash_further_down_changes_nothing():
+    server = _Gmail()
+    server.labels["Label_4"] = "Customers/acme"
+    before = dict(server.labels)
+    labels = GmailTransport(_spec("gmail"), client=_client(server.handle)).labels()
+    with pytest.raises(MailConflictError, match="Customers/Acme"):
+        _ = await labels.rename(MailLabel("Label_1", "Clients"), "Customers")
+    assert server.labels == before
+
+
+@pytest.mark.parametrize("aside", ["TRASH", "SPAM"])
+async def test_a_gmail_message_set_aside_leaves_its_labels_lists(aside: str):
+    server = _Gmail()
+    server.messages["m1"] = {"Label_1", aside}
+    transport = GmailTransport(_spec("gmail"), client=_client(server.handle))
+    assert await transport.check("Label_1", ["m1"]) == {"m1": None}
+    assert (await transport.check(aside, ["m1"]))["m1"] is not None
 
 
 async def test_gmail_creates_applies_and_deletes_a_label():
@@ -134,6 +175,7 @@ class _Outlook:
             "g2": ["Work", "O'Brien"],
             "g3": [],
         }
+        self.folders: dict[str, str] = {}
         self.allowed: bool = True
         self.fail_on: str | None = None
         self.queries: list[str] = []
@@ -144,6 +186,8 @@ class _Outlook:
             return self._categories(request.method, path, body)
         if path == "messages" or path.endswith("/messages"):
             return self._listing(request)
+        if path in ("mailFolders/deleteditems", "mailFolders/junkemail"):
+            return httpx2.Response(200, json={"id": path.removeprefix("mailFolders/")})
         uid = path.removeprefix("messages/")
         if uid not in self.messages:
             return httpx2.Response(404, json={})
@@ -151,9 +195,12 @@ class _Outlook:
             if uid == self.fail_on:
                 return httpx2.Response(503, json={})
             self.messages[uid] = [s(x) for x in arr(body["categories"])]
-        return httpx2.Response(
-            200, json={"id": uid, "categories": self.messages[uid], "parentFolderId": "inbox-id"}
-        )
+        return httpx2.Response(200, json=self._message(uid))
+
+    def _message(self, uid: str) -> JsonValue:
+        categories = list[JsonValue](self.messages[uid])
+        folder = self.folders.get(uid, "inbox-id")
+        return {"id": uid, "categories": categories, "parentFolderId": folder}
 
     def _categories(self, method: str, path: str, body: dict[str, JsonValue]) -> httpx2.Response:
         if not self.allowed:
@@ -168,16 +215,19 @@ class _Outlook:
         return httpx2.Response(204)
 
     def _listing(self, request: httpx2.Request) -> httpx2.Response:
-        query = parse_qs(request.url.query.decode()).get("$filter", [""])[0]
+        params = parse_qs(request.url.query.decode())
+        query = params.get("$filter", [""])[0]
+        start = int(params.get("$skip", ["0"])[0])
         self.queries.append(query)
         found = re.search(r"c eq '((?:[^']|'')*)'", query)
         name = found.group(1).replace("''", "'") if found else None
         value = [
-            {"id": uid, "categories": categories}
+            self._message(uid)
             for uid, categories in self.messages.items()
             if name is None or name in categories
         ]
-        return httpx2.Response(200, json={"value": value})
+        page = value[start : start + int(params["$top"][0])]
+        return httpx2.Response(200, json={"value": page})
 
 
 async def test_outlook_renames_a_category_by_moving_its_emails_to_a_new_one():
@@ -229,6 +279,26 @@ async def test_outlook_lists_a_category_and_checks_its_emails():
     states = await transport.check("category:O'Brien", ["g1", "g2", "deleted"])
     assert states["g1"] is None and states["deleted"] is None
     assert states["g2"] is not None
+
+
+async def test_a_deleted_or_junk_outlook_email_is_not_listed_under_its_category():
+    server = _Outlook()
+    server.messages["g3"] = ["Work"]
+    server.folders = {"g1": "deleteditems", "g2": "junkemail"}
+    transport = GraphTransport(_spec("graph"), client=_client(server.handle))
+    # One at a time, so that the ones left out have to be read past.
+    listed = await transport.list_messages("category:Work", limit=1)
+    assert [h.uid for h in listed] == ["g3"]
+    states = await transport.check("category:Work", ["g1", "g2", "g3"])
+    assert [uid for uid, state in states.items() if state is not None] == ["g3"]
+
+
+async def test_outlook_refuses_to_change_only_a_labels_capitals():
+    server = _Outlook()
+    labels = GraphTransport(_spec("graph"), client=_client(server.handle)).labels()
+    with pytest.raises(MailConflictError, match="same name"):
+        _ = await labels.rename(MailLabel("category:Work", "Work"), "work")
+    assert sorted(server.categories.values()) == ["O'Brien", "Work"]
 
 
 # --- JMAP ---------------------------------------------------------------------
@@ -418,13 +488,16 @@ class _GmailImap:
 
     async def uid_search(self, criteria: str) -> _Response:
         self.commands.append(("search", criteria))
-        return _Response("OK", [self.present])
+        return _Response("OK", [b"44" if criteria.startswith("X-GM-MSGID") else self.present])
 
     async def uid(self, verb: str, *args: str) -> _Response:
         if verb == "store":
             return self._did("store", *args)
+        if args[1] == "(X-GM-MSGID)":
+            return _Response("OK", [b"1 FETCH (X-GM-MSGID 1278 UID 1)"])
         lines: list[object] = [
-            rb'1 FETCH (UID 1 FLAGS (\Seen) X-GM-LABELS ("\\Inbox" "UID 7 FLAGS (x)"))',
+            rb"1 FETCH (X-GM-MSGID 1278 UID 1 FLAGS (\Seen) "
+            + rb'X-GM-LABELS ("\\Inbox" "UID 7 FLAGS (x)"))',
             rb"2 FETCH (UID 2 FLAGS () X-GM-LABELS ({3}",
             bytearray(b"A b"),
             b"))",
@@ -477,6 +550,19 @@ async def test_imap_label_commands_quote_and_encode_names(gmail_imap: _GmailImap
     ]
 
 
+async def test_the_open_label_is_taken_off_from_all_mail(gmail_imap: _GmailImap):
+    """Gmail leaves the open label out of an email's label list."""
+    labels = ImapTransport(_spec("imap")).labels()
+    cafe = MailLabel("Caf&AOk-", "Café")
+    await labels.apply(cafe.id, "1", add=[], remove=[cafe])
+    assert gmail_imap.commands == [
+        ("select", '"Caf&AOk-"'),
+        ("select", '"[Gmail]/All Mail"'),
+        ("search", "X-GM-MSGID 1278"),
+        ("store", "44", "-X-GM-LABELS", '("Caf&AOk-")'),
+    ]
+
+
 async def test_a_refused_imap_label_command_is_an_error(gmail_imap: _GmailImap):
     gmail_imap.refuse = "create"
     with pytest.raises(MailError, match="refused to create"):
@@ -488,7 +574,7 @@ async def test_imap_says_what_each_message_is_like_now(gmail_imap: _GmailImap):
     assert ("search", "UID 1,2,3 UNDELETED") in gmail_imap.commands
     label = "UID 7 FLAGS (x)"
     assert states == {
-        "1": MessageState(True, False, (MailLabel(label, label),)),
+        "1": MessageState(True, False, (MailLabel(label, label),), server_id="1278"),
         "2": MessageState(False, False, (MailLabel("A b", "A b"),)),
         "3": None,
     }

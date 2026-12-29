@@ -39,16 +39,16 @@ function FolderList(props: FolderListProps): JSX.Element {
         empty={<EmptyState message="No folders" />}
       >
         {(folders) => (
-          <For each={folders()}>
+          <For each={folders()} keyed={(folder) => folder.id}>
             {(folder) => (
               <ListRow
-                label={folder.name}
-                selected={folder.id === props.selectedFolderId}
-                onClick={() => props.onFolderSelect(folder)}
+                label={folder().name}
+                selected={folder().id === props.selectedFolderId}
+                onClick={() => props.onFolderSelect(folder())}
                 right={
-                  <Show when={folder.count > 0}>
+                  <Show when={folder().count > 0}>
                     <Text variant="micro" tone="bright">
-                      {folder.count}
+                      {folder().count}
                     </Text>
                   </Show>
                 }

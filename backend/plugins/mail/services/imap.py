@@ -108,27 +108,17 @@ class ImapTransport(MailTransport, WatchableTransport):
 
     @override
     def labels(self) -> LabelStore:
-        return GmailImapLabels(self._session, self._select, self._command)
+        return GmailImapLabels(self._session, self._select, self._search, self._command)
 
     @override
     async def list_messages(
         self, folder: str, *, limit: int = 50, known: Collection[str] = ()
     ) -> list[MailHeader]:
         async with self._session() as client:
-            # `UNDELETED`, not `ALL`: a message flagged `\Deleted` is gone as far as every
-            # mail client is concerned, and on a server without UIDPLUS that flag is all a
-            # delete leaves behind (see `_expunge`) — listing it would resurrect it.
-            criteria = "UNDELETED"
-            if known:
-                # Whatever enters a mailbox gets a higher uid than anything in it, so there
-                # is nothing to find below the newest one known.
-                newest = max(int(uid) for uid in known)
-                criteria = f"UID {newest + 1}:* UNDELETED"
-            uids = await self._search(client, folder, criteria)
-            # A range that finds nothing still returns the highest uid on some servers (the
-            # `:*` always matches one message).
-            wanted = [uid for uid in uids if uid not in known][-limit:][::-1]
-            return [await self._fetch_header(client, uid) for uid in wanted]
+            # `UNDELETED`: without UIDPLUS, a delete leaves only a flag (see `_expunge`). The
+            # whole folder, since older messages move up into the page as others leave it.
+            newest = (await self._search(client, folder, "UNDELETED"))[-limit:][::-1]
+            return [await self._fetch_header(client, uid) for uid in newest if uid not in known]
 
     @override
     async def check(self, folder: str, uids: Sequence[str]) -> dict[str, MessageState | None]:
@@ -140,7 +130,7 @@ class ImapTransport(MailTransport, WatchableTransport):
             if not there:
                 return states
             labelled = client.has_capability(GMAIL_CAPABILITY)
-            items = f"(FLAGS {LABELS_ITEM})" if labelled else "(FLAGS)"
+            items = f"({EMAIL_ID_ITEM} FLAGS {LABELS_ITEM})" if labelled else "(FLAGS)"
             status, lines = await self._command(client.uid("fetch", ",".join(there), items))
             if status != "OK":
                 raise MailError(f"the server refused to read {folder!r}")
@@ -150,6 +140,7 @@ class ImapTransport(MailTransport, WatchableTransport):
                         seen="\\seen" in flags,
                         flagged="\\flagged" in flags,
                         labels=labels_in(text, folder) if labelled else (),
+                        server_id=email_id_in(text) if labelled else None,
                     )
             return states
 
@@ -218,9 +209,7 @@ class ImapTransport(MailTransport, WatchableTransport):
             return
         with suppress(Exception):
             _ = await asyncio.wait_for(client.logout(), timeout=5.0)
-        # LOGOUT is a courtesy to the server, not a release of anything on this side —
-        # aioimaplib leaves the transport open either way, and a logout that timed out or
-        # failed leaves it open with nothing coming.
+        # aioimaplib leaves the socket open after a LOGOUT.
         _drop_socket(client)
 
     # --- push (IMAP IDLE) ------------------------------------------------------
@@ -298,9 +287,7 @@ class ImapTransport(MailTransport, WatchableTransport):
             if status != "OK":
                 raise MailAuthError("the mail server rejected this account's credentials")
         except (TimeoutError, OSError) as exc:
-            # aioimaplib opens the socket from its constructor, so a connection that is
-            # never returned is still holding one. Nobody else can release it — the handle
-            # exists only in this frame — and the sync loop comes back every few minutes.
+            # aioimaplib opens the socket in its constructor, and only this frame has it.
             _drop_socket(client)
             raise MailUnavailableError(f"could not reach the mail server: {exc}") from exc
         except ValueError as exc:
@@ -325,14 +312,8 @@ class ImapTransport(MailTransport, WatchableTransport):
         self._selected = folder
 
     async def _moved(self, client: aioimaplib.IMAP4_SSL, uid: str, destination: str) -> bool:
-        """Whether the server took a UID MOVE (RFC 6851).
-
-        The capability is checked before issuing because aioimaplib *raises* rather than
-        answering when MOVE was never advertised — which would surface as a dropped
-        connection and leave :meth:`move`'s copy fallback unreachable on exactly the
-        servers it exists for. A server that advertises MOVE can still refuse this one,
-        so a non-OK status falls back too.
-        """
+        """Whether the server took a UID MOVE (RFC 6851). The capability is checked first
+        because aioimaplib raises when MOVE isn't advertised, rather than answering."""
         if not client.has_capability("MOVE"):
             return False
         status, _lines = await self._command(client.uid("move", uid, quote(destination)))
@@ -341,16 +322,9 @@ class ImapTransport(MailTransport, WatchableTransport):
     async def _expunge(self, client: aioimaplib.IMAP4_SSL, uid: str) -> None:
         """Reap one ``\\Deleted``-flagged message, never the whole mailbox.
 
-        A bare ``EXPUNGE`` is folder-wide: it permanently destroys *every* message in the
-        selected mailbox that anything has flagged ``\\Deleted``, including deletions
-        another client staged and has not yet committed. ``UID EXPUNGE`` (RFC 4315) is the
-        scoped form and is used wherever the server advertises UIDPLUS.
-
-        Without UIDPLUS there is no way to narrow it, so nothing is expunged and the
-        message is simply left flagged: that is the ordinary, recoverable IMAP outcome,
-        the server collapses it on the next client-issued expunge or close, and listings
-        already hide it (they search ``UNDELETED``). Destroying a stranger's pending
-        deletions to save a tombstone is not a trade worth making.
+        A bare ``EXPUNGE`` also destroys what other clients have flagged and not committed.
+        ``UID EXPUNGE`` (RFC 4315) takes one message, but needs UIDPLUS; without it the message
+        stays flagged, and listings hide it.
         """
         if not client.has_capability("UIDPLUS"):
             logger.debug("no UIDPLUS: leaving uid %s flagged \\Deleted rather than expunging", uid)
@@ -365,12 +339,8 @@ class ImapTransport(MailTransport, WatchableTransport):
         # `uid` and `fetch` time out through aioimaplib's own per-command timer, which raises
         # `CommandTimeout` rather than `TimeoutError`.
         except (TimeoutError, OSError, aioimaplib.Abort, aioimaplib.CommandTimeout) as exc:
-            # Forgetting the handle is not releasing the connection: the client still owns
-            # a socket, a TLS session and a protocol object, and servers drop idle IMAP
-            # sessions routinely — so one leak per drop, growing for the life of the
-            # process. No LOGOUT here the way `close` does one: this connection just
-            # failed, it has nothing left to say, and the caller must not wait on a dead
-            # socket to be told its command failed. Closing the transport is immediate.
+            # Forgetting the client would leak its socket. No LOGOUT as in `close`: the
+            # caller would wait on a dead connection.
             client, self._client, self._selected = self._client, None, None
             _drop_socket(client)
             raise MailUnavailableError(f"the mail server connection failed: {exc}") from exc
@@ -400,9 +370,8 @@ class ImapTransport(MailTransport, WatchableTransport):
 
 
 def _drop_socket(client: aioimaplib.IMAP4_SSL | None) -> None:
-    """Give the connection's socket back to the OS. Idempotent and best-effort — it is
-    called on connections that are already broken, and a teardown that raises would mask
-    the failure that prompted it."""
+    """Give the connection's socket back to the OS. Never raises, so that the failure that
+    prompted it is the one reported."""
     if client is None:
         return
     with suppress(Exception):

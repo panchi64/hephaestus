@@ -11,6 +11,7 @@ import type {
   EmailUrgency,
   LabelChange,
   OAuthClient,
+  RenamedLabels,
   ReplySuggestion,
   SignInService,
 } from "./model";
@@ -62,6 +63,7 @@ interface MessageOut {
   labels: EmailLabel[];
   spam: boolean;
   summary: string;
+  messageId: string | null;
   replyText: string;
   quotedText: string | null;
   signature: string | null;
@@ -129,6 +131,7 @@ function toMessage(dto: MessageOut): EmailMessage {
     labels: dto.labels,
     spam: dto.spam,
     summary: dto.summary,
+    messageId: dto.messageId,
   };
 }
 
@@ -284,14 +287,15 @@ export async function createLabel(
   return made;
 }
 
-/** The renamed label, whose id can have changed with its name. */
+/** Every label that changed, by its old id: the ones nested under it change along, and an id
+ *  can be a name. */
 export async function renameLabel(
   accountId: string,
   labelId: string,
   name: string,
-): Promise<EmailLabel> {
+): Promise<RenamedLabels> {
   const path = labelPath(accountId, labelId);
-  const renamed = await api.patch<EmailLabel>(path, { name });
+  const renamed = await api.patch<RenamedLabels>(path, { name });
   refreshMail();
   return renamed;
 }
@@ -450,6 +454,8 @@ export async function sendMessage(input: {
   subject: string;
   body: string;
   cc?: string[];
+  /** The `messageId` of the email this answers, which threads the reply. */
+  inReplyTo?: string | null;
 }): Promise<string> {
   const result = await api.post<SendResult>("/mail/send", {
     account_id: input.accountId,
@@ -457,20 +463,8 @@ export async function sendMessage(input: {
     subject: input.subject,
     body: input.body,
     cc: input.cc,
+    in_reply_to: input.inReplyTo,
   });
-  refreshEmailMessages();
-  return result.messageId;
-}
-
-export async function replyToMessage(
-  messageId: string,
-  body: string,
-  replyAll = false,
-): Promise<string> {
-  const result = await api.post<SendResult>(
-    `/mail/messages/${messageId}/reply`,
-    { body, reply_all: replyAll },
-  );
   refreshEmailMessages();
   return result.messageId;
 }

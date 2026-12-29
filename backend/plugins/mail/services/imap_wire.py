@@ -50,7 +50,9 @@ _LIST_LINE = re.compile(r'^\((?P<flags>[^)]*)\)\s+("?(?P<sep>[^"]*)"?|NIL)\s+(?P
 _ESCAPED = re.compile(r"\\(.)")
 _SHIFTED = re.compile(r"&([^-]*)-")
 _UNPRINTABLE = re.compile(r"[^\x20-\x7e]+")
-_FETCHED = re.compile(r"^\d+ FETCH \(")
+# aioimaplib finds the end of a reply by counting brackets, so after a label like `Todo :)` it
+# leaves the `* ` on the replies that follow.
+_FETCHED = re.compile(r"^(?:\* )?\d+ FETCH \(")
 _QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
 _UID = re.compile(r"\bUID (\d+)")
 _FLAGS = re.compile(r"\bFLAGS \(([^)]*)\)")

@@ -59,6 +59,9 @@ export interface EmailLabels {
   blocked: boolean;
 }
 
+/** The labels a rename changed, by their old id. */
+export type RenamedLabels = Record<string, EmailLabel>;
+
 export interface LabelChange {
   add?: string[];
   remove?: string[];
@@ -82,6 +85,8 @@ export interface EmailMessage {
   labels: EmailLabel[];
   spam: boolean;
   summary: string;
+  /** The sender's Message-ID, null when the email has none. */
+  messageId: string | null;
 }
 
 export interface ReplySuggestion {

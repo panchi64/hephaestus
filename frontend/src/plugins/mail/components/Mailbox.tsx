@@ -25,7 +25,7 @@ import {
 } from "../data";
 import { foldersCollapsed } from "../folderColumn";
 import { inboxFolderId } from "../folders";
-import type { EmailLabel, EmailMessage } from "../model";
+import type { EmailLabel, EmailMessage, RenamedLabels } from "../model";
 import { FolderColumn, FolderMenu, type FolderListProps } from "./Folders";
 import { LabelDialog } from "./LabelDialog";
 import { MessageList } from "./MessageList";
@@ -38,6 +38,8 @@ const FOLDER_POLL_MS = 120_000;
 
 export interface MailboxProps {
   accountId: string;
+  /** Nothing is read from its mail server unless asked for. */
+  paused: boolean;
   onReply: (start: ComposeStart) => void;
   /** Hands the page header this mailbox's readouts, and takes them back on unmount. */
   onReadouts: (read: (() => HeaderReadout[]) | undefined) => void;
@@ -103,9 +105,10 @@ export function Mailbox(props: MailboxProps): JSX.Element {
       );
   }
 
-  /** A rename can change a label's id, and the open list goes by it. */
-  function followRename(from: EmailLabel, to: EmailLabel): void {
-    if (pickedFolderId() === from.id) setPickedFolderId(to.id);
+  /** A rename can change the ids of a label and those under it, and the open list goes by one. */
+  function followRename(renamed: RenamedLabels): void {
+    const open = renamed[pickedFolderId()];
+    if (open) setPickedFolderId(open.id);
   }
 
   async function removeLabel(label: EmailLabel): Promise<void> {
@@ -151,7 +154,10 @@ export function Mailbox(props: MailboxProps): JSX.Element {
   };
 
   usePoll(pollMessages, MESSAGE_POLL_MS, { visibleOnly: true });
-  usePoll(refreshFolders, FOLDER_POLL_MS, { visibleOnly: true });
+  usePoll(refreshFolders, FOLDER_POLL_MS, {
+    visibleOnly: true,
+    while: () => !props.paused,
+  });
 
   onSettled(() => {
     props.onReadouts(() =>
@@ -219,7 +225,11 @@ export function Mailbox(props: MailboxProps): JSX.Element {
                 messages={messages}
                 selectedId={messageId()}
                 emptyMessage="No messages"
-                emptyHint="This folder is empty."
+                emptyHint={
+                  props.paused
+                    ? "This account is paused. Refresh to check this folder now."
+                    : "This folder is empty."
+                }
                 onOpen={openMessage}
               />
             }
@@ -254,9 +264,7 @@ export function Mailbox(props: MailboxProps): JSX.Element {
             accountId={props.accountId}
             labels={allLabels()}
             label={label}
-            onSaved={(saved) => {
-              if (label) followRename(label, saved);
-            }}
+            onRenamed={followRename}
             onClose={() => setNaming(null)}
           />
         )}

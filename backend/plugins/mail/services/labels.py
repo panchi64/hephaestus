@@ -6,7 +6,7 @@ accepted, so a refusal leaves both sides as they were.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from core.exceptions import NotFoundError
@@ -56,14 +56,18 @@ class MailLabels:
             await self._require_free(owner_id, account_id, name, await store.all())
             return await store.create(name)
 
-    async def rename(self, owner_id: str, account_id: str, label_id: str, name: str) -> MailLabel:
+    async def rename(
+        self, owner_id: str, account_id: str, label_id: str, name: str
+    ) -> Mapping[str, MailLabel]:
+        """Rename a label. Returns what changed by its old id, the label itself always
+        included."""
         name = _checked(name)
         async with self._locks.holding(account_id):
             store = await self._store(owner_id, account_id)
             labels = await store.all()
             label = _find(label_id, labels)
             if name == label.name:
-                return label
+                return {label.id: label}
             if name.startswith(f"{label.name}/"):
                 raise MailError("a label can't be nested under itself")
             attempt = (account_id, label.id, name)
@@ -75,7 +79,7 @@ class MailLabels:
             self._unfinished.discard(attempt)
             await self._mail.cache.relabel(account_id, dict(renamed))
             self._mail.expire(account_id)
-            return renamed[label.id]
+            return renamed
 
     async def delete(self, owner_id: str, account_id: str, label_id: str) -> None:
         async with self._locks.holding(account_id):

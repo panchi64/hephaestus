@@ -59,17 +59,17 @@ export function MessageLabels(props: { message: EmailMessage }): JSX.Element {
   return (
     <Show when={manageable() || props.message.labels.length > 0}>
       <Row gap={1} align="center" wrap class="mt-2">
-        <For each={props.message.labels}>
+        <For each={props.message.labels} keyed={(label) => label.id}>
           {(label) => (
             <Tag
-              removing={changing.has(label.id)}
+              removing={changing.has(label().id)}
               onRemove={
                 manageable()
-                  ? () => change(label.id, { remove: [label.id] })
+                  ? () => change(label().id, { remove: [label().id] })
                   : undefined
               }
             >
-              {label.name}
+              {label().name}
             </Tag>
           )}
         </For>
@@ -111,6 +111,7 @@ export function MessageLabels(props: { message: EmailMessage }): JSX.Element {
                 <div class="scrollbar-thin min-h-0 overflow-y-auto pb-1">
                   <For
                     each={matchingLabels(all(), typed())}
+                    keyed={(label) => label.id}
                     fallback={
                       <Show when={typed().trim() === ""}>
                         <Text
@@ -126,18 +127,17 @@ export function MessageLabels(props: { message: EmailMessage }): JSX.Element {
                   >
                     {(label) => (
                       <ListRow
-                        label={label.name}
+                        label={label().name}
                         content
                         selectable
-                        selected={has(label.id)}
-                        onClick={() =>
+                        selected={has(label().id)}
+                        onClick={() => {
+                          const { id } = label();
                           change(
-                            label.id,
-                            has(label.id)
-                              ? { remove: [label.id] }
-                              : { add: [label.id] },
-                          )
-                        }
+                            id,
+                            has(id) ? { remove: [id] } : { add: [id] },
+                          );
+                        }}
                       />
                     )}
                   </For>

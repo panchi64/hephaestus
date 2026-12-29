@@ -280,6 +280,30 @@ async def test_a_reply_threads_the_original():
     assert [a.address for a in sent.to] == ["ada@example.org"]
 
 
+async def test_a_reply_can_be_sent_after_its_email_left_the_folder():
+    async with client_app() as (client, app):
+        await _boot(client)
+        account, transport = await _connected(app)
+        listed = await _only_message(client, account.id)
+        transport.messages["INBOX"] = []  # archived on a phone while the reply was written
+        refreshed = f"/mail/messages?account_id={account.id}&refresh=true"
+        assert json_list(await client.get(refreshed)) == []
+        resp = await client.post(
+            "/mail/send",
+            json={
+                "account_id": account.id,
+                "to": [listed["from"]],
+                "subject": "Re: Quarterly report",
+                "body": "Understood.",
+                "in_reply_to": listed["messageId"],
+            },
+        )
+        assert resp.status_code == 200
+
+    [sent] = transport.sent
+    assert sent.in_reply_to == "<1@example.org>"
+
+
 async def test_a_missing_message_is_a_404_on_every_message_endpoint():
     async with client_app() as (client, app):
         await _boot(client)

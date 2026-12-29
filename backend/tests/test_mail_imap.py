@@ -17,9 +17,11 @@ import aiosmtplib
 import pytest
 
 from plugins.mail.services.errors import MailAuthError, MailError, MailUnavailableError
+from plugins.mail.services.gmail_imap import is_label
 from plugins.mail.services.imap import ImapTransport
 from plugins.mail.services.imap_wire import (
     encode_name,
+    fetched,
     first_literal,
     parse_list_line,
     search_uids,
@@ -428,12 +430,42 @@ def test_folder_names_are_decoded(encoded: str, name: str):
         assert encode_name(name) == encoded
 
 
-async def test_incremental_listing_drops_the_boundary_uid(monkeypatch: pytest.MonkeyPatch):
+@pytest.mark.parametrize(
+    ("known", "limit", "read"),
+    [
+        ({"1", "2"}, 50, ["3"]),
+        ({"3"}, 50, ["2", "1"]),
+        ({"3"}, 2, ["2"]),
+        ({"1", "2", "3"}, 50, []),
+    ],
+)
+async def test_a_listing_reads_what_is_not_known_of_the_newest_page(
+    monkeypatch: pytest.MonkeyPatch, known: set[str], limit: int, read: list[str]
+):
+    """Older messages too: they move up into the page as others leave the folder."""
     client = _StubClient()
     _install(monkeypatch, client)
-    headers = await ImapTransport(_spec()).list_messages("INBOX", known={"1", "2"})
-    assert ("search", "UID 3:* UNDELETED") in client.commands
-    assert [h.uid for h in headers] == ["3"]
+    headers = await ImapTransport(_spec()).list_messages("INBOX", limit=limit, known=known)
+    assert [h.uid for h in headers] == read
+    assert [c[1] for c in client.commands if c[0] == "fetch"] == read
+
+
+def test_a_label_with_an_unbalanced_bracket_does_not_hide_the_next_reply():
+    lines: list[object] = [
+        rb'1 FETCH (UID 1 FLAGS () X-GM-LABELS ("Todo :)"))',
+        rb"* 2 FETCH (UID 2 FLAGS (\Seen) X-GM-LABELS ())",
+    ]
+    assert {uid: flags for uid, (_text, flags) in fetched(lines).items()} == {
+        "1": set(),
+        "2": {"\\seen"},
+    }
+
+
+@pytest.mark.parametrize("root", ["[Gmail]", "[Google Mail]", "[GoogleMail]"])
+def test_gmails_own_folders_are_not_labels_in_any_country(root: str):
+    folder = parse_list_line(f'(\\HasNoChildren) "/" "{root}/Starred"', by_name=False)
+    assert folder is not None
+    assert not is_label(folder)
 
 
 async def test_listings_hide_messages_flagged_deleted(monkeypatch: pytest.MonkeyPatch):

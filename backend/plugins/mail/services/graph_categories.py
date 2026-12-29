@@ -13,7 +13,7 @@ from typing import override
 from core.concurrency import gather_bounded
 from services.shapes import as_list, as_str, dict_list
 
-from .errors import MailError, MailPermissionError, MailReconnectError
+from .errors import MailConflictError, MailError, MailPermissionError, MailReconnectError
 from .models import MailLabel, by_name
 from .rest import RestApi
 from .transport import LabelStore
@@ -69,6 +69,11 @@ class GraphCategories(LabelStore):
     async def rename(self, label: MailLabel, name: str) -> dict[str, MailLabel]:
         """Graph can't rename a category, so its messages move to a new one. Asked again after
         stopping partway, it picks up where it left off."""
+        if name.casefold() == label.name.casefold():
+            raise MailConflictError(
+                "Outlook takes these for the same name; to change only its capitals, rename the "
+                + "label to something else first"
+            )
         if name not in await self._listed():
             _ = await self.create(name)
         await self._swap(label.name, name)

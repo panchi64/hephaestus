@@ -14,7 +14,7 @@ import {
 import { createFormSave } from "~/lib/createFormSave";
 import { createLabel, renameLabel } from "../data";
 import { nameProblem } from "../labels";
-import type { EmailLabel } from "../model";
+import type { EmailLabel, RenamedLabels } from "../model";
 
 /** Names a new label, or renames one. Mounted only while open. */
 export function LabelDialog(props: {
@@ -22,8 +22,7 @@ export function LabelDialog(props: {
   labels: EmailLabel[];
   /** The label to rename; a new one without it. */
   label?: EmailLabel;
-  /** The label as the mail service now has it. */
-  onSaved: (label: EmailLabel) => void;
+  onRenamed: (renamed: RenamedLabels) => void;
   onClose: () => void;
 }): JSX.Element {
   const [typed, setTyped] = createSignal<string>();
@@ -37,16 +36,14 @@ export function LabelDialog(props: {
 
   const submit = async (): Promise<void> => {
     if (!canSave()) return;
-    const { accountId, label, onSaved, onClose } = props;
+    const { accountId, label, onRenamed, onClose } = props;
     const wanted = name().trim();
     const sent = saves.start();
     if (!sent) return;
     setFailure("");
     try {
-      const saved = label
-        ? await renameLabel(accountId, label.id, wanted)
-        : await createLabel(accountId, wanted);
-      onSaved(saved);
+      if (label) onRenamed(await renameLabel(accountId, label.id, wanted));
+      else await createLabel(accountId, wanted);
       if (sent.here()) onClose();
     } catch (err) {
       if (sent.here()) setFailure(`Couldn't save: ${errorText(err)}`);

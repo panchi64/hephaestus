@@ -29,13 +29,13 @@ export function MessageList(props: MessageListProps): JSX.Element {
       }
     >
       {(messages) => (
-        <For each={messages()}>
+        <For each={messages()} keyed={(message) => message.id}>
           {(message, index) => (
             <MessageRow
-              message={message}
+              message={message()}
               striped={index() % 2 === 1}
-              selected={message.id === props.selectedId}
-              onOpen={() => props.onOpen(message)}
+              selected={message().id === props.selectedId}
+              onOpen={() => props.onOpen(message())}
             />
           )}
         </For>

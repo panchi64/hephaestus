@@ -50,9 +50,7 @@ from .transport import LabelStore, MailTransport
 
 _BASE_URL = "https://gmail.googleapis.com/gmail/v1/users/me"
 
-# How many per-message reads a listing keeps in flight. Gmail's per-user rate limit is
-# generous but real, and this is one operator's mailbox, not a crawler: enough to collapse
-# a page's round trips into a handful, low enough not to look like a burst.
+# How many per-message reads are in flight at once, kept low for Gmail's per-user rate limit.
 _LIST_CONCURRENCY = 8
 
 # Gmail's system label ids → our normalized roles.
@@ -64,6 +62,7 @@ _ROLES = {
     "SPAM": ROLE_SPAM,
     "CATEGORY_PERSONAL": ROLE_OTHER,
 }
+_SET_ASIDE = {"TRASH", "SPAM"}
 
 
 class GmailTransport(MailTransport):
@@ -145,9 +144,8 @@ class GmailTransport(MailTransport):
     async def send(self, message: OutgoingMail) -> str:
         sender = MailAddress(address=self._spec.address)
         composed = build_outgoing(sender, message)
-        # Threading rides the In-Reply-To/References headers `build_outgoing` already
-        # composed — Gmail's own `threadId` is a different identifier space than the RFC
-        # Message-IDs a caller has, so the standard headers are the portable route.
+        # `build_outgoing`'s headers thread it: Gmail's `threadId` isn't a Message-ID, which is
+        # what a caller has.
         payload = {"raw": _b64url_encode(composed.as_bytes())}
         _ = await self._api.request("POST", "messages/send", json=payload)
         return str(composed.get("Message-ID"))
@@ -203,7 +201,8 @@ class GmailTransport(MailTransport):
         except MailGoneError:
             return None
         carried = _label_ids(payload)
-        if folder not in carried:
+        # Gmail keeps the labels on a message in the trash or in spam, but lists it only there.
+        if folder not in carried or (carried & _SET_ASIDE and folder not in _SET_ASIDE):
             return None
         return MessageState(
             seen="UNREAD" not in carried,

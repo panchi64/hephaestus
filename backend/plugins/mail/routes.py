@@ -1,19 +1,12 @@
 """Mail surface — the Email screen's REST contract.
 
-Thin pass-throughs to :class:`~plugins.mail.services.service.MailService`; every decision the
-screen appears to make (what's urgent, what's spam, which folder is Sent, whether a
-provider supports a move) was already made below this layer. Out-shapes are camelCase to
-match the frontend's ``email`` seam, and message bodies come back decrypted — the operator
-owns their own mail.
+Thin pass-throughs to :class:`~plugins.mail.services.service.MailService`. Two things are left
+out on purpose:
 
-Two things are deliberately *not* here:
-
-- **No approval gate on sending.** An operator pressing SEND in their own client has
-  already consented; the gate belongs on the *agent's* tool (``plugins/mail/tools.py``),
-  which is a different actor asking for a different thing.
-- **No untrusted fencing.** Fencing is for content on its way into a *model's* context
-  (`XC-SEC-5`). This content is on its way to a human reading their own inbox, where a
-  fence would be noise.
+- **No approval gate on sending.** The operator pressing Send has consented; the gate is on
+  the agent's tool (``plugins/mail/tools.py``).
+- **No untrusted fencing.** That is for content entering a model's context (`XC-SEC-5`), and
+  this goes to a person.
 
 Domain errors map here rather than leaking: a missing account/message is 404, a rejected
 credential is 502, an unreachable provider is 503 (the caller retries or reads the cache),
@@ -108,6 +101,8 @@ class MessageOut(CamelModel):
     labels: list[LabelOut]
     spam: bool
     summary: str
+    # RFC 5322 Message-ID, which a reply sends back as `in_reply_to` to be threaded.
+    message_id: str | None
     # `EMAIL-4`: the sender's own prose, split from what they quoted and their sign-off, so
     # a reading pane can show the reply without the whole thread under it.
     reply_text: str = ""
@@ -162,6 +157,9 @@ class SendRequest(BaseModel):
     body: str = ""
     cc: list[str] | None = None
     bcc: list[str] | None = None
+    # The Message-ID being replied to. Unlike the reply route, it works for an email that has
+    # left the cache since the reply was begun.
+    in_reply_to: str | None = None
 
 
 class ReplyRequest(BaseModel):
@@ -227,6 +225,7 @@ def _message_out(view: MessageView, detail: MessageDetail | None = None) -> Mess
         labels=[LabelOut(id=label.id, name=label.name) for label in view.labels],
         spam=view.spam,
         summary=view.summary or "",
+        message_id=view.message_id,
         reply_text=detail.reply_text if detail is not None else "",
         quoted_text=detail.quoted_text if detail is not None else None,
         signature=detail.signature if detail is not None else None,
@@ -444,6 +443,7 @@ async def send_message(body: SendRequest, request: Request) -> SendResult:
             body=body.body,
             cc=body.cc,
             bcc=body.bcc,
+            in_reply_to=body.in_reply_to,
         )
     except NotFoundError:
         raise gone("mail account") from None

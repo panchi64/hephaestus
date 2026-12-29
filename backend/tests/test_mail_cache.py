@@ -7,6 +7,7 @@ behaviour when the provider is unreachable.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -370,6 +371,82 @@ async def test_an_email_under_two_labels_is_triaged_once_and_marked_read_everywh
     assert copy.id not in {d.message.id for d in await service.cache.untriaged("operator")}
     await service.set_flags("operator", view.id, seen=True)
     assert (await service.cache.get("operator", copy.id)).message.seen is True
+
+
+async def _listed_twice(mail: _Mail) -> tuple[str, str]:
+    """One email, cached untriaged in the inbox and under a label. Returns both ids."""
+    service, account, transport, _engine, _vault = mail
+    email = MailBody(header=sample_header("1", server_id="s1"), text="hello")
+    transport.messages |= {"INBOX": [email], "Taxes": [email]}
+    [inbox] = await service.list_messages("operator", account_id=account.id)
+    [label] = await service.list_messages("operator", account_id=account.id, folder="Taxes")
+    return inbox.id, label.id
+
+
+async def test_an_email_under_two_labels_is_one_email_to_the_whole_account(mail: _Mail):
+    service, account, _transport, _engine, _vault = mail
+    ids = await _listed_twice(mail)
+
+    [waiting] = await service.cache.untriaged("operator")
+    await service.cache.apply_triage(
+        waiting.message.id, summary="Buy now", urgency="low", tags=[], spam=True
+    )
+
+    assert await service.cache.untriaged("operator") == []
+    assert [(await service.cache.get("operator", id_)).message.spam for id_ in ids] == [True, True]
+    assert await service.list_messages("operator", account_id=account.id) == []
+    assert len(await service.list_messages("operator", include_spam=True)) == 1
+
+
+async def test_deleting_an_email_takes_it_out_of_every_list(mail: _Mail):
+    service, _account, _transport, _engine, _vault = mail
+    inbox, _label = await _listed_twice(mail)
+    await service.delete_message("operator", inbox)
+    assert await service.cache.list_messages("operator", folder="Taxes") == []
+
+
+async def test_an_email_cached_without_a_server_id_is_joined_to_its_copies(mail: _Mail):
+    service, account, transport, _engine, _vault = mail
+    transport.messages["INBOX"] = [MailBody(header=sample_header("1"), text="hello")]
+    [old] = await service.list_messages("operator", account_id=account.id)
+    await service.cache.apply_triage(old.id, summary="Hi", urgency="high", tags=[], spam=False)
+    transport.messages["Taxes"] = [
+        MailBody(header=sample_header("9", server_id="s1"), text="hello")
+    ]
+    [copy] = await service.list_messages("operator", account_id=account.id, folder="Taxes")
+    assert copy.summary is None
+
+    states = {"1": MessageState(False, False, server_id="s1")}
+    await service.cache.reconcile(account.id, "INBOX", states, asked_at=time.monotonic())
+
+    assert (await service.cache.get("operator", copy.id)).message.summary == "Hi"
+    await service.set_flags("operator", old.id, seen=True)
+    assert (await service.cache.get("operator", copy.id)).message.seen is True
+
+
+async def test_a_check_elsewhere_does_not_forget_a_change_an_older_one_must_respect(mail: _Mail):
+    service, account, _transport, _engine, _vault = mail
+    [view, _other] = await service.list_messages("operator", account_id=account.id)
+    asked_before = time.monotonic()
+    await service.cache.set_flags(view.id, seen=True)
+    await service.cache.reconcile("another", "INBOX", {}, asked_at=time.monotonic())
+
+    states = {view.uid: MessageState(False, False)}
+    await service.cache.reconcile(account.id, "INBOX", states, asked_at=asked_before)
+    assert (await service.cache.get("operator", view.id)).message.seen is True
+
+
+async def test_a_paused_account_is_read_from_the_cache_until_a_refresh(
+    mail: _Mail, monkeypatch: pytest.MonkeyPatch
+):
+    service, account, transport, _engine, _vault = mail
+    _ = await service.update_account("operator", account.id, enabled=False)
+    await install_transport(service, "operator", account.id, transport)
+    calls: list[str] = []
+    _spy_list_messages(monkeypatch, transport, lambda folder, _known: calls.append(folder))
+    assert await service.list_messages("operator", account_id=account.id) == []
+    assert calls == []
+    assert len(await service.list_messages("operator", account_id=account.id, refresh=True)) == 2
 
 
 async def test_an_email_reusing_anothers_message_id_is_judged_by_itself(mail: _Mail):

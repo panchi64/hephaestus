@@ -68,15 +68,17 @@ async def create_label(account_id: str, body: LabelName, request: Request) -> La
     return LabelOut(id=made.id, name=made.name)
 
 
-@router.patch("/accounts/{account_id}/labels", response_model=LabelOut)
+@router.patch("/accounts/{account_id}/labels", response_model=dict[str, LabelOut])
 async def rename_label(
     account_id: str, label_id: str, body: LabelName, request: Request
-) -> LabelOut:
+) -> dict[str, LabelOut]:
+    """Every label that changed, by its old id: the ones nested under it change along, and for
+    some services an id is a name."""
     async with _reported("label"):
-        label = await deps.service(request, MailLabels).rename(
+        renamed = await deps.service(request, MailLabels).rename(
             OPERATOR_ID, account_id, label_id, body.name
         )
-    return LabelOut(id=label.id, name=label.name)
+    return {old: LabelOut(id=label.id, name=label.name) for old, label in renamed.items()}
 
 
 @router.delete("/accounts/{account_id}/labels", status_code=204)

@@ -95,9 +95,22 @@ async def test_renaming_a_label_follows_it_onto_the_emails(tmp_path: Path):
         renamed = await box.client.patch(
             box.labels_url, params={"label_id": "Brightline"}, json={"name": "Accounts/Bright"}
         )
-        assert renamed.status_code == 200
+        assert json_body(renamed) == {
+            "Brightline": {"id": "Accounts/Bright", "name": "Accounts/Bright"}
+        }
         assert "Accounts/Bright" in await box.labels_on("Dana Whitfield")
         assert list(await box.by_sender("Accounts/Bright")) == ["Dana Whitfield"]
+
+
+async def test_a_rename_reports_the_labels_nested_under_it(tmp_path: Path):
+    async with _open(tmp_path) as box:
+        _ = await box.client.post(box.labels_url, json={"name": "Clients"})
+        renamed = json_body(
+            await box.client.patch(
+                box.labels_url, params={"label_id": "Clients"}, json={"name": "Customers"}
+            )
+        )
+        assert obj(renamed["Clients/Renewals"])["id"] == "Customers/Renewals"
 
 
 async def test_deleting_a_label_keeps_its_emails(tmp_path: Path):

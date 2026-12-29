@@ -1,10 +1,7 @@
 """The local inbox cache (`EMAIL-5`, `XC-PERF-4`) — sealed mail, in the clear enough to list.
 
-Opening an IMAP session and fetching a folder listing takes seconds; the operator opens
-their inbox constantly. So every header the sync sees is written to ``mail_messages`` and
-the listing is answered from there, with the provider consulted only when the cache is
-older than a short freshness window. The remote mailbox stays authoritative — the cache
-is reconciled by ``(account, folder, uid)``, never treated as the source of truth.
+Listings are answered from ``mail_messages``, since asking the provider takes seconds. The
+remote mailbox stays authoritative: rows are reconciled to it by ``(account, folder, uid)``.
 
 This module owns the **seal/open boundary** for mail content: rows go in encrypted and
 come out as :class:`MessageView` / :class:`MessageDetail`. Callers above never see a
@@ -15,13 +12,12 @@ from __future__ import annotations
 
 import json
 import logging
-import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
 from pydantic import TypeAdapter
-from sqlalchemy import Engine
+from sqlalchemy import ColumnElement, Engine, func
 from sqlmodel import Session, col, select
 from sqlmodel.sql.expression import SelectOfScalar
 
@@ -34,6 +30,7 @@ from ..models import MailAccount, MailDraft, MailMessage
 from .drafts import KIND_SUGGESTED
 from .models import MailAddress, MailBody, MailHeader, MailLabel, MessageState, by_name
 from .quoting import split_body
+from .recent_edits import RecentEdits
 
 _STRINGS = TypeAdapter(list[str])
 _LABELS = TypeAdapter(tuple[MailLabel, ...])
@@ -89,6 +86,24 @@ def _share_reading(copies: list[MailMessage], row: MailMessage) -> None:
         setattr(row, field, getattr(read, field))
 
 
+def _join_copies(session: Session, row: MailMessage) -> None:
+    """Even out what was read and triaged between a row that just got its server id and the
+    copies that turned out to have."""
+    group = [row, *_copies(session, row)]
+    for member in group:
+        if member.triaged_at is None:
+            _share_reading(group, member)
+            session.add(member)
+
+
+def _one_per_email(*where: ColumnElement[bool]) -> ColumnElement[bool]:
+    """Of the rows matching ``where``, one for each email: the same one can be cached under
+    several folders and labels."""
+    email = func.coalesce(MailMessage.server_id, MailMessage.id)
+    first = select(func.min(MailMessage.id)).where(*where).group_by(MailMessage.account_id, email)
+    return col(MailMessage.id).in_(first)
+
+
 def _forget(session: Session, row: MailMessage) -> None:
     suggested = select(MailDraft).where(
         MailDraft.in_reply_to_id == row.id, MailDraft.kind == KIND_SUGGESTED
@@ -122,6 +137,13 @@ class MessageView:
     thread_id: str | None = None
     message_id: str | None = None
     labels: tuple[MailLabel, ...] = ()
+    server_id: str | None = None
+
+    def same_email(self, other: MessageView) -> bool:
+        """Whether both are one email, which can be cached under several folders."""
+        if self.server_id is None:
+            return self.id == other.id
+        return (self.account_id, self.server_id) == (other.account_id, other.server_id)
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,8 +163,7 @@ class MailCache:
     def __init__(self, engine: Engine, vault: Vault) -> None:
         self._engine: Engine = engine
         self._vault: Vault = vault
-        # When each row was last changed from here, for `reconcile`.
-        self._edited: dict[str, float] = {}
+        self._edits: RecentEdits = RecentEdits()
 
     # --- writes ---------------------------------------------------------------
 
@@ -205,7 +226,8 @@ class MailCache:
         spam: bool,
         implied_events: list[dict[str, object]] | None = None,
     ) -> None:
-        """Stamp one message's triage verdicts (`EMAIL-2`) and implied events (`EMAIL-4`)."""
+        """Stamp one email's triage verdicts (`EMAIL-2`) and implied events (`EMAIL-4`),
+        wherever it is cached."""
 
         def work(session: Session) -> None:
             row = session.get(MailMessage, message_id)
@@ -220,6 +242,9 @@ class MailCache:
             )
             row.triaged_at = utcnow()
             session.add(row)
+            for copy in _copies(session, row):
+                _share_reading([row], copy)
+                session.add(copy)
 
         await in_session(self._engine, work)
 
@@ -236,7 +261,7 @@ class MailCache:
                 if flagged is not None:
                     copy.flagged = flagged
                 session.add(copy)
-                self._edited[copy.id] = time.monotonic()
+                self._edits.note(copy.id)
 
         await in_session(self._engine, work)
 
@@ -254,22 +279,24 @@ class MailCache:
 
         def work(session: Session) -> None:
             for row in session.exec(_in_folder(account_id, folder)).all():
-                if row.uid not in states or self._edited.get(row.id, asked_at) > asked_at:
+                if row.uid not in states or self._edits.since(row.id, asked_at):
                     continue
                 state = states[row.uid]
                 if state is None:
                     _forget(session, row)
                     continue
-                known = MessageState(row.seen, row.flagged, self._open_labels(row.labels_enc))
-                if state != known:
+                if state.server_id is not None and row.server_id is None:
+                    row.server_id = state.server_id
+                    _join_copies(session, row)
+                carried = self._open_labels(row.labels_enc)
+                if (state.seen, state.flagged, state.labels) != (row.seen, row.flagged, carried):
                     row.seen = state.seen
                     row.flagged = state.flagged
                     row.labels_enc = self._seal_labels(state.labels)
                     row.cached_at = utcnow()
-                    session.add(row)
+                session.add(row)
 
         await in_session(self._engine, work)
-        self._edited = {row: at for row, at in self._edited.items() if at > asked_at}
 
     async def change_labels(
         self, message_id: str, *, add: Sequence[MailLabel], remove: Sequence[MailLabel]
@@ -291,7 +318,7 @@ class MailCache:
                 kept = by_name(label for label in carried.values() if label.id not in lost)
                 copy.labels_enc = self._seal_labels(kept)
                 session.add(copy)
-                self._edited[copy.id] = time.monotonic()
+                self._edits.note(copy.id)
 
         await in_session(self._engine, work)
 
@@ -320,18 +347,21 @@ class MailCache:
                 )
                 if followed != carried:
                     row.labels_enc = self._seal_labels(followed)
-                    self._edited[row.id] = time.monotonic()
+                    self._edits.note(row.id)
                 session.add(row)
 
         await in_session(self._engine, work)
 
-    async def forget(self, message_id: str) -> None:
-        """Drop a message with the replies suggested for it. A reply the operator wrote stays."""
+    async def forget(self, message_id: str, *, everywhere: bool = False) -> None:
+        """Drop a message with the replies suggested for it, and with ``everywhere`` its copies
+        under other folders and labels. A reply the operator wrote stays."""
 
         def work(session: Session) -> None:
             row = session.get(MailMessage, message_id)
-            if row is not None:
-                _forget(session, row)
+            if row is None:
+                return
+            for copy in (row, *(_copies(session, row) if everywhere else ())):
+                _forget(session, copy)
 
         await in_session(self._engine, work)
 
@@ -364,21 +394,26 @@ class MailCache:
         include_spam: bool = False,
         active_only: bool = False,
     ) -> list[MessageView]:
-        """Newest-first page of cached messages; ``active_only`` leaves out paused accounts."""
+        """Newest-first page of cached messages; ``active_only`` leaves out paused accounts.
+        Without a ``folder``, an email cached under several is listed once."""
+        where = [col(MailMessage.owner_id) == owner_id]
+        if account_id is not None:
+            where.append(col(MailMessage.account_id) == account_id)
+        if active_only:
+            where.append(_ON_ACTIVE_ACCOUNT)
+        if folder is not None:
+            where.append(col(MailMessage.folder) == folder)
+        if unread_only:
+            where.append(col(MailMessage.seen).is_(False))
+        if not include_spam:
+            where.append(col(MailMessage.spam).is_(False))
+        if folder is None:
+            where = [_one_per_email(*where)]
 
         def work(session: Session) -> list[MailMessage]:
-            query = select(MailMessage).where(MailMessage.owner_id == owner_id)
-            if account_id is not None:
-                query = query.where(MailMessage.account_id == account_id)
-            if active_only:
-                query = query.where(_ON_ACTIVE_ACCOUNT)
-            if folder is not None:
-                query = query.where(MailMessage.folder == folder)
-            if unread_only:
-                query = query.where(col(MailMessage.seen).is_(False))
-            if not include_spam:
-                query = query.where(col(MailMessage.spam).is_(False))
-            query = query.order_by(col(MailMessage.received_at).desc()).limit(limit)
+            # The uid keeps emails received in the same second in one order.
+            newest = (col(MailMessage.received_at).desc(), col(MailMessage.uid).desc())
+            query = select(MailMessage).where(*where).order_by(*newest).limit(limit)
             return list(session.exec(query).all())
 
         return [self._to_view(row) for row in await in_session(self._engine, work)]
@@ -402,16 +437,18 @@ class MailCache:
         return await in_session(self._engine, work)
 
     async def untriaged(self, owner_id: str, *, limit: int = 20) -> list[MessageDetail]:
-        """Messages that have never been triaged (`EMAIL-2`), oldest first so a backlog
-        drains in arrival order. Paused accounts wait until they are resumed."""
+        """Emails that have never been triaged (`EMAIL-2`), each once, oldest first so a
+        backlog drains in arrival order. Paused accounts wait until they are resumed."""
 
         def work(session: Session) -> list[MailMessage]:
             query = (
                 select(MailMessage)
                 .where(
-                    MailMessage.owner_id == owner_id,
-                    col(MailMessage.triaged_at).is_(None),
-                    _ON_ACTIVE_ACCOUNT,
+                    _one_per_email(
+                        col(MailMessage.owner_id) == owner_id,
+                        col(MailMessage.triaged_at).is_(None),
+                        _ON_ACTIVE_ACCOUNT,
+                    )
                 )
                 .order_by(col(MailMessage.received_at))
                 .limit(limit)
@@ -501,6 +538,7 @@ class MailCache:
             thread_id=row.thread_id,
             message_id=row.message_id,
             labels=self._open_labels(row.labels_enc),
+            server_id=row.server_id,
         )
 
     def _to_detail(self, row: MailMessage) -> MessageDetail:

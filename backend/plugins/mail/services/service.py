@@ -78,8 +78,7 @@ _TRANSPORTS: dict[str, Callable[[AccountSpec], MailTransport]] = {
 }
 
 # How long a cached folder listing is served without consulting the provider
-# (`EMAIL-5`/`XC-PERF-4`). Short enough that new mail shows up promptly, long enough that
-# opening the inbox repeatedly costs nothing.
+# (`EMAIL-5`/`XC-PERF-4`).
 CACHE_TTL_S = 60.0
 # How often the background loop pulls each enabled account.
 SYNC_INTERVAL_S = 300.0
@@ -113,13 +112,8 @@ class AccountView:
 
 @dataclass(frozen=True, slots=True)
 class LiveTransport:
-    """A built adapter together with the credentials it was built with.
-
-    One unit, so "cached" and "cached with these credentials" cannot drift apart: an
-    adapter snapshots its secret into an :class:`~plugins.mail.services.models.AccountSpec` at
-    construction and holds a connection authenticated with it, so a cache that remembers
-    only the adapter has no way to notice that the account's token has rotated since.
-    """
+    """A built adapter with the credentials it was built with, which show when the account's
+    have changed since: an adapter keeps the secret it was constructed with."""
 
     transport: MailTransport
     credentials: tuple[str | None, str | None]
@@ -201,12 +195,8 @@ class MailService:
         return [self._to_view(row) for row in await self._rows(owner_id)]
 
     async def has_accounts(self, owner_id: str) -> bool:
-        """Whether any account is in use (not paused) — one id, and nothing opened.
-
-        Asked on every turn to decide whether the mail tools are worth offering, which is
-        a yes/no about existence and must be answerable while the vault is locked. Every
-        other read here builds an ``AccountView``, and a view decrypts the address.
-        """
+        """Whether any account is in use (not paused). Asked on every turn, and has to be
+        answerable while the vault is locked, so nothing is decrypted."""
 
         def work(session: Session) -> bool:
             query = (
@@ -311,10 +301,7 @@ class MailService:
         def work(session: Session) -> MailAccount:
             stored = session.get(MailAccount, row.id)
             if stored is None:
-                # The row was there when `row` loaded it, and an await has passed since:
-                # a concurrent delete makes this None. Guarded like `delete_account`'s own
-                # lookup — otherwise `setattr(None, …)` raises AttributeError inside the
-                # worker thread and the caller sees a 500 where 404 is the truth.
+                # Deleted since `row` was read above.
                 raise NotFoundError(f"mail account {account_id!r} not found")
             for field, value in updates.items():
                 setattr(stored, field, value)
@@ -385,8 +372,12 @@ class MailService:
         reached degrades to the cache rather than erroring (`XC-DEG-3`).
 
         Only ``refresh`` waits for the messages already cached to be checked. Otherwise that
-        is queued, since it can take a request per message."""
-        if account_id is not None and (refresh or self._stale(account_id, folder)):
+        is queued, since it can take a request per message. A paused account's provider is
+        left alone but for a ``refresh``, which the operator asks for."""
+        if account_id is not None and (
+            refresh
+            or (self._stale(account_id, folder) and (await self.row(owner_id, account_id)).enabled)
+        ):
             with suppress(MailError):
                 await self.pull(owner_id, account_id, folder, check=refresh)
                 if not refresh:
@@ -433,12 +424,14 @@ class MailService:
         transport = await self.transport(await self.row(owner_id, row.account_id))
         await transport.move(row.folder, row.uid, destination)
         await self.cache.forget(message_id)
+        # Whether its copies under other labels are still there is the provider's to say.
+        self.expire(row.account_id)
 
     async def delete_message(self, owner_id: str, message_id: str) -> None:
         row = await self.cache.row_for(owner_id, message_id)
         transport = await self.transport(await self.row(owner_id, row.account_id))
         await transport.delete(row.folder, row.uid)
-        await self.cache.forget(message_id)
+        await self.cache.forget(message_id, everywhere=True)
 
     # --- sending ---------------------------------------------------------------
 
@@ -536,7 +529,8 @@ class MailService:
         prior = [
             await self.cache.get(owner_id, view.id)
             for view in context
-            if view.from_address == detail.message.from_address and view.id != message_id
+            if view.from_address == detail.message.from_address
+            and not view.same_email(detail.message)
         ][:3]
         made: list[DraftView] = []
         for _ in range(max(1, count)):
@@ -663,17 +657,11 @@ class MailService:
     async def transport(self, account: MailAccount) -> MailTransport:
         """The adapter for ``account``, rebuilt whenever its credentials have rotated.
 
-        Credentials are resolved *first*, on every call: :meth:`MailSecrets.open_access`
-        is the only place that knows an access token is near expiry and the only place
-        that refreshes one, so short-circuiting on a cache hit is what freezes an account
-        on the token it happened to hold an hour ago. Resolving is a vault decrypt and a
-        JSON parse — cheap enough to pay per operation, and it reaches the provider only
-        on the refresh it exists to perform.
+        Credentials are resolved on every call, before the cache is looked at: only
+        :meth:`MailSecrets.open_access` notices an expiring access token and refreshes it.
         """
-        # Serialized per account: `open_access` refreshes as a side effect, and two
-        # concurrent refreshes of one account both spend the same refresh token. Against a
-        # provider that rotates them (Google does) the loser re-seals a bundle the
-        # provider has already invalidated, and the account needs a manual reconnect.
+        # One at a time per account: two refreshes at once spend the same refresh token, and
+        # with a provider that rotates them the loser stores one that no longer works.
         async with self._transport_locks.holding(account.id):
             # Read again under the lock: the caller's row predates whatever an earlier
             # holder re-sealed. An account not stored yet is used as given.
@@ -685,8 +673,6 @@ class MailService:
             live = self._transports.get(account.id)
             if live is not None and live.credentials == credentials:
                 return live.transport
-            # Rotated token or edited password: the cached adapter's spec is frozen, and
-            # the connection it holds is authenticated with a secret that no longer works.
             await self.drop_transport(account.id)
             spec = AccountSpec(
                 account_id=account.id,

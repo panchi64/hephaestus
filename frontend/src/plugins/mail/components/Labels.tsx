@@ -47,15 +47,15 @@ export function LabelSection(props: LabelSectionProps): JSX.Element {
               Reconnect this account to manage its labels.
             </Text>
           </Show>
-          <For each={found().labels}>
+          <For each={found().labels} keyed={(label) => label.id}>
             {(label) => (
               <div class="relative">
                 <ListRow
-                  label={label.name}
+                  label={label().name}
                   content
                   class="pr-9"
-                  selected={label.id === props.selectedId}
-                  onClick={() => props.onSelect(label)}
+                  selected={label().id === props.selectedId}
+                  onClick={() => props.onSelect(label())}
                 />
                 {/* Beside the row rather than in it, since a button can't hold another. */}
                 <div class="absolute inset-y-0 right-1 flex items-center">
@@ -63,20 +63,20 @@ export function LabelSection(props: LabelSectionProps): JSX.Element {
                     trigger={
                       <span class="p-1 text-dim hover:text-bright">
                         <Icon name="more" size={14} />
-                        <span class="sr-only">{`Actions for ${label.name}`}</span>
+                        <span class="sr-only">{`Actions for ${label().name}`}</span>
                       </span>
                     }
                     items={[
                       {
                         label: "Rename",
                         icon: "edit",
-                        onSelect: () => props.onRename(label),
+                        onSelect: () => props.onRename(label()),
                       },
                       {
                         label: "Delete",
                         icon: "trash",
                         danger: true,
-                        onSelect: () => props.onDelete(label),
+                        onSelect: () => props.onDelete(label()),
                       },
                     ]}
                   />

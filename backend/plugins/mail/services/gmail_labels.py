@@ -7,6 +7,7 @@ from typing import override
 
 from services.shapes import dict_list
 
+from .errors import MailConflictError
 from .models import MailLabel, by_name
 from .rest import RestApi
 from .transport import LabelStore
@@ -34,12 +35,18 @@ class GmailLabels(LabelStore):
 
     @override
     async def rename(self, label: MailLabel, name: str) -> dict[str, MailLabel]:
-        # Gmail nests by name alone, so the ones under this label would be left behind.
-        nested = [other for other in await self.all() if other.name.startswith(f"{label.name}/")]
+        # Gmail nests by name alone, so the ones under this label would be left behind. They go
+        # first: until the label itself is renamed, asking again finishes the rest.
+        labels = await self.all()
+        nested = [other for other in labels if other.name.startswith(f"{label.name}/")]
         renamed = {
             old.id: MailLabel(id=old.id, name=name + old.name[len(label.name) :])
-            for old in (label, *nested)
+            for old in (*nested, label)
         }
+        taken = {other.name.casefold() for other in labels if other.id not in renamed}
+        clash = next((new for new in renamed.values() if new.name.casefold() in taken), None)
+        if clash is not None:
+            raise MailConflictError(f"there is already a label named {clash.name!r}")
         for new in renamed.values():
             _ = await self._api.request("PATCH", f"labels/{new.id}", json={"name": new.name})
         return renamed

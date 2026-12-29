@@ -45,7 +45,9 @@ export function PasswordAccountDialog(props: {
   const [clean, setClean] = createSignal(() =>
     props.account ? formOf(props.account) : blankForm(props.kind),
   );
-  const [form, setForm] = createSignal<AccountForm>(() => clean());
+  /** Undefined until something is typed. `clean` follows the type, and this must not. */
+  const [typed, setTyped] = createSignal<AccountForm>();
+  const form = () => typed() ?? clean();
   const [problems, setProblems] = createSignal<FormProblems>({});
   const [failure, setFailure] = createSignal("");
   const saves = createFormSave();
@@ -61,12 +63,12 @@ export function PasswordAccountDialog(props: {
     );
   };
   const change = (patch: Partial<AccountForm>): void => {
-    setForm((now) => ({ ...now, ...patch }));
+    setTyped((now) => ({ ...(now ?? clean()), ...patch }));
     setProblems({});
   };
   const pickKind = (value: string): void => {
     const kind = value as AccountKind;
-    setForm((now) => withKind(now, kind));
+    setTyped((now) => withKind(now ?? clean(), kind));
     setProblems({});
     props.onKind(kind);
   };
@@ -77,40 +79,40 @@ export function PasswordAccountDialog(props: {
   };
   /** Stores the account, then connects to it. Resolves what refused the connection. */
   const connect = async (
-    typed: AccountForm,
+    sent: AccountForm,
     kind: AccountKind,
     here: () => boolean,
   ): Promise<string> => {
     const before = stored();
-    const input = toInput(typed, kind, before?.config);
+    const input = toInput(sent, kind, before?.config);
     const saved = before
       ? await updateAccount(before.id, input)
       : await createAccount(kind === "jmap" ? "jmap" : "imap", input);
     if (here()) {
       setStored(() => saved);
-      setClean(() => typed);
+      setClean(() => sent);
     }
     return (await testAccount(saved.id)).failure ?? "";
   };
 
   const submit = async (): Promise<void> => {
     const account = stored();
-    const typed = form();
+    const filled = form();
     const { kind } = props;
     if (!nameOnly()) {
-      const found = formProblems(typed, kind, account !== undefined);
+      const found = formProblems(filled, kind, account !== undefined);
       setProblems(found);
       if (Object.keys(found).length > 0) return;
-    } else if (typed.name.trim() === "") return;
+    } else if (filled.name.trim() === "") return;
     const sent = saves.start();
     if (!sent) return;
     setFailure("");
-    const label = typed.name.trim() || typed.address.trim();
+    const label = filled.name.trim() || filled.address.trim();
     try {
       const refused =
         nameOnly() && account
           ? await rename(account)
-          : await connect(typed, kind, sent.here);
+          : await connect(filled, kind, sent.here);
       if (!refused) {
         if (sent.here()) props.onClose();
         toast.success(props.account ? "Account saved" : `"${label}" connected`);

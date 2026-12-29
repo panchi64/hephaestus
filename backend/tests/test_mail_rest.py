@@ -12,7 +12,12 @@ import httpx2
 import pytest
 from pydantic import JsonValue
 
-from plugins.mail.services.errors import MailAuthError
+from plugins.mail.services.errors import (
+    MailAuthError,
+    MailError,
+    MailPermissionError,
+    MailUnavailableError,
+)
 from plugins.mail.services.gmail import GmailTransport
 from plugins.mail.services.graph import GraphTransport
 from plugins.mail.services.models import (
@@ -188,6 +193,30 @@ async def test_gmail_send_posts_a_base64url_rfc5322_message():
 async def test_a_rejected_token_is_an_auth_error():
     with pytest.raises(MailAuthError):
         await GmailTransport(_spec("gmail"), client=_client(_Recorder({}, status=401))).probe()
+
+
+@pytest.mark.parametrize(
+    ("reason", "error"),
+    [
+        ("rateLimitExceeded", MailUnavailableError),
+        ("userRateLimitExceeded", MailUnavailableError),
+        ("insufficientPermissions", MailPermissionError),
+        (None, MailPermissionError),
+    ],
+)
+async def test_gmails_rate_limit_is_not_taken_for_a_refused_sign_in(
+    reason: str | None, error: type[MailError]
+):
+    """Gmail answers both with a 403."""
+
+    def refuse(_request: httpx2.Request) -> httpx2.Response:
+        if reason is None:
+            return httpx2.Response(403, text="<html>Forbidden</html>")
+        return httpx2.Response(403, json={"error": {"code": 403, "errors": [{"reason": reason}]}})
+
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(refuse))
+    with pytest.raises(error):
+        await GmailTransport(_spec("gmail"), client=client).probe()
 
 
 # --- Microsoft Graph -----------------------------------------------------------

@@ -25,6 +25,7 @@ const message: EmailMessage = {
   labels: [],
   spam: false,
   summary: "",
+  messageId: "<m1@example.com>",
 };
 
 describe("compose drafts", () => {
@@ -39,7 +40,7 @@ describe("compose drafts", () => {
 
   test("a reply goes to the sender and prefixes the subject once", () => {
     expect(replyTo(message)).toMatchObject({
-      replyTo: "m1",
+      replyTo: { messageId: "<m1@example.com>" },
       to: "ada@example.com",
       subject: "Re: Invoice",
     });

@@ -16,11 +16,17 @@ import {
 import { createFormSave } from "~/lib/createFormSave";
 import { createSettled } from "~/lib/settled";
 import type { PagePath } from "~/routes";
-import { ACCOUNT_KINDS, SERVICE_LABEL, type AccountKind } from "../accountForm";
+import {
+  ACCOUNT_KINDS,
+  accountService,
+  SERVICE_LABEL,
+  type AccountKind,
+} from "../accountForm";
 import {
   refreshOAuthClients,
   saveOAuthClient,
   startSignIn,
+  useEmailAccounts,
   useOAuthClients,
 } from "../data";
 import type { EmailAccount, SignInService } from "../model";
@@ -40,6 +46,7 @@ export function SignInDialog(props: {
 }): JSX.Element {
   const clients = useOAuthClients();
   const settled = createSettled(clients);
+  const accounts = createSettled(useEmailAccounts());
   const [name, setName] = createSignal("");
   /** What was typed over the saved client ID; undefined until something is. */
   const [typedId, setTypedId] = createSignal<string>();
@@ -57,6 +64,15 @@ export function SignInDialog(props: {
   };
   const settingUp = () => changing() || !ready();
   const clientId = () => typedId() ?? client()?.clientId ?? "";
+  /** Other accounts signed in through the client that is about to be replaced. */
+  const cutOff = () => {
+    const saved = client()?.clientId ?? "";
+    if (!saved || clientId().trim() === saved) return [];
+    return (accounts.value() ?? []).filter(
+      (each) =>
+        accountService(each) === props.service && each.id !== props.account?.id,
+    );
+  };
   const dirty = () =>
     name() !== "" || typedId() !== undefined || secret() !== "";
   const canContinue = () =>
@@ -187,6 +203,13 @@ export function SignInDialog(props: {
                       onClientId={setTypedId}
                       onClientSecret={setSecret}
                     />
+                    <Show when={cutOff().length > 0}>
+                      <Text variant="caption" tone="warn" as="p">
+                        {`Continuing replaces the client these accounts use, and each will need Reconnect: ${cutOff()
+                          .map((each) => each.name)
+                          .join(", ")}.`}
+                      </Text>
+                    </Show>
                   </Show>
                 )}
               </Show>
