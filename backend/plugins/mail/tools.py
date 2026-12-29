@@ -196,7 +196,7 @@ def mail_toolset() -> FunctionToolset[RunDeps]:
         ]
         try:
             if account_id is not None:
-                await service.require_active(ctx.deps.owner_id, account_id)
+                await service.accounts.require_active(ctx.deps.owner_id, account_id)
             messages = await service.list_messages(
                 ctx.deps.owner_id,
                 account_id=account_id,
@@ -295,7 +295,7 @@ def mail_toolset() -> FunctionToolset[RunDeps]:
             if in_reply_to is not None:
                 await service.require_active_message(owner_id, in_reply_to)
             elif account_id is not None:
-                await service.require_active(owner_id, account_id)
+                await service.accounts.require_active(owner_id, account_id)
             if not draft and not ctx.tool_call_approved:
                 raise ApprovalRequired()
             if draft:

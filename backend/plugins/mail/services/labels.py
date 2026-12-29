@@ -16,6 +16,7 @@ from .errors import MailConflictError, MailError, MailReconnectError, MailUnsupp
 from .models import MailLabel
 from .service import MailService
 from .transport import LabelStore
+from .unfinished_renames import UnfinishedRenames
 
 #: Gmail's limit, the tightest of the services that state one.
 _NAME_MAX = 225
@@ -32,13 +33,11 @@ class LabelList:
 
 
 class MailLabels:
-    def __init__(self, mail: MailService) -> None:
+    def __init__(self, mail: MailService, unfinished: UnfinishedRenames) -> None:
         self._mail: MailService = mail
+        self._unfinished: UnfinishedRenames = unfinished
         # One change at a time per account: a name is checked against the list, then used.
         self._locks: KeyedLocks[str] = KeyedLocks()
-        # Renames that stopped partway, as (account, label id, new name). Where a service has
-        # to make a new label for one, that name is taken by the time it is tried again.
-        self._unfinished: set[tuple[str, str, str]] = set()
 
     async def all(self, owner_id: str, account_id: str) -> LabelList:
         try:
@@ -54,7 +53,10 @@ class MailLabels:
         async with self._locks.holding(account_id):
             store = await self._store(owner_id, account_id)
             await self._require_free(owner_id, account_id, name, await store.all())
-            return await store.create(name)
+            made = await store.create(name)
+            # The name is this label's now, so a rename to it would no longer be resuming.
+            await self._unfinished.drop(account_id, name=name)
+            return made
 
     async def rename(
         self, owner_id: str, account_id: str, label_id: str, name: str
@@ -70,15 +72,18 @@ class MailLabels:
                 return {label.id: label}
             if name.startswith(f"{label.name}/"):
                 raise MailError("a label can't be nested under itself")
-            attempt = (account_id, label.id, name)
-            if attempt not in self._unfinished:
+            if not await self._unfinished.has(account_id, label.id, name):
                 others = [other for other in labels if other.id != label.id]
                 await self._require_free(owner_id, account_id, name, others)
-            self._unfinished.add(attempt)
-            renamed = await store.rename(label, name)
-            self._unfinished.discard(attempt)
+                await self._unfinished.add(account_id, label.id, name)
+            try:
+                renamed = await store.rename(label, name)
+            except MailConflictError:
+                await self._unfinished.drop(account_id, label_id=label.id, name=name)
+                raise
+            await self._unfinished.drop(account_id, label_id=label.id)
             await self._mail.cache.relabel(account_id, dict(renamed))
-            self._mail.expire(account_id)
+            self._mail.sync.expire(account_id)
             return renamed
 
     async def delete(self, owner_id: str, account_id: str, label_id: str) -> None:
@@ -86,6 +91,7 @@ class MailLabels:
             store = await self._store(owner_id, account_id)
             label = _find(label_id, await store.all())
             await store.delete(label)
+            await self._unfinished.drop(account_id, label_id=label.id)
             await self._mail.cache.relabel(account_id, {label.id: None})
 
     async def change(
@@ -106,10 +112,10 @@ class MailLabels:
             await store.apply(message.folder, message.uid, add=added, remove=removed)
             await self._mail.cache.change_labels(message_id, add=added, remove=removed)
             # The label's own listing gains or loses the message.
-            self._mail.expire(message.account_id)
+            self._mail.sync.expire(message.account_id)
 
     async def _store(self, owner_id: str, account_id: str) -> LabelStore:
-        transport = await self._mail.transport(await self._mail.row(owner_id, account_id))
+        transport = await self._mail.transport(owner_id, account_id)
         store = transport.labels()
         if store is None:
             raise MailUnsupportedError("this account's mail service has no labels")

@@ -1,4 +1,4 @@
-"""``MailService``'s per-account transport cache, and its one hard rule: a cached adapter
+"""``Connections``, the per-account transport cache, and its one hard rule: a cached adapter
 must never outlive the credentials it was built with.
 
 An adapter snapshots its secret into an ``AccountSpec`` at construction and holds an
@@ -20,7 +20,7 @@ from sqlmodel import Session
 from core.db import in_session, init_db, make_engine
 from core.vault import Vault
 from plugins.mail.models import AUTH_OAUTH, PROVIDER_GMAIL, MailAccount
-from plugins.mail.services import service as mail_service
+from plugins.mail.services import connections
 from plugins.mail.services.models import AccountSpec
 from plugins.mail.services.oauth import OAuthProvider, TokenBundle
 from plugins.mail.services.service import MailService
@@ -72,7 +72,7 @@ type _Wired = tuple[MailService, Engine, Vault]
 async def wired(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Wired:
     """A service whose Gmail provider builds recorders instead of real adapters."""
     _SpecRecorder.instances = []
-    monkeypatch.setattr(mail_service, "_TRANSPORTS", {PROVIDER_GMAIL: _SpecRecorder})
+    monkeypatch.setattr(connections, "_TRANSPORTS", {PROVIDER_GMAIL: _SpecRecorder})
     engine = make_engine("sqlite:///:memory:")
     init_db(engine)
     vault = Vault(tmp_path / "keyfile.json")
@@ -113,8 +113,8 @@ async def test_a_live_token_reuses_the_cached_transport(
         raise AssertionError("a live token must not trigger a refresh")
 
     monkeypatch.setattr("plugins.mail.services.oauth.refresh_tokens", _never)
-    first = await service.transport(account)
-    assert await service.transport(account) is first
+    first = await service.connections.open(account)
+    assert await service.connections.open(account) is first
     assert len(_SpecRecorder.instances) == 1
 
 
@@ -137,8 +137,8 @@ async def test_every_call_resolves_credentials_before_consulting_the_cache(
         return await original(row)
 
     monkeypatch.setattr(service.secrets, "open_access", counting)
-    first = await service.transport(account)
-    second = await service.transport(account)
+    first = await service.connections.open(account)
+    second = await service.connections.open(account)
 
     assert second is first  # still one connection...
     assert opened == 2  # ...but the credentials behind it were re-checked
@@ -162,7 +162,7 @@ async def test_a_rotated_token_rebuilds_the_transport(
         return TokenBundle(access_token="fresh", refresh_token="rt-2", expires_at=LIVE)
 
     monkeypatch.setattr("plugins.mail.services.oauth.refresh_tokens", _refresh)
-    stale = await service.transport(account)
+    stale = await service.connections.open(account)
     assert _access_token(stale) == "fresh"  # the very first build already refreshed
 
     # Age the freshly-sealed bundle so the next call has to refresh again.
@@ -182,7 +182,7 @@ async def test_a_rotated_token_rebuilds_the_transport(
         return TokenBundle(access_token="fresher", refresh_token="rt-3", expires_at=LIVE)
 
     monkeypatch.setattr("plugins.mail.services.oauth.refresh_tokens", _refresh_again)
-    rebuilt = await service.transport(account)
+    rebuilt = await service.connections.open(account)
 
     assert rebuilt is not stale
     assert _access_token(rebuilt) == "fresher"
@@ -199,16 +199,16 @@ async def test_an_installed_transport_is_cached_on_the_same_terms_as_a_built_one
     fake = _SpecRecorder(spec=None)
     await install_transport(service, "operator", account.id, fake)
 
-    assert await service.transport(account) is fake
-    assert service.transports[account.id].credentials == (None, "live")
+    assert await service.connections.open(account) is fake
+    assert service.connections.live[account.id].credentials == (None, "live")
 
 
 async def test_dropping_a_transport_forgets_its_credentials(wired: _Wired):
     service, engine, vault = wired
     account = await _oauth_account(service, engine, vault, LIVE_BUNDLE)
-    first = await service.transport(account)
-    await service.drop_transport(account.id)
+    first = await service.connections.open(account)
+    await service.connections.drop(account.id)
 
     assert _recorder(first).closed is True
-    assert account.id not in service.transports
-    assert await service.transport(account) is not first
+    assert account.id not in service.connections.live
+    assert await service.connections.open(account) is not first

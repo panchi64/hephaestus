@@ -14,10 +14,17 @@ import httpx2
 import pytest
 
 from devkit.seed.mail import mailbox
-from plugins.mail.services import MailError, MailReconnectError, MailService
+from plugins.mail.services import (
+    MailConflictError,
+    MailError,
+    MailReconnectError,
+    MailService,
+)
 from plugins.mail.services.fixture import MAILBOX_KEY, FixtureTransport
+from plugins.mail.services.labels import MailLabels
 from plugins.mail.services.models import AccountSpec, MailLabel
 from plugins.mail.services.transport import LabelStore
+from plugins.mail.services.unfinished_renames import UnfinishedRenames
 from routes.deps import app_state
 
 from ._helpers import client_app
@@ -196,6 +203,56 @@ async def test_a_refused_change_changes_nothing_here(tmp_path: Path):
         assert "the service refused" in refused.text
         opened = json_body(await box.client.get(f"/mail/messages/{message}"))
         assert opened["labels"] == []
+
+
+class _NewLabelForARename(_Store):
+    """Renames as Outlook does, by making a new label. Its first try stops after that."""
+
+    def __init__(self) -> None:
+        self.names: list[str] = ["Taxes"]
+        self.stops: bool = True
+
+    @override
+    async def all(self) -> list[MailLabel]:
+        return [MailLabel(name, name) for name in self.names]
+
+    @override
+    async def rename(self, label: MailLabel, name: str) -> dict[str, MailLabel]:
+        if name not in self.names:
+            self.names.append(name)
+        if self.stops:
+            self.stops = False
+            raise MailError("the connection was lost")
+        self.names.remove(label.name)
+        return {label.id: MailLabel(name, name)}
+
+
+async def test_a_rename_that_stopped_partway_is_finished_after_a_restart():
+    store = _NewLabelForARename()
+    async with client_app() as (client, app):
+        _ = await client.get("/mail/accounts")
+        mail = app_state(app).services.get(MailService)
+        account = await mail.create_account("operator", name="P", address="a@b.c", password="x")
+        transport = FakeTransport()
+        transport.label_store = store
+        await install_transport(mail, "operator", account.id, transport)
+        state = app_state(app)
+
+        def labels() -> MailLabels:
+            """As a restart leaves it: made anew over the same database."""
+            return MailLabels(mail, UnfinishedRenames(state.db_engine, state.vault))
+
+        with pytest.raises(MailError, match="connection was lost"):
+            _ = await labels().rename("operator", account.id, "Taxes", "Tax")
+        assert store.names == ["Taxes", "Tax"]
+        # Another label still can't take a name that is in use.
+        store.names.append("Old")
+        with pytest.raises(MailConflictError):
+            _ = await labels().rename("operator", account.id, "Old", "Tax")
+
+        renamed = await labels().rename("operator", account.id, "Taxes", "Tax")
+        assert renamed == {"Taxes": MailLabel("Tax", "Tax")}
+        assert store.names == ["Tax", "Old"]
 
 
 async def test_an_account_without_labels_says_so(tmp_path: Path):

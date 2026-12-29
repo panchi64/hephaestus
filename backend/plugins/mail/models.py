@@ -79,6 +79,9 @@ class MailAccount(Table, table=True):
     last_status: str | None = None  # "ok" | "error" | "untested"
     last_error_detail: str | None = None
     last_synced_at: datetime | None = None
+    # Label renames that stopped partway (JSON list of `[label id, new name]`), so that trying
+    # again finishes them.
+    unfinished_renames_enc: str | None = None
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 

@@ -30,7 +30,7 @@ from core.exceptions import DegradedCapabilityError, NotFoundError
 from core.untrusted import wrap_untrusted
 from services.reasoning import background_settings
 
-from .cache import MessageDetail
+from .message_rows import MessageDetail
 from .ports import BackgroundModelSource, Notifier
 
 logger = logging.getLogger(__name__)

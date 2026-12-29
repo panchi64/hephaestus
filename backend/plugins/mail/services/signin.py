@@ -19,12 +19,13 @@ from services.credential_store import CredentialStore, known_services
 from services.settings_store import SettingsStore
 
 from ..models import AUTH_OAUTH, PROVIDER_GMAIL, PROVIDER_GRAPH
+from .accounts import AccountView
 from .errors import MailAuthError, MailConflictError, MailError
 from .gmail import GmailTransport
 from .graph import GraphTransport
 from .models import AccountSpec
 from .oauth import PROVIDERS, OAuthProvider, TokenBundle, authorization_url, exchange_code
-from .service import AccountView, MailService
+from .service import MailService
 
 #: How long the operator has to get through the consent page.
 SIGN_IN_TTL_S = 600.0

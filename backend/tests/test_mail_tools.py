@@ -22,8 +22,9 @@ from agent import build_chat_orchestrator
 from core.container import ServiceContainer
 from core.db import init_db, make_engine
 from core.vault import Vault
+from plugins.mail.services.accounts import AccountView
 from plugins.mail.services.models import MailAddress, MailBody
-from plugins.mail.services.service import AccountView, MailService
+from plugins.mail.services.service import MailService
 from plugins.mail.tools import mail_toolset
 from runs import Run, RunRegistry, RunStatus
 from runs.stream import RunStream
@@ -131,7 +132,7 @@ async def test_a_paused_account_is_out_of_the_agents_reach(wired: _Wired):
     service, account, transport = wired
     [view] = await service.list_messages("operator", account_id=account.id)
     _ = await service.update_account("operator", account.id, enabled=False)
-    assert not await service.has_accounts("operator")
+    assert not await service.accounts.any_active("operator")
 
     listing = await _call(mail_toolset(), "list", _deps(service))
     assert (listing["accounts"], listing["messages"]) == ([], [])

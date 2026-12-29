@@ -122,10 +122,21 @@ def test_a_start_keeps_a_written_draft_whose_message_is_gone(tmp_path: Path, sch
     engine = make_engine(f"sqlite:///{tmp_path / 'app.db'}")
     init_db_at(engine, schema)
     with Session(engine) as session:
-        session.add(MailAccount(id="account", owner_id="operator", name="x", address_enc="x"))
-        session.flush()
+        # Accounts and messages name their columns, since the older schema lacks the newest ones.
+        account = insert(MailAccount).values(
+            id="account",
+            owner_id="operator",
+            name="x",
+            address_enc="x",
+            provider="imap",
+            auth_kind="password",
+            config={},
+            enabled=True,
+            created_at=_AT,
+            updated_at=_AT,
+        )
+        _ = session.connection().execute(account)
         for draft in ("manual", "suggested"):
-            # Names its columns, since the older schema lacks the newest ones.
             message = insert(MailMessage).values(
                 id=f"to-{draft}",
                 owner_id="operator",

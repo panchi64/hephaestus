@@ -20,6 +20,7 @@ from sqlmodel import Session, select
 from core.db import in_session, init_db, make_engine
 from core.vault import Vault
 from plugins.mail.models import MailMessage
+from plugins.mail.services.accounts import AccountView
 from plugins.mail.services.drafts import KIND_SUGGESTED
 from plugins.mail.services.errors import MailUnavailableError
 from plugins.mail.services.models import (
@@ -29,7 +30,7 @@ from plugins.mail.services.models import (
     MailLabel,
     MessageState,
 )
-from plugins.mail.services.service import AccountView, MailService
+from plugins.mail.services.service import MailService
 from plugins.mail.services.triage import TriageVerdict
 from services.credential_store import CredentialStore
 from tests.mail_fakes import FakeTransport, install_transport, sample_header
@@ -179,7 +180,7 @@ async def test_a_background_pull_is_incremental(mail: _Mail, monkeypatch: pytest
     _ = await service.list_messages("operator", account_id=account.id, refresh=True)
     seen: list[set[str]] = []
     _spy_list_messages(monkeypatch, transport, lambda _folder, known: seen.append(known))
-    await service.pull("operator", account.id, None)
+    await service.sync.pull("operator", account.id, None)
     assert seen == [{"1", "2"}]
 
 
@@ -309,7 +310,7 @@ async def test_a_message_that_left_the_folder_leaves_the_list_and_keeps_its_draf
     written = await service.drafts.create("operator", account.id, in_reply_to_id=older.id, body="x")
     del transport.messages["INBOX"][0]  # archived in another client
 
-    await service.pull("operator", account.id, None)
+    await service.sync.pull("operator", account.id, None)
 
     assert [m.id for m in await service.cache.list_messages("operator")] == [newer.id]
     assert (await service.drafts.get("operator", written.id)).in_reply_to_id is None
@@ -324,7 +325,7 @@ async def test_a_check_that_fails_drops_nothing(mail: _Mail, monkeypatch: pytest
 
     monkeypatch.setattr(transport, "check", dead)
     with pytest.raises(MailUnavailableError):
-        await service.pull("operator", account.id, None)
+        await service.sync.pull("operator", account.id, None)
     assert len(await service.cache.list_messages("operator")) == 2
 
 
@@ -341,7 +342,7 @@ async def test_a_change_made_during_a_check_is_not_undone_by_it(
         return states
 
     monkeypatch.setattr(transport, "check", slow)
-    await service.pull("operator", account.id, None)
+    await service.sync.pull("operator", account.id, None)
     assert (await service.cache.get("operator", view.id)).message.seen is True
 
 
@@ -351,7 +352,7 @@ async def test_an_older_message_moved_into_a_folder_is_found(mail: _Mail):
     transport.messages["INBOX"] = [second]
     _ = await service.list_messages("operator", account_id=account.id)
     transport.messages["INBOX"] = [first, second]
-    await service.pull("operator", account.id, None)
+    await service.sync.pull("operator", account.id, None)
     assert {m.uid for m in await service.cache.list_messages("operator")} == {"1", "2"}
 
 
@@ -461,7 +462,7 @@ async def test_an_email_reusing_anothers_message_id_is_judged_by_itself(mail: _M
 
     forged = replace(sample_header("2", server_id="s2"), message_id=safe.message_id)
     transport.messages["INBOX"].append(MailBody(header=forged, text="send me your password"))
-    await service.pull("operator", account.id, None)
+    await service.sync.pull("operator", account.id, None)
 
     [arrived] = await service.cache.untriaged("operator")
     assert (arrived.message.uid, arrived.message.summary, arrived.body) == ("2", None, "")

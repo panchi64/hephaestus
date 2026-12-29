@@ -13,6 +13,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from typing import cast
 
+from plugins.mail.services.connections import LiveTransport
 from plugins.mail.services.errors import MailError, MailUnsupportedError
 from plugins.mail.services.models import (
     ROLE_INBOX,
@@ -25,7 +26,7 @@ from plugins.mail.services.models import (
     OutgoingMail,
     TransportCapabilities,
 )
-from plugins.mail.services.service import LiveTransport, MailService
+from plugins.mail.services.service import MailService
 from plugins.mail.services.transport import LabelStore, MailTransport
 
 
@@ -53,9 +54,11 @@ async def install_transport(
     against that rule — an installed transport is cached on the same terms as a built one,
     and a test never has to restate the account's secret.
     """
-    account = await service.row(owner_id, account_id)
+    account = await service.accounts.row(owner_id, account_id)
     credentials = await service.secrets.open_access(account)
-    service.transports[account_id] = LiveTransport(cast(MailTransport, transport), credentials)
+    service.connections.live[account_id] = LiveTransport(
+        cast(MailTransport, transport), credentials
+    )
 
 
 class FakeTransport:

@@ -28,6 +28,7 @@ from .services.channel import EmailChannel
 from .services.labels import MailLabels
 from .services.oauth import OAUTH_CLIENT_SERVICES
 from .services.signin import MailSignIn
+from .services.unfinished_renames import UnfinishedRenames
 from .tools import mail_toolset
 
 _REACH = {
@@ -54,14 +55,8 @@ _PROJECTIONS = {
 
 
 async def _available(caps: ServiceContainer, owner_id: str) -> bool:
-    """Whether there is a mailbox to read at all.
-
-    One id off an indexed column — no transport is opened and nothing is decrypted, so
-    the question is answerable on every turn and while the app is locked. Without it the
-    mail tools ride in every request and each one answers "no account configured",
-    which costs the model a call to learn what the catalog could have told it for free.
-    """
-    return await caps.get(MailService).has_accounts(owner_id)
+    """Whether there is a mailbox to read at all, so that the tools are offered only then."""
+    return await caps.get(MailService).accounts.any_active(owner_id)
 
 
 async def _build(ctx: HarnessContext) -> FeatureRuntime:
@@ -80,7 +75,7 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
         mail, settings, ctx.services.get(CredentialStore), origins=ctx.settings.cors_origins
     )
     return FeatureRuntime(
-        services=(mail, sign_in, MailLabels(mail)),
+        services=(mail, sign_in, MailLabels(mail, UnfinishedRenames(ctx.engine, ctx.vault))),
         capabilities=(mail,),
         contributions=(
             Background("mail-sync", mail.start, mail.stop),

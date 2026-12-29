@@ -417,7 +417,7 @@ async def reply_suggestions(
     reopening a message doesn't re-spend model calls; a workspace with no utility model
     bound simply gets none (degraded, not an error)."""
     try:
-        drafts = await deps.service(request, MailService).suggest_replies(
+        drafts = await deps.service(request, MailService).replies.suggest(
             OPERATOR_ID, message_id, count=max(1, min(count, 5))
         )
     except NotFoundError:
@@ -492,7 +492,7 @@ async def learn_style(account_id: str, request: Request) -> StyleProfileOut | No
     alone — their own description outranks ours."""
     service = deps.service(request, MailService)
     try:
-        _ = await service.learn_style(OPERATOR_ID, account_id)
+        _ = await service.replies.learn_style(OPERATOR_ID, account_id)
     except NotFoundError:
         raise gone("mail account") from None
     except MailError as exc:

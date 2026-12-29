@@ -8,7 +8,7 @@ network.
 
 from __future__ import annotations
 
-from .cache import MessageDetail, MessageView
+from .accounts import AccountView
 from .drafts import DraftView, StyleProfileView
 from .errors import (
     MailAuthError,
@@ -18,6 +18,7 @@ from .errors import (
     MailUnavailableError,
     MailUnsupportedError,
 )
+from .message_rows import MessageDetail, MessageView
 from .models import (
     AccountSpec,
     MailAddress,
@@ -27,7 +28,7 @@ from .models import (
     OutgoingMail,
     TransportCapabilities,
 )
-from .service import AccountView, MailService
+from .service import MailService
 from .transport import MailTransport, WatchableTransport
 
 __all__ = [

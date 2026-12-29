@@ -11,10 +11,9 @@ import pytest
 from fastapi import FastAPI
 from pydantic import JsonValue
 
-from plugins.mail.services import MailService
+from plugins.mail.services import AccountView, MailService
 from plugins.mail.services.errors import MailAuthError
 from plugins.mail.services.models import MailBody, MailFolder, MailLabel
-from plugins.mail.services.service import AccountView
 from routes.deps import app_state
 
 from ._helpers import client_app
@@ -144,13 +143,13 @@ async def test_a_failed_sync_marks_the_account_until_one_works():
         await install_transport(mail, "operator", account.id, transport)
 
         with pytest.raises(MailAuthError):
-            await mail.pull("operator", account.id, None)
+            await mail.sync.pull("operator", account.id, None)
         [failing] = json_list(await client.get("/mail/accounts"))
         assert obj(failing)["status"] == "error"
         assert "expired" in s(obj(failing)["errorDetail"])
 
         transport.expired = False
-        await mail.pull("operator", account.id, None)
+        await mail.sync.pull("operator", account.id, None)
         [working] = json_list(await client.get("/mail/accounts"))
         assert (obj(working)["status"], obj(working)["errorDetail"]) == ("ok", None)
 
