@@ -1,10 +1,12 @@
 import { createSignal, onSettled, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Button, Panel, toast, errorText, type HeaderReadout } from "~/ui";
+import { createInFlight } from "~/lib/inFlight";
 import { createSettled } from "~/lib/settled";
 import type { ComposeStart } from "../compose";
 import {
   markMessage,
+  syncFolder,
   useEmailFolders,
   useEmailMessages,
   useEmailSpam,
@@ -29,6 +31,8 @@ export function Mailbox(props: MailboxProps): JSX.Element {
   const [pickedFolderId, setPickedFolderId] = createSignal("");
   const [spamView, setSpamView] = createSignal(false);
   const [messageId, setMessageId] = createSignal<string | null>(null);
+  /** The folders being read again. */
+  const syncing = createInFlight();
 
   const folders = useEmailFolders(() => props.accountId);
   const settledFolders = createSettled(folders);
@@ -64,6 +68,16 @@ export function Mailbox(props: MailboxProps): JSX.Element {
         toast.error(`Couldn't mark the message as read: ${errorText(err)}`),
       );
     }
+  }
+
+  function refresh(): void {
+    const { accountId } = props;
+    const folder = folderId();
+    syncing
+      .run(folder, () => syncFolder(accountId, folder))
+      .catch((err: unknown) =>
+        toast.error(`Couldn't refresh the messages: ${errorText(err)}`),
+      );
   }
 
   const folderList: FolderListProps = {
@@ -128,6 +142,15 @@ export function Mailbox(props: MailboxProps): JSX.Element {
                   Inbox
                 </Button>
               </Show>
+              <Button
+                variant="ghost"
+                size="sm"
+                leading="refresh"
+                aria-label="Refresh messages"
+                title="Refresh messages"
+                pending={syncing.has(folderId())}
+                onClick={refresh}
+              />
               <div class={foldersCollapsed() ? undefined : "lg:hidden"}>
                 <FolderMenu {...folderList} iconOnly={spamView()} />
               </div>

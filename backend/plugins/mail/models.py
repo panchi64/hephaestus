@@ -16,8 +16,8 @@ Four tables, one per durable shape the mail capability needs:
   which the operator can view and edit.
 
 **What is sealed vs clear.** Everything that is operator content — addresses, subjects,
-bodies, snippets, AI summaries — is application-layer encrypted. What stays in the clear is
-structural: the provider kind, host/port transport config (never a secret), the opaque
+bodies, snippets, label names, AI summaries — is application-layer encrypted. What stays in
+the clear is structural: the provider kind, host/port transport config (never a secret), the opaque
 provider-side message uid, timestamps, and the triage *verdicts* (urgency, spam, category
 tags) so the inbox can be filtered and ordered in the DB without decrypting every row.
 """
@@ -115,6 +115,7 @@ class MailMessage(Table, table=True):
     cc_enc: str | None = None  # JSON list of addresses
     subject_enc: str | None = None
     snippet_enc: str | None = None
+    labels_enc: str | None = None  # JSON list of the operator's own label names
     # The full plain-text body, then the `EMAIL-4` split of it: the sender's own new
     # prose, the quoted history below it, and the trailing signature block.
     body_enc: str | None = None

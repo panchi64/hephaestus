@@ -261,15 +261,40 @@ async def test_a_verdict_marks_the_message_triaged(mail: _Mail):
     service, account, _transport, _engine, _vault = mail
     [view] = (await service.list_messages("operator", account_id=account.id))[:1]
     assert view.id in {d.message.id for d in await service.cache.untriaged("operator")}
-    verdict = TriageVerdict(summary="s", category="work", urgency="normal", spam=False)
-    await service.cache.apply_triage(
-        view.id,
-        summary=verdict.summary,
-        urgency=verdict.urgency,
-        tags=[verdict.category],
-        spam=verdict.spam,
-    )
+    await service.cache.apply_triage(view.id, summary="s", urgency="normal", tags=[], spam=False)
     assert view.id not in {d.message.id for d in await service.cache.untriaged("operator")}
+
+
+@pytest.mark.parametrize(
+    ("answered", "kept"),
+    [
+        (["work", "contract"], ["work", "contract"]),
+        (["work", "work", "other"], ["work"]),
+        (["invoice", "work", "finance", "travel"], ["invoice", "work", "finance"]),
+        ([], ["other"]),
+    ],
+)
+def test_a_verdict_keeps_up_to_three_categories_that_say_something(
+    answered: list[str], kept: list[str]
+):
+    assert TriageVerdict.model_validate({"categories": answered}).categories == kept
+
+
+async def test_labels_are_sealed_and_follow_the_mailbox_on_a_refresh(mail: _Mail):
+    service, account, transport, engine, _vault = mail
+
+    async def labels_after(labels: tuple[str, ...]) -> tuple[str, ...]:
+        header = replace(sample_header("1"), labels=labels)
+        transport.messages["INBOX"] = [MailBody(header=header, text="hello")]
+        [view] = await service.list_messages("operator", account_id=account.id, refresh=True)
+        return view.labels
+
+    assert await labels_after(("Clients/Acme", "Taxes")) == ("Clients/Acme", "Taxes")
+    [row] = await in_session(engine, lambda session: session.exec(select(MailMessage)).all())
+    assert row.labels_enc is not None
+    assert "Acme" not in row.labels_enc
+    assert await labels_after(("Taxes",)) == ("Taxes",)
+    assert await labels_after(()) == ()
 
 
 async def test_reply_threads_and_prefixes_the_subject(mail: _Mail):

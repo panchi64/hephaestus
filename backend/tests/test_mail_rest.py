@@ -79,14 +79,15 @@ GMAIL_ROUTES: dict[str, JsonValue] = {
             {"id": "INBOX", "name": "INBOX", "messagesTotal": 4, "messagesUnread": 2},
             {"id": "SENT", "name": "SENT"},
             {"id": "SPAM", "name": "SPAM"},
-            {"id": "Label_7", "name": "Receipts"},
+            {"id": "Label_7", "name": "Receipts", "type": "user"},
+            {"id": "Label_8", "name": "Clients/Acme", "type": "user"},
         ]
     },
     "/messages": {"messages": [{"id": "m2"}, {"id": "m1"}]},
     "/messages/m1": {
         "id": "m1",
         "threadId": "t1",
-        "labelIds": ["INBOX", "UNREAD", "STARRED"],
+        "labelIds": ["INBOX", "UNREAD", "STARRED", "Label_7", "Label_8"],
         "internalDate": "1786000000000",
         "sizeEstimate": 812,
         "snippet": "The engine weaves",
@@ -133,6 +134,19 @@ async def test_gmail_listing_stops_at_the_last_seen_message():
         _spec("gmail"), client=_client(_Recorder(GMAIL_ROUTES))
     ).list_messages("INBOX", since_uid="m1")
     assert [h.uid for h in headers] == ["m2"]
+
+
+@pytest.mark.parametrize(
+    ("folder", "labels"),
+    [("INBOX", ("Clients/Acme", "Receipts")), ("Label_7", ("Clients/Acme",))],
+)
+async def test_gmail_listing_names_the_operators_own_labels(folder: str, labels: tuple[str, ...]):
+    """Gmail's own (INBOX, UNREAD) are left out, and so is the listed folder's."""
+    unlabelled, labelled = await GmailTransport(
+        _spec("gmail"), client=_client(_Recorder(GMAIL_ROUTES))
+    ).list_messages(folder)
+    assert unlabelled.labels == ()
+    assert labelled.labels == labels
 
 
 async def test_gmail_marks_read_by_removing_the_unread_label():

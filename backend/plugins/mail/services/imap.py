@@ -29,6 +29,7 @@ import aioimaplib
 import aiosmtplib
 
 from .errors import MailAuthError, MailError, MailUnavailableError
+from .gmail_imap import GMAIL_CAPABILITY, LABELS_ITEM, decode_name, own_labels
 from .models import (
     ROLE_ARCHIVE,
     ROLE_DRAFTS,
@@ -364,17 +365,22 @@ class ImapTransport(MailTransport, WatchableTransport):
         """One listing entry. ``BODY.PEEK[]`` (rather than a HEADER-only fetch) is used
         so the snippet is real body text; IMAP has no snippet of its own, and a second
         round trip per message to build one would cost more than the fetch."""
-        status, lines = await self._command(
-            client.uid("fetch", uid, "(FLAGS RFC822.SIZE BODY.PEEK[])")
-        )
+        items = ["FLAGS", "RFC822.SIZE", "BODY.PEEK[]"]
+        labelled = client.has_capability(GMAIL_CAPABILITY)
+        if labelled:
+            items.insert(0, LABELS_ITEM)
+        status, lines = await self._command(client.uid("fetch", uid, f"({' '.join(items)})"))
         raw = first_literal(lines)
         if status != "OK" or raw is None:
             raise MailError(f"message {uid} could not be read")
         flags = _flags_of(lines)
+        labels = own_labels(lines, raw) if labelled else ()
+        folder = decode_name(self._selected or "")
         return replace(
             parse_message(raw, uid=uid).header,
             seen="\\seen" in flags,
             flagged="\\flagged" in flags,
+            labels=tuple(label for label in labels if label != folder),
         )
 
 
@@ -408,11 +414,13 @@ def first_literal(lines: list[object]) -> bytes | None:
     """The first literal in a FETCH response — the raw RFC 5322 message.
 
     aioimaplib returns a flat list mixing the untagged response line, the literal
-    payload(s), and the closing paren. The message is the longest ``bytearray``/``bytes``
-    chunk; picking by length rather than position is what keeps this robust across the
+    payload(s) as ``bytearray``, and the closing paren. The message is the longest literal;
+    picking by length rather than position is what keeps this robust across the
     server-to-server variation in how many chunks a FETCH is split into.
     """
-    literals = [line for line in lines if isinstance(line, bytes | bytearray) and len(line) > 32]
+    chunks = [line for line in lines if isinstance(line, bytes | bytearray) and len(line) > 32]
+    # A line of many labels can be longer than a short message.
+    literals = [chunk for chunk in chunks if isinstance(chunk, bytearray)] or chunks
     return bytes(max(literals, key=len)) if literals else None
 
 
@@ -440,7 +448,7 @@ def parse_list_line(line: object) -> MailFolder | None:
         return None
     path = match.group("name").strip().strip('"')
     separator = match.group("sep") or "/"
-    display = path.split(separator)[-1] if separator else path
+    display = decode_name(path.split(separator)[-1] if separator else path)
     role = next((_SPECIAL_USE[flag] for flag in flags if flag in _SPECIAL_USE), None)
     role = role or _NAME_ROLES.get(display.lower(), ROLE_OTHER)
     return MailFolder(id=path, name=display, role=role)

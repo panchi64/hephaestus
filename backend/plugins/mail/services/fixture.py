@@ -45,6 +45,7 @@ class FixtureMessage(BaseModel):
     text: str
     received_at: datetime
     seen: bool = False
+    labels: tuple[str, ...] = ()
 
 
 class Mailbox(BaseModel):
@@ -86,6 +87,7 @@ class FixtureTransport:
                     message_id=f"<{m.uid}@fixture.invalid>",
                     seen=self._seen.get(m.uid, m.seen),
                     flagged=self._flagged.get(m.uid, False),
+                    labels=m.labels,
                 ),
                 text=m.text,
             )

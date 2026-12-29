@@ -32,7 +32,7 @@ from .drafts import KIND_SUGGESTED
 from .models import MailAddress, MailBody, MailHeader
 from .quoting import split_body
 
-_ADDRESSES = TypeAdapter(list[str])
+_STRINGS = TypeAdapter(list[str])
 _EVENTS = TypeAdapter(list[dict[str, object]])
 
 _ON_ACTIVE_ACCOUNT = col(MailMessage.account_id).in_(
@@ -71,6 +71,7 @@ class MessageView:
     summary: str | None
     thread_id: str | None = None
     message_id: str | None = None
+    labels: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,9 +120,10 @@ class MailCache:
                     row = self._new_row(owner_id, account_id, folder, header, now)
                     fresh.append(row.id)
                 else:
-                    # Flags change remotely; content doesn't. Only restamp what can move.
+                    # Flags and labels change remotely; content doesn't.
                     row.seen = header.seen
                     row.flagged = header.flagged
+                    row.labels_enc = self._seal_list(header.labels)
                     row.cached_at = now
                 session.add(row)
             return fresh
@@ -331,10 +333,11 @@ class MailCache:
             in_reply_to=header.in_reply_to,
             from_address_enc=self._vault.encrypt_str(header.sender.address),
             from_name_enc=self._seal(header.sender.name),
-            to_enc=self._seal_list(header.to),
-            cc_enc=self._seal_list(header.cc),
+            to_enc=self._seal_addresses(header.to),
+            cc_enc=self._seal_addresses(header.cc),
             subject_enc=self._seal(header.subject),
             snippet_enc=self._seal(header.snippet),
+            labels_enc=self._seal_list(header.labels),
             received_at=header.received_at or now,
             seen=header.seen,
             flagged=header.flagged,
@@ -346,15 +349,18 @@ class MailCache:
     def _seal(self, value: str | None) -> str | None:
         return self._vault.encrypt_str(value) if value else None
 
-    def _seal_list(self, addresses: tuple[MailAddress, ...]) -> str | None:
-        return self._seal(json.dumps([a.address for a in addresses])) if addresses else None
+    def _seal_list(self, values: tuple[str, ...]) -> str | None:
+        return self._seal(json.dumps(values)) if values else None
+
+    def _seal_addresses(self, addresses: tuple[MailAddress, ...]) -> str | None:
+        return self._seal_list(tuple(a.address for a in addresses))
 
     def _open(self, token: str | None) -> str | None:
         return self._vault.decrypt_str(token) if token else None
 
     def _open_list(self, token: str | None) -> tuple[str, ...]:
         raw = self._open(token)
-        return tuple(_ADDRESSES.validate_json(raw)) if raw else ()
+        return tuple(_STRINGS.validate_json(raw)) if raw else ()
 
     def _to_view(self, row: MailMessage) -> MessageView:
         return MessageView(
@@ -377,6 +383,7 @@ class MailCache:
             summary=self._open(row.summary_enc),
             thread_id=row.thread_id,
             message_id=row.message_id,
+            labels=self._open_list(row.labels_enc),
         )
 
     def _to_detail(self, row: MailMessage) -> MessageDetail:

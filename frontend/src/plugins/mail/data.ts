@@ -301,6 +301,23 @@ export function refreshMail(): void {
   void revalidate([getAccounts.key, getSuggestions.key]);
 }
 
+/** Reads a folder's newest messages from the mail server again, which a listing alone doesn't:
+ *  it asks only for new ones, so it misses a label or read mark changed elsewhere. The inbox
+ *  when `folderId` is empty. */
+export async function syncFolder(
+  accountId: string,
+  folderId: string,
+): Promise<void> {
+  const params = new URLSearchParams({
+    account_id: accountId,
+    refresh: "true",
+    limit: "1",
+  });
+  if (folderId) params.set("folder", folderId);
+  await api.get<MessageOut[]>(`/mail/messages?${params}`);
+  refreshMail();
+}
+
 /** The account's recent messages flagged as spam, which the listing leaves out. */
 export function useEmailSpam(
   accountId: () => string,

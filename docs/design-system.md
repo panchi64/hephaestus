@@ -623,7 +623,7 @@ The exception is `warn` and `alert`, which keep the accent on the label too. Tho
 
 Single line, square, label left (`label`, or `name` for what a person or a model wrote), mono meta right. Hover fills `surface-raised`. Disabled drops to `text-dim` with a lock glyph.
 
-**A row of several lines**, such as an email, alternates `bg` and `surface-stripe` so neighbours read apart without a rule between them. The open row is `surface-selected` with the selected edge, since `surface-raised` is too close to a stripe in Paper; hover is the same fill at 65%. An email's labels are tags (§10.5): Urgent and Spam beside the date, where they are read first, and its categories at the end of the preview line. Unread is an 8px `text-bright` square in the leading gutter with the sender and subject in `text-bright`; once read, the square goes and both turn `text-dim`, and the gutter stays so nothing shifts.
+**A row of several lines**, such as an email, alternates `bg` and `surface-stripe` so neighbours read apart without a rule between them. The open row is `surface-selected` with the selected edge, since `surface-raised` is too close to a stripe in Paper; hover is the same fill at 65%. An email's labels are tags (§10.5): Urgent and Spam beside the date, where they are read first, and at the end of the preview line the operator's own labels, then its categories. Unread is an 8px `text-bright` square in the leading gutter with the sender and subject in `text-bright`; once read, the square goes and both turn `text-dim`, and the gutter stays so nothing shifts.
 
 #### Ledger row: the Agents roster
 

@@ -13,6 +13,7 @@ every provider, and the quoted/signature split (`EMAIL-4`) behaves identically.
 from __future__ import annotations
 
 import base64
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import override
@@ -115,12 +116,17 @@ class GmailTransport(MailTransport):
         # Google. The window is applied before fetching (rather than breaking mid-loop) so
         # the concurrent form reads exactly the messages the serial form would have, and
         # `gather_bounded` preserves listing order.
-        bodies = await gather_bounded([self._read(mid) for mid in wanted], _LIST_CONCURRENCY)
+        if not wanted:
+            return []
+        names = await self._own_labels()
+        # Every message in a folder carries that folder's label.
+        _ = names.pop(folder, None)
+        bodies = await gather_bounded([self._read(mid, names) for mid in wanted], _LIST_CONCURRENCY)
         return [body.header for body in bodies]
 
     @override
     async def fetch(self, folder: str, uid: str) -> MailBody:
-        return await self._read(uid)
+        return await self._read(uid, {})
 
     @override
     async def send(self, message: OutgoingMail) -> str:
@@ -171,7 +177,17 @@ class GmailTransport(MailTransport):
 
     # --- internals -------------------------------------------------------------
 
-    async def _read(self, message_id: str) -> MailBody:
+    async def _own_labels(self) -> dict[str, str]:
+        """The labels the operator made, as id → name, leaving out Gmail's own."""
+        payload = await self._api.request("GET", "labels")
+        return {
+            str(label["id"]): str(label.get("name") or label["id"])
+            for label in dict_list(payload.get("labels"))
+            if label.get("type") == "user"
+        }
+
+    async def _read(self, message_id: str, label_names: Mapping[str, str]) -> MailBody:
+        """One message, carrying those of its labels that ``label_names`` names."""
         payload = await self._api.request("GET", f"messages/{message_id}", params={"format": "RAW"})
         raw = payload.get("raw")
         if not raw:
@@ -189,6 +205,8 @@ class GmailTransport(MailTransport):
             received_at=_internal_date(payload.get("internalDate")),
             size_bytes=as_int(payload.get("sizeEstimate")),
         )
+        own = [label_names[label] for label in labels & label_names.keys()]
+        header = replace(header, labels=tuple(sorted(own, key=str.casefold)))
         return MailBody(header=header, text=body.text, html=body.html, attachments=body.attachments)
 
 

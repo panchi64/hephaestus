@@ -181,6 +181,24 @@ async def test_the_listing_carries_the_triage_the_backend_decided():
     assert set(message) >= {"urgency", "tags", "spam", "summary", "read", "flagged"}
 
 
+async def test_the_operators_labels_come_before_the_categories_and_are_not_repeated():
+    async with client_app() as (client, app):
+        await _boot(client)
+        account, transport = await _connected(app)
+        header = replace(sample_header("1"), labels=("Clients/Acme", "Work"))
+        transport.messages["INBOX"] = [MailBody(header=header, text="hello")]
+        listed = await _only_message(client, account.id)
+        mail = app_state(app).services.get(MailService)
+        await mail.cache.apply_triage(
+            s(listed["id"]), summary="", urgency="normal", tags=["work", "contract"], spam=False
+        )
+        assert (await _only_message(client, account.id))["tags"] == [
+            "Clients/Acme",
+            "Work",
+            "contract",
+        ]
+
+
 async def test_reading_a_message_returns_the_body_split_from_its_quoted_history():
     """`EMAIL-4` — the reading pane can show the sender's own prose without the thread."""
     async with client_app() as (client, app):

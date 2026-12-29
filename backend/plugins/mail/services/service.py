@@ -638,7 +638,7 @@ class MailService:
                 detail.message.id,
                 summary=verdict.summary,
                 urgency=verdict.urgency,
-                tags=[verdict.category],
+                tags=list(verdict.categories),
                 spam=verdict.spam,
                 implied_events=[event.model_dump() for event in verdict.events],
             )

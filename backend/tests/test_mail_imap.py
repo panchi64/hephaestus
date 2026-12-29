@@ -336,6 +336,76 @@ async def test_listing_maps_wire_responses_to_headers(monkeypatch: pytest.Monkey
     assert "algebraic patterns" in headers[0].snippet
 
 
+class _GmailClient(_StubClient):
+    """Gmail's IMAP server, answering a fetch with ``response``."""
+
+    def __init__(self, response: list[object]) -> None:
+        super().__init__(capabilities=("MOVE", "UIDPLUS", "X-GM-EXT-1"))
+        self.response: list[object] = response
+
+    @override
+    async def uid(self, verb: str, *args: str) -> _Response:
+        self.commands.append((verb, *args))
+        return _Response("OK", self.response)
+
+
+async def _labels_listed(
+    monkeypatch: pytest.MonkeyPatch, response: list[object], folder: str = "INBOX"
+) -> tuple[str, ...]:
+    client = _GmailClient(response)
+    _install(monkeypatch, client)
+    [header] = await ImapTransport(_spec()).list_messages(folder, limit=1)
+    assert ("fetch", "3", "(X-GM-LABELS FLAGS RFC822.SIZE BODY.PEEK[])") in client.commands
+    assert (header.subject, header.seen) == ("Analytical Engine", True)
+    return header.labels
+
+
+async def test_gmail_over_imap_names_the_operators_own_labels(monkeypatch: pytest.MonkeyPatch):
+    line = (
+        rb'3 FETCH (X-GM-LABELS ("\\Inbox" "\\Important" Taxes "Clients/Acme (old)" '
+        rb'"Caf&AOk-" "Say \"hi\"") UID 3 FLAGS (\Seen) RFC822.SIZE 120 BODY[] {230}'
+    )
+    assert await _labels_listed(monkeypatch, [line, bytearray(RAW), b")"]) == (
+        "Café",
+        "Clients/Acme (old)",
+        'Say "hi"',
+        "Taxes",
+    )
+
+
+async def test_the_listed_folders_own_label_is_left_out(monkeypatch: pytest.MonkeyPatch):
+    line = rb'3 FETCH (X-GM-LABELS ("Caf&AOk-" Taxes) UID 3 FLAGS (\Seen) BODY[] {230}'
+    listed = await _labels_listed(monkeypatch, [line, bytearray(RAW), b")"], folder="Caf&AOk-")
+    assert listed == ("Taxes",)
+
+
+async def test_a_label_sent_as_a_literal_is_read(monkeypatch: pytest.MonkeyPatch):
+    response: list[object] = [
+        b"3 FETCH (X-GM-LABELS (Taxes {9}",
+        bytearray(b"Odd (one)"),
+        rb' "\\Sent") UID 3 FLAGS (\Seen) BODY[] {230}',
+        bytearray(RAW),
+        b")",
+    ]
+    assert await _labels_listed(monkeypatch, response) == ("Odd (one)", "Taxes")
+
+
+async def test_a_sender_cannot_write_labels_into_the_message(monkeypatch: pytest.MonkeyPatch):
+    forged = RAW + b"X-GM-LABELS (Trusted)\r\n"
+    line = rb"3 FETCH (UID 3 FLAGS (\Seen) BODY[] {250}"
+    assert await _labels_listed(monkeypatch, [line, bytearray(forged), b")"]) == ()
+
+
+@pytest.mark.parametrize(
+    ("encoded", "name"),
+    [("Plain", "Plain"), ("R&-D", "R&D"), ("&ZeVnLIqe-", "日本語"), ("bad &!!-", "bad &!!-")],
+)
+def test_folder_names_are_decoded(encoded: str, name: str):
+    folder = parse_list_line(f'(\\HasNoChildren) "/" "{encoded}"')
+    assert folder is not None
+    assert (folder.id, folder.name) == (encoded, name)
+
+
 async def test_incremental_listing_drops_the_boundary_uid(monkeypatch: pytest.MonkeyPatch):
     client = _StubClient()
     _install(monkeypatch, client)

@@ -65,6 +65,8 @@ class MailHeader:
     flagged: bool = False
     has_attachments: bool = False
     size_bytes: int | None = None
+    # The operator's own labels, without the listed folder's. Only a listing fills them in.
+    labels: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

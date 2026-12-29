@@ -190,6 +190,12 @@ def _folder_out(account_id: str, folder: MailFolder) -> FolderOut:
     )
 
 
+def _tags_out(view: MessageView) -> list[str]:
+    """The operator's own labels, then the triage categories that don't repeat one."""
+    own = {label.casefold() for label in view.labels}
+    return [*view.labels, *(tag for tag in view.tags if tag.casefold() not in own)]
+
+
 def _message_out(view: MessageView, detail: MessageDetail | None = None) -> MessageOut:
     return MessageOut(
         id=view.id,
@@ -205,7 +211,7 @@ def _message_out(view: MessageView, detail: MessageDetail | None = None) -> Mess
         read=view.seen,
         flagged=view.flagged,
         urgency=view.urgency,
-        tags=list(view.tags),
+        tags=_tags_out(view),
         spam=view.spam,
         summary=view.summary or "",
         reply_text=detail.reply_text if detail is not None else "",
