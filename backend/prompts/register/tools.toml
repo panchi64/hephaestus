@@ -132,7 +132,7 @@ kind = "fact"
 
 [[boundary]]
 id = "B-544"
-text = "Respects `.gitignore` and skips hidden files unless the glob names them."
+text = "Respects `.gitignore` and skips hidden files unless `path` or `glob` names them."
 source = "tool.files_grep"
 kind = "fact"
 

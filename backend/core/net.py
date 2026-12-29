@@ -27,12 +27,19 @@ class ResponseTooLarge(Exception):
 async def borrowed_client(
     client: httpx2.AsyncClient | None,
 ) -> AsyncGenerator[httpx2.AsyncClient]:
-    """``client`` as given, or a redirect-following one that is closed on exit."""
-    if client is not None:
-        yield client
-        return
-    async with httpx2.AsyncClient(follow_redirects=True) as own:
-        yield own
+    """``client`` as given, or a redirect-following one that is closed on exit.
+
+    An address that can't be parsed raises an ``httpx2.HTTPError``, like one that can't be
+    reached; ``httpx2.InvalidURL`` is not one."""
+    try:
+        if client is not None:
+            yield client
+            return
+        async with httpx2.AsyncClient(follow_redirects=True) as own:
+            yield own
+    except httpx2.InvalidURL:
+        # Not chained: the parser's error quotes the address, which can hold a secret.
+        raise httpx2.UnsupportedProtocol("the address is not a valid URL") from None
 
 
 def header(headers: httpx2.Headers, name: str) -> str | None:

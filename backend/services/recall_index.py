@@ -143,7 +143,7 @@ class _Vectors:
         accepts: the ``limit`` best, plus any of ``also`` further down. Ties go by slot."""
         if not self.row:
             return []
-        values = self.matrix[: len(self.ids)] @ query
+        values = np.matvec(self.matrix[: len(self.ids)], query)
         slots = np.flatnonzero(values > 0)
         if keep is not None:
             kept = [(doc := self.ids[i]) is not None and keep(doc) for i in slots.tolist()]
@@ -151,8 +151,7 @@ class _Vectors:
         scores = values[slots]
         if not len(scores):
             return []
-        cut = len(scores) - min(limit, len(scores))
-        floor = scores[np.argpartition(scores, cut)[cut]]
+        floor = np.top_k(scores, min(limit, len(scores)))[0].min()
         wanted = slots[np.isin(slots, [self.row[doc] for doc in also if doc in self.row])]
         if len(wanted):
             floor = min(floor, values[wanted].min())

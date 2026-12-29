@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { expect, test } from "bun:test";
 import { ESLint } from "eslint";
 import { BANS, banConfigs } from "./bans";
@@ -292,10 +292,15 @@ test("every exception still has something to excuse", async () => {
       BANS.map((ban) => ({ ...ban, allow: undefined })),
     ),
   });
+  const excepted = new Set(BANS.flatMap((ban) => Object.keys(ban.allow ?? {})));
+  const results = await strict.lintFiles([...excepted]);
   const stale: string[] = [];
   for (const ban of BANS)
     for (const path of Object.keys(ban.allow ?? {})) {
-      const found = (await strict.lintFiles([path])).flatMap((r) => r.messages);
+      const glob = new Bun.Glob(path);
+      const found = results
+        .filter((r) => glob.match(relative(cwd, r.filePath)))
+        .flatMap((r) => r.messages);
       const excused = found.some((m) =>
         "rule" in ban ? m.ruleId === ban.rule : m.message === ban.message,
       );
