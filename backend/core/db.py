@@ -52,7 +52,7 @@ ALEMBIC_INI = Path(__file__).resolve().parent.parent / "alembic.ini"
 # collide on it; 5s outlasts their short transactions.
 BUSY_TIMEOUT_MS = 5000
 
-# Retries for a write that still lost the lock after that budget, with linearly growing delay.
+# Retries for a write that lost the lock all the same, with linearly growing delay.
 #
 # The busy handler parks a threadpool thread for the full wait and then hard-errors on what
 # is transient: concurrent agent turns plus the drainers can hold the writer lock past it.
@@ -64,6 +64,9 @@ BUSY_TIMEOUT_MS = 5000
 LOCK_RETRIES = 3
 _LOCK_RETRY_DELAY_S = 0.25
 
+# The execution option that makes a transaction take the write lock as it begins. SQLite waits
+# for the lock there, but refuses at once a transaction that asks for it after a read.
+_LOCK_FIRST = "hephaestus_lock_first"
 
 _BLOCKING_ATTEMPTS = 3
 _BLOCKING_BUSY_MS = 250
@@ -150,7 +153,8 @@ def make_engine(url: str, key: bytes | None = None) -> Engine:
     @event.listens_for(engine, "begin")
     def _emit_begin(connection: Connection) -> None:
         # With isolation_level None above, SQLAlchemy must emit BEGIN or statements autocommit.
-        _ = connection.exec_driver_sql("BEGIN")
+        lock_first = _LOCK_FIRST in connection.get_execution_options()
+        _ = connection.exec_driver_sql("BEGIN IMMEDIATE" if lock_first else "BEGIN")
 
     return engine
 
@@ -250,13 +254,17 @@ def _raise_schema_error(
 
 async def in_session[T](engine: Engine, work: Callable[[Session], T]) -> T:
     """Run a unit of DB work in a threadpool and commit it, under the engine's lock for an
-    in-memory engine. A write losing the writer lock past ``busy_timeout`` is retried
-    (:data:`LOCK_RETRIES`).
+    in-memory engine. A write that loses the writer lock is retried (:data:`LOCK_RETRIES`),
+    taking the lock before it reads.
     """
     lock = _CONN_LOCKS.get(engine)
+    bind = engine
+    started = 0.0
 
     def _run() -> T:
-        with Session(engine, expire_on_commit=False) as session:
+        nonlocal started
+        started = time.monotonic()
+        with Session(bind, expire_on_commit=False) as session:
             result = work(session)
             session.commit()
             return result
@@ -273,9 +281,12 @@ async def in_session[T](engine: Engine, work: Callable[[Session], T]) -> T:
         except OperationalError as exc:
             if attempt == LOCK_RETRIES or not _is_locked(exc):
                 raise
-            logger.warning(
-                "db: write lock still held after %sms, retrying (%s/%s)",
-                BUSY_TIMEOUT_MS,
+            bind = engine.execution_options(**{_LOCK_FIRST: True})
+            waited_ms = round((time.monotonic() - started) * 1000)
+            logger.log(
+                logging.WARNING if waited_ms >= BUSY_TIMEOUT_MS else logging.DEBUG,
+                "db: lost the write lock to another write after %sms, retrying (%s/%s)",
+                waited_ms,
                 attempt + 1,
                 LOCK_RETRIES,
             )

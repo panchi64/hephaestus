@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import threading
 from pathlib import Path
 
 import pytest
@@ -33,17 +35,13 @@ def _pragma(connection: Connection, name: str) -> int:
 
 
 def test_file_backed_connections_get_the_busy_timeout(tmp_path: Path):
-    """The connect handler must arm SQLite's busy handler on every pooled connection —
-    without it, two threadpool sessions colliding on the single write lock turn a
-    microseconds-long overlap into an immediate `database is locked` (the scheduler
-    double-fire regression's root cause)."""
+    """Without the busy handler a microseconds-long overlap is a hard `database is locked`."""
     engine = make_engine(f"sqlite:///{tmp_path / 'app.db'}")
     with engine.connect() as connection:
         value = _pragma(connection, "busy_timeout")
     assert value == BUSY_TIMEOUT_MS
 
-    # The handler fires per *connect*, not once per engine — a genuinely fresh
-    # DBAPI connection (the pool's is discarded) must come armed the same way.
+    # A fresh connection, since the handler is set per connection rather than per engine.
     engine.dispose()
     with engine.connect() as connection:
         value = _pragma(connection, "busy_timeout")
@@ -146,14 +144,8 @@ async def test_get_owned_returns_the_row_for_its_owner():
 
 
 class TestLosingTheWriteLock:
-    """SQLite admits one writer, and the busy handler is a budget rather than a promise.
-
-    This is the failure mode nothing in the suite would otherwise see: every test runs
-    against `:memory:`, where there is one connection and no contention, while the product
-    runs two agent turns at once against a file — routine now that the agent launches
-    sub-agents — with the write-behind drainers alongside them. What that produced was a
-    hard `database is locked` on an ordinary bookkeeping update.
-    """
+    """The other tests run on `:memory:`, one connection with no contention, while the product
+    has agent turns and write-behind drainers writing to one file at once."""
 
     async def test_a_locked_write_is_tried_again(self):
         engine = make_engine("sqlite:///:memory:")
@@ -169,6 +161,75 @@ class TestLosingTheWriteLock:
 
         assert await in_session(engine, work) == "written"
         assert attempts == 2
+
+    @pytest.mark.parametrize(
+        ("reads_first", "commits", "level"),
+        [(True, True, "DEBUG"), (True, False, "DEBUG"), (False, False, "WARNING")],
+        ids=["read before a commit", "read under a held lock", "waited for a held lock"],
+    )
+    async def test_only_a_lock_that_was_waited_on_is_warned_about(
+        self,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+        reads_first: bool,
+        commits: bool,
+        level: str,
+    ):
+        monkeypatch.setattr("core.db.BUSY_TIMEOUT_MS", 200)
+        engine = make_engine(f"sqlite:///{tmp_path / 'app.db'}")
+        with engine.begin() as setup:
+            _ = setup.exec_driver_sql("CREATE TABLE t (i INTEGER)")
+        attempts = 0
+
+        with engine.connect() as other:
+
+            def work(session: Session) -> None:
+                nonlocal attempts
+                attempts += 1
+                connection = session.connection()
+                if reads_first:
+                    _ = connection.exec_driver_sql("SELECT * FROM t").all()
+                if attempts == 1:
+                    _ = other.exec_driver_sql("INSERT INTO t VALUES (1)")
+                    if commits:
+                        other.commit()
+                    else:
+                        # Past the first attempt's wait, and within the second's.
+                        threading.Timer(0.35, other.rollback).start()
+                _ = connection.exec_driver_sql("INSERT INTO t VALUES (2)")
+
+            with caplog.at_level(logging.DEBUG, logger="core.db"):
+                await in_session(engine, work)
+        assert attempts == 2
+        assert [r.levelname for r in caplog.records] == [level]
+        engine.dispose()
+
+    async def test_a_retry_cannot_be_overtaken_between_its_read_and_its_write(self, tmp_path: Path):
+        engine = make_engine(f"sqlite:///{tmp_path / 'app.db'}")
+        with engine.begin() as setup:
+            _ = setup.exec_driver_sql("CREATE TABLE t (i INTEGER)")
+        overtaken: list[bool] = []
+
+        with engine.connect() as other:
+            _ = other.exec_driver_sql("PRAGMA busy_timeout=0")
+            other.rollback()
+
+            def work(session: Session) -> None:
+                connection = session.connection()
+                _ = connection.exec_driver_sql("SELECT * FROM t").all()
+                try:
+                    _ = other.exec_driver_sql("INSERT INTO t VALUES (1)")
+                    other.commit()
+                    overtaken.append(True)
+                except OperationalError:
+                    other.rollback()
+                    overtaken.append(False)
+                _ = connection.exec_driver_sql("INSERT INTO t VALUES (2)")
+
+            await in_session(engine, work)
+        assert overtaken == [True, False]
+        engine.dispose()
 
     async def test_it_gives_up_rather_than_retrying_forever(self):
         engine = make_engine("sqlite:///:memory:")
