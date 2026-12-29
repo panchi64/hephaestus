@@ -1,29 +1,11 @@
-"""The attention surface's substrate — an in-memory index + ring-buffered live stream,
-backed by a lock-aware write-behind drainer for durability.
+"""Notifications: an in-memory index, a live stream with a bounded replay buffer, and delivery
+to email and push. Whether to notify is decided by the callers.
 
-- **The stream half** fans out through `core/broadcast.py`. Unlike a `RunStream` (buffered
-  for one run's lifetime, then closed), this stream is process-lifetime and its buffer is a
-  true ring — bounded, oldest evicted — since it isn't scoped to one short-lived run.
-- **`services/conversations.py`'s memory-fast/DB-durable split**, for the record half:
-  an in-memory index is the authoritative read path (what `list_notifications`,
-  `mark_read`, etc. answer against, immediately and consistently), while a background
-  `WriteBehindWorker` persists it off the critical path, encrypting the sealed fields
-  only in the drainer (the lock-aware side of the queue) so a locked vault parks the
-  write instead of losing it. Read/resolve mutations ride the **same** drainer queue as
-  their creating insert, so an update can never race ahead of — and silently no-op
-  against — a row that hasn't landed in the DB yet.
-
-This module only records and streams what it's told. *Whether* to notify (the emit
-policy: which run outcomes are noteworthy, whether anyone was already watching) lives
-with the callers — the engine, the run registry, the approval routes — not here.
-
-**Out-of-band delivery** (`AE-3.2`, `TASK-6`) rides on top: the in-app record is always
-written, and any :mod:`services.notification_channels` channel handed in additionally
-carries the interruption-worthy kinds to email/push. Delivery uses a second lock-aware
-drainer, so a channel is never on the critical path of the thing that notified: an
-unreachable mail server degrades the run to in-app-only rather than breaking its approval
-park, and a locked vault parks the send (the sealed address can't be opened) rather than
-losing it.
+- Reads answer from the index. A write-behind worker persists it, encrypting only there, so a
+  locked vault holds a write back rather than losing it. Updates share the queue of the insert
+  they follow, so none can reach the database before its row.
+- Deliveries (:mod:`services.notification_channels`) have a worker of their own, so an
+  unreachable mail server never holds up the run that notified.
 """
 
 from __future__ import annotations
@@ -57,10 +39,7 @@ from services.notification_view import NotificationView
 
 logger = logging.getLogger(__name__)
 
-# The stream's ring-buffer depth. Unlike a per-run `RunStream` (buffered for the run's
-# whole lifetime), this surface lives as long as the process — a true ring keeps replay
-# bounded; a reconnect past the horizon simply misses the oldest events (the same
-# in-memory-only tradeoff `runs/stream.py` already licenses).
+# How many events a reconnect can be replayed; one that missed more misses the oldest.
 _RING_BUFFER_MAX = 500
 
 #: The one row that stands for every hidden thread waiting on the operator. It is never
@@ -147,7 +126,10 @@ class NotificationService:
         *,
         channels: list[NotificationChannel] | None = None,
         ring_buffer_max: int = _RING_BUFFER_MAX,
+        last_seq: int = 0,
     ) -> None:
+        """``last_seq`` is where numbering resumes. It must be above every seq an earlier
+        process sent, or a client resuming from one of those misses what is new."""
         self._engine: Engine = engine
         self._vault: Vault = vault
         self._channels: list[NotificationChannel] = channels or []
@@ -156,7 +138,7 @@ class NotificationService:
         # Deleted ids whose DB delete is still queued; keeps `rehydrate` from re-reading them.
         self._pending_deletes: set[str] = set()
         self._buffer: deque[NotificationEvent] = deque(maxlen=ring_buffer_max)
-        self._seq: int = 0
+        self._seq: int = last_seq
         self._live: Broadcast[NotificationEvent] = Broadcast(queue_max=SUBSCRIBER_QUEUE_MAX)
         self._worker: WriteBehindWorker[_Job] = WriteBehindWorker(
             self._persist,
@@ -164,10 +146,8 @@ class NotificationService:
             unlocked=vault.unlocked_event,
             on_drop=self._on_drop,
         )
-        # Separate from the persistence drainer on purpose: a mail server that is slow or
-        # down must not hold up the durable write of the record itself, and the two have
-        # different failure meanings (a lost row is data loss; a lost send is a missed
-        # ping). Lock-aware because the channels' addresses are vault-sealed.
+        # Apart from the persistence worker, so a slow mail server can't hold up the write of
+        # the record. It waits for the unlock because the channels' addresses are sealed.
         self._deliveries: WriteBehindWorker[_Delivery] = WriteBehindWorker(
             self._deliver,
             name="notifications-channels",

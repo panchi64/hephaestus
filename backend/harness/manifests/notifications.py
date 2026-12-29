@@ -68,6 +68,8 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
         ctx.engine,
         ctx.vault,
         channels=default_channels(ctx.services.get(SettingsStore), ctx.vault),
+        # The time in milliseconds outruns any count of events, so it is above the last process's.
+        last_seq=time.time_ns() // 1_000_000,
     )
     await notifications.start()
     # The store's final flush can still raise a save-failure notice, which must reach the disk.

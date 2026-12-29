@@ -159,27 +159,42 @@ async def test_a_threads_event_comes_on_connect_and_with_each_change(env: Env):
 
 async def test_the_replay_comes_first_and_keeps_its_ids(env: Env):
     service = app_state(env.app).notifications
+    start = service.last_seq
     for title in ("a", "b", "c"):
         _ = await service.notify(OPERATOR_ID, "system", title)
 
-    async with _open(env.app, env.session | {"Last-Event-ID": "1"}) as feed:
+    async with _open(env.app, env.session | {"Last-Event-ID": str(start + 1)}) as feed:
         frames = await feed.until(3)
-        assert [(f.event, f.id) for f in frames] == [(None, "2"), (None, "3"), ("threads", None)]
+        assert [(f.event, f.id) for f in frames] == [
+            (None, str(start + 2)),
+            (None, str(start + 3)),
+            ("threads", None),
+        ]
         assert [s(obj(f.data["notification"])["title"]) for f in frames[:2]] == ["b", "c"]
         assert frames[0].fields == ("id", "data")
         await feed.quiet()
 
         _ = await service.notify(OPERATOR_ID, "system", "d")
         [live] = await feed.until(1)
-        assert (live.event, live.id) == (None, "4")
+        assert (live.event, live.id) == (None, str(start + 4))
 
 
-@pytest.mark.parametrize("last_event_id", ["2", "99"])
-async def test_a_caller_with_nothing_to_replay_is_not_kept_waiting(env: Env, last_event_id: str):
+async def test_a_client_of_an_earlier_process_is_sent_what_is_new(env: Env):
+    service = app_state(env.app).notifications
+    # An earlier process started a second ago and sent fifty events.
+    seen = service.last_seq - 1_000 + 50
+    _ = await service.notify(OPERATOR_ID, "system", "after the restart")
+    async with _open(env.app, env.session | {"Last-Event-ID": str(seen)}) as feed:
+        [frame, _threads] = await feed.until(2)
+        assert s(obj(frame.data["notification"])["title"]) == "after the restart"
+
+
+@pytest.mark.parametrize("ahead", [0, 97])
+async def test_a_caller_with_nothing_to_replay_is_not_kept_waiting(env: Env, ahead: int):
     service = app_state(env.app).notifications
     for title in ("a", "b"):
         _ = await service.notify(OPERATOR_ID, "system", title)
-    headers = env.session | {"Last-Event-ID": last_event_id}
+    headers = env.session | {"Last-Event-ID": str(service.last_seq + ahead)}
     async with _open(env.app, headers) as feed:
         [first] = await feed.until(1)
         assert first.event == "threads"
