@@ -61,8 +61,6 @@ export function ComposerMenu(props: ComposerMenuProps): JSX.Element {
       // The composer is at the window's foot, where opening below would cover its readout line.
       prefer="above"
       anchor={props.anchor}
-      // Square and ruled: it hangs off the composer, which is.
-      variant="console"
       panelClass="max-h-72 overflow-y-auto scrollbar-thin py-1"
       panel={() => (
         // The id the field's `aria-controls` points at. Fixed rather than generated:

@@ -385,7 +385,7 @@ The order of preference for separating two things:
 
 1. **Space.** If a gap says "these are different", that is the whole job. Most separation is this.
 2. **Surface value.** A panel one step lighter than the page is an object without being a box.
-3. **The shadow's own ring.** `shadow-1` and `shadow-2` carry a 1px hairline ring as part of the shadow, so an elevated surface stays defined without a border in layout — this is what lets popovers, modals and toasts drop their borders and still read as distinct.
+3. **The shadow's own ring.** `shadow-1` and `shadow-2` carry a 1px hairline ring as part of the shadow, so an elevated surface stays defined without a border in layout — this is what lets modals and toasts drop their borders and still read as distinct. A popover is the exception, below.
 4. **A real border — last.** Only where a line does work nothing else can.
 
 **A border is justified when:**
@@ -395,7 +395,8 @@ The order of preference for separating two things:
 - it is a **process timeline** rail, where an unbroken vertical line is the thing being communicated;
 - it is the **boundary between two tiled panes** — a splitter, or a strip stacked on the region below it. Panes fill one surface edge to edge, so there is no gap for space to work in, and anything inside a framed region is bare (§8), so there is no fill for surface value to work with. Both of the other devices are unavailable by construction, which is exactly the case this last resort is for. The splitter's own hairline is that line; it does not draw a second one;
 - it is a **panel** (§10.2): the frame, and the hairline under its band. The console is built of ruled panels, and the band is where each says what it is;
-- it is the **strip** at the head of every column (§10.3). Its rules meet as one line across the window.
+- it is the **strip** at the head of every column (§10.3). Its rules meet as one line across the window;
+- it is a **popover** or a menu, in `line-strong`. It opens over undimmed rows that share its near-black fill in Ink, and the shadow's ring is lost among them.
 
 **A border is not justified** around a panel inside a panel, under every list row, or around a chip. All of those were borders drawn where the eye had already found the break. A tag (§10.5) is outlined because side by side its words have no other break, and a fill there outweighs the subject line above it.
 
@@ -722,7 +723,7 @@ The right holds `N queued` while messages wait in the run (it toggles the inbox 
 
 While the thread waits on the operator and the room isn't holding the ask, the plate is *replaced* by the action tier's strip (`Waiting on you · Jump ↑`, §10.18).
 
-**The strip is for everything about the writing** (`StatusBar variant="recede"`): `surface-sunken`, a hairline, no dividers, dim mono in a 28px row that brightens only on hover or focus-within. At its start, what the message *is*: `+` (attach), the model and the permission level (its square is hollow at Plan, filled at Auto and red at Full, the one level that never asks), then effort, agent and project. At its end, the state of the thread: `Tasks 3/5 · active` (only when there are tasks), `Stats`, the **context bar** and the commit keys. `+` is disabled, not hidden, while a message is recalled, so nothing reflows. The pickers open square ruled menus (`Popover variant="console"`). The context bar is a 64×4px track filled to the window fraction, with the figure beside it in the tone of the backend's `level` (the strip's own, then warn, then alert). A 1px warn tick crosses the track where this thread compacts (`usage.fold`, the operator's threshold with the thread's override applied) while auto-compaction is on; with it off or unreported there is no tick. Clicking the gauge opens the context breakdown.
+**The strip is for everything about the writing** (`StatusBar variant="recede"`): `surface-sunken`, a hairline, no dividers, dim mono in a 28px row that brightens only on hover or focus-within. At its start, what the message *is*: `+` (attach), the model and the permission level (its square is hollow at Plan, filled at Auto and red at Full, the one level that never asks), then effort, agent and project. At its end, the state of the thread: `Tasks 3/5 · active` (only when there are tasks), `Stats`, the **context bar** and the commit keys. `+` is disabled, not hidden, while a message is recalled, so nothing reflows. The pickers open menus (`Popover`). The context bar is a 64×4px track filled to the window fraction, with the figure beside it in the tone of the backend's `level` (the strip's own, then warn, then alert). A 1px warn tick crosses the track where this thread compacts (`usage.fold`, the operator's threshold with the thread's override applied) while auto-compaction is on; with it off or unreported there is no tick. Clicking the gauge opens the context breakdown.
 
 **The strip never overlaps itself.** Its widths are the composer's own, not the window's. Below 864px effort, agent and project go behind `more`. Below 704px the cells shorten: the tasks cell is its count, the context bar its figure, and the keys lose their chords. Below 512px tasks and stats go behind `more` too. Below 384px the context figure is hidden while a turn runs, which leaves room for Queue beside Stop & correct. The level never shrinks: the model gives way first, down to nothing. Below 512px the level is its first word, `more` is its icon, and Stop & correct reads Correct.
 
