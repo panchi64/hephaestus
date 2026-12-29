@@ -11,7 +11,7 @@ from services.notification_view import NotificationView
 from services.settings_store import SettingsStore
 
 if TYPE_CHECKING:
-    from .service import AccountView
+    from .accounts import AccountView
 
 logger = logging.getLogger(__name__)
 

@@ -12,7 +12,12 @@ import httpx2
 import pytest
 from pydantic import JsonValue
 
-from plugins.mail.services.errors import MailAuthError
+from plugins.mail.services.errors import (
+    MailAuthError,
+    MailError,
+    MailPermissionError,
+    MailUnavailableError,
+)
 from plugins.mail.services.gmail import GmailTransport
 from plugins.mail.services.graph import GraphTransport
 from plugins.mail.services.models import (
@@ -22,6 +27,7 @@ from plugins.mail.services.models import (
     ROLE_TRASH,
     AccountSpec,
     MailAddress,
+    MailLabel,
     OutgoingMail,
 )
 
@@ -79,14 +85,15 @@ GMAIL_ROUTES: dict[str, JsonValue] = {
             {"id": "INBOX", "name": "INBOX", "messagesTotal": 4, "messagesUnread": 2},
             {"id": "SENT", "name": "SENT"},
             {"id": "SPAM", "name": "SPAM"},
-            {"id": "Label_7", "name": "Receipts"},
+            {"id": "Label_7", "name": "Receipts", "type": "user"},
+            {"id": "Label_8", "name": "Clients/Acme", "type": "user"},
         ]
     },
     "/messages": {"messages": [{"id": "m2"}, {"id": "m1"}]},
     "/messages/m1": {
         "id": "m1",
         "threadId": "t1",
-        "labelIds": ["INBOX", "UNREAD", "STARRED"],
+        "labelIds": ["INBOX", "UNREAD", "STARRED", "Label_7", "Label_8"],
         "internalDate": "1786000000000",
         "sizeEstimate": 812,
         "snippet": "The engine weaves",
@@ -101,7 +108,7 @@ GMAIL_ROUTES: dict[str, JsonValue] = {
 }
 
 
-async def test_gmail_labels_are_presented_as_folders():
+async def test_gmails_own_labels_are_presented_as_folders():
     folders = {
         f.id: f
         for f in await GmailTransport(
@@ -112,7 +119,7 @@ async def test_gmail_labels_are_presented_as_folders():
     assert folders["INBOX"].unread == 2
     assert folders["SENT"].role == ROLE_SENT
     assert folders["SPAM"].role == ROLE_SPAM
-    assert folders["Label_7"].role == "other"  # a user label is just a folder
+    assert "Label_7" not in folders  # the operator's own is a label
 
 
 async def test_gmail_reads_raw_rfc5322_through_the_shared_parser():
@@ -128,11 +135,25 @@ async def test_gmail_reads_raw_rfc5322_through_the_shared_parser():
     assert body.header.size_bytes == 812
 
 
-async def test_gmail_listing_stops_at_the_last_seen_message():
-    headers = await GmailTransport(
-        _spec("gmail"), client=_client(_Recorder(GMAIL_ROUTES))
-    ).list_messages("INBOX", since_uid="m1")
+async def test_gmail_listing_reads_only_what_is_not_known():
+    recorder = _Recorder(GMAIL_ROUTES)
+    headers = await GmailTransport(_spec("gmail"), client=_client(recorder)).list_messages(
+        "INBOX", known={"m1"}
+    )
     assert [h.uid for h in headers] == ["m2"]
+    assert not any(path.endswith("/messages/m1") for _method, path, _body in recorder.calls)
+
+
+async def test_gmail_listing_names_the_operators_own_labels():
+    """Gmail's own, such as INBOX and UNREAD, are left out."""
+    unlabelled, labelled = await GmailTransport(
+        _spec("gmail"), client=_client(_Recorder(GMAIL_ROUTES))
+    ).list_messages("INBOX")
+    assert unlabelled.labels == ()
+    assert labelled.labels == (
+        MailLabel(id="Label_8", name="Clients/Acme"),
+        MailLabel(id="Label_7", name="Receipts"),
+    )
 
 
 async def test_gmail_marks_read_by_removing_the_unread_label():
@@ -172,6 +193,30 @@ async def test_gmail_send_posts_a_base64url_rfc5322_message():
 async def test_a_rejected_token_is_an_auth_error():
     with pytest.raises(MailAuthError):
         await GmailTransport(_spec("gmail"), client=_client(_Recorder({}, status=401))).probe()
+
+
+@pytest.mark.parametrize(
+    ("reason", "error"),
+    [
+        ("rateLimitExceeded", MailUnavailableError),
+        ("userRateLimitExceeded", MailUnavailableError),
+        ("insufficientPermissions", MailPermissionError),
+        (None, MailPermissionError),
+    ],
+)
+async def test_gmails_rate_limit_is_not_taken_for_a_refused_sign_in(
+    reason: str | None, error: type[MailError]
+):
+    """Gmail answers both with a 403."""
+
+    def refuse(_request: httpx2.Request) -> httpx2.Response:
+        if reason is None:
+            return httpx2.Response(403, text="<html>Forbidden</html>")
+        return httpx2.Response(403, json={"error": {"code": 403, "errors": [{"reason": reason}]}})
+
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(refuse))
+    with pytest.raises(error):
+        await GmailTransport(_spec("gmail"), client=client).probe()
 
 
 # --- Microsoft Graph -----------------------------------------------------------

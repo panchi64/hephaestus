@@ -8,12 +8,7 @@ import {
   type Rect,
 } from "./popoverPlacement";
 
-export type PanelVariant = "default" | "console";
-
-const PANEL_SURFACE: Record<PanelVariant, string> = {
-  default: "heph-rise bg-surface shadow-2",
-  console: "heph-rise border border-line-strong bg-surface shadow-2",
-};
+const PANEL_SURFACE = "heph-rise border border-line-strong bg-surface shadow-2";
 
 export interface PopoverApi {
   /** Reactive open-state accessor — call it (`open()`) in the trigger. */
@@ -37,8 +32,6 @@ export interface PopoverProps {
   /** Positioning only, for a panel that brings its own frame (`ConstructionReveal`): a card
    *  around it would box the frame and put its shadow on the glass. */
   bare?: boolean;
-  /** `console` is the square, ruled menu for a menu opened from a ruled strip. */
-  variant?: PanelVariant;
   /** Fired on the closed→open edge only, so a caller can refresh what the panel is
    *  about to show. Not fired on close, and never twice for one opening. */
   onOpen?: () => void;
@@ -74,7 +67,6 @@ export interface FloatingPanelProps {
   block?: boolean;
   panelClass?: string;
   bare?: boolean;
-  variant?: PanelVariant;
   /** Right-click on the backdrop. Left unset it does nothing, which is what the
    *  dropdowns want; a context menu passes a handler that closes, so the operator's
    *  next right-click reaches the row underneath instead of the backdrop. */
@@ -180,7 +172,6 @@ export function FloatingPanel(props: FloatingPanelProps): JSX.Element {
           placement={placement()}
           panelClass={props.panelClass}
           bare={props.bare}
-          variant={props.variant}
           onMeasure={measure}
         >
           {props.panel()}
@@ -224,7 +215,6 @@ export function Popover(props: PopoverProps): JSX.Element {
         block={props.block}
         panelClass={props.panelClass}
         bare={props.bare}
-        variant={props.variant}
         panel={() => props.panel({ close })}
       />
     </div>
@@ -238,7 +228,6 @@ function PopoverPanel(props: {
   placement: Placement | null;
   panelClass?: string;
   bare?: boolean;
-  variant?: PanelVariant;
   onMeasure: () => void;
   children: JSX.Element;
 }): JSX.Element {
@@ -259,7 +248,7 @@ function PopoverPanel(props: {
         "fixed z-50",
         // A bare panel also drops the rise: it brings its own arrival, and two
         // entrance animations on nested elements read as a bounce.
-        !props.bare && PANEL_SURFACE[props.variant ?? "default"],
+        !props.bare && PANEL_SURFACE,
         // Scrolling is added only when we actually clamp; Select already scrolls
         // itself and Combobox scrolls an inner element, and nesting a second
         // overflow-auto around either gives the panel two scrollbars.

@@ -16,7 +16,7 @@ from sqlmodel import Session
 from core.db import in_session, init_db, make_engine
 from core.vault import Vault
 from plugins.mail.models import AUTH_PASSWORD, PROVIDER_GMAIL, MailAccount
-from plugins.mail.services import service as mail_service
+from plugins.mail.services import connections
 from plugins.mail.services.models import AccountSpec
 from plugins.mail.services.service import MailService
 from services.credential_store import CredentialStore
@@ -101,7 +101,7 @@ async def test_two_calls_after_a_password_edit_build_one_transport(
 ):
     _Adapter.built = []
     monkeypatch.setattr(_Adapter, "close_gate", None)
-    monkeypatch.setattr(mail_service, "_TRANSPORTS", {PROVIDER_GMAIL: _Adapter})
+    monkeypatch.setattr(connections, "_TRANSPORTS", {PROVIDER_GMAIL: _Adapter})
     engine = make_engine("sqlite:///:memory:")
     init_db(engine)
     vault = Vault(tmp_path / "keyfile.json")
@@ -128,7 +128,7 @@ async def test_two_calls_after_a_password_edit_build_one_transport(
 
     await in_session(engine, work)
     one, two = accounts
-    _ = await service.transport(one)
+    _ = await service.connections.open(one)
 
     def edit(session: Session) -> None:
         stored = session.get(MailAccount, one.id)
@@ -140,15 +140,15 @@ async def test_two_calls_after_a_password_edit_build_one_transport(
 
     gate = Gate()
     monkeypatch.setattr(_Adapter, "close_gate", gate)
-    first = asyncio.create_task(service.transport(one))
+    first = asyncio.create_task(service.connections.open(one))
     second: asyncio.Task[object] | None = None
     try:
         assert await gate.arrived()
-        second = asyncio.create_task(service.transport(one))
+        second = asyncio.create_task(service.connections.open(one))
         done, _ = await asyncio.wait({second}, timeout=OVERLAP_WINDOW_S)
         assert not done
         async with asyncio.timeout(ARRIVAL_S):
-            _ = await service.transport(two)
+            _ = await service.connections.open(two)
     finally:
         gate.release.set()
     assert await first is await second

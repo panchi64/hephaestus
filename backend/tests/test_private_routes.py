@@ -296,6 +296,11 @@ _exempt(
     "DELETE /mail/accounts/{account_id}",
     "POST /mail/accounts/{account_id}/probe",
     "GET /mail/accounts/{account_id}/folders",
+    "GET /mail/accounts/{account_id}/labels",
+    "POST /mail/accounts/{account_id}/labels",
+    "PATCH /mail/accounts/{account_id}/labels",
+    "DELETE /mail/accounts/{account_id}/labels",
+    "PATCH /mail/messages/{message_id}/labels",
     "GET /mail/messages",
     "GET /mail/messages/{message_id}",
     "PATCH /mail/messages/{message_id}",
@@ -306,6 +311,10 @@ _exempt(
     "GET /mail/style-profile",
     "PUT /mail/style-profile",
     "POST /mail/accounts/{account_id}/learn-style",
+    "GET /mail/oauth/clients",
+    "PUT /mail/oauth/clients/{service}",
+    "POST /mail/oauth/start",
+    "POST /mail/oauth/finish",
 )
 _exempt(
     "projects and the operator's own folders",

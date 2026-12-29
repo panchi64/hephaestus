@@ -1,12 +1,19 @@
 import { query, revalidate } from "@solidjs/router";
 import { createMemo, type Accessor } from "solid-js";
-import { api } from "~/lib/api";
+import { api, isApiError } from "~/lib/api";
 import type {
+  AccountInput,
   EmailAccount,
   EmailFolder,
+  EmailLabel,
+  EmailLabels,
   EmailMessage,
   EmailUrgency,
+  LabelChange,
+  OAuthClient,
+  RenamedLabels,
   ReplySuggestion,
+  SignInService,
 } from "./model";
 
 /* ── Backend DTOs → seam types ────────────────────────────────────────────── */
@@ -17,6 +24,7 @@ interface AccountOut {
   address: string;
   provider: string;
   authKind: string;
+  config: Record<string, unknown>;
   enabled: boolean;
   status: string;
   errorDetail: string | null;
@@ -29,6 +37,12 @@ interface FolderOut {
   name: string;
   role: string;
   count: number;
+}
+
+interface LabelListOut {
+  labels: EmailLabel[];
+  supported: boolean;
+  blocked: string | null;
 }
 
 interface MessageOut {
@@ -46,8 +60,10 @@ interface MessageOut {
   flagged: boolean;
   urgency: string;
   tags: string[];
+  labels: EmailLabel[];
   spam: boolean;
   summary: string;
+  messageId: string | null;
   replyText: string;
   quotedText: string | null;
   signature: string | null;
@@ -69,6 +85,11 @@ function toAccount(dto: AccountOut): EmailAccount {
     name: dto.name,
     address: dto.address,
     provider: dto.provider,
+    signsIn: dto.authKind === "oauth",
+    config: dto.config,
+    enabled: dto.enabled,
+    failure:
+      dto.status === "error" ? (dto.errorDetail ?? "it didn't answer") : null,
   };
 }
 
@@ -107,8 +128,10 @@ function toMessage(dto: MessageOut): EmailMessage {
     read: dto.read,
     urgency: toUrgency(dto.urgency),
     tags: dto.tags,
+    labels: dto.labels,
     spam: dto.spam,
     summary: dto.summary,
+    messageId: dto.messageId,
   };
 }
 
@@ -123,6 +146,97 @@ const getAccounts = query(fetchAccounts, "mail-accounts");
 
 export function useEmailAccounts(): Accessor<EmailAccount[]> {
   return createMemo(() => getAccounts());
+}
+
+export async function createAccount(
+  provider: string,
+  input: AccountInput,
+): Promise<EmailAccount> {
+  const made = await api.post<AccountOut>("/mail/accounts", {
+    provider,
+    ...input,
+  });
+  refreshMail();
+  return toAccount(made);
+}
+
+export async function updateAccount(
+  id: string,
+  patch: Partial<AccountInput> & { enabled?: boolean },
+): Promise<EmailAccount> {
+  const changed = await api.patch<AccountOut>(`/mail/accounts/${id}`, patch);
+  refreshMail();
+  return toAccount(changed);
+}
+
+/** Connects to the account's servers. A refusal is in the answer's `failure`, not thrown. */
+export async function testAccount(id: string): Promise<EmailAccount> {
+  const tested = await api.post<AccountOut>(`/mail/accounts/${id}/probe`);
+  refreshMail();
+  return toAccount(tested);
+}
+
+export async function removeAccount(id: string): Promise<void> {
+  await api.del(`/mail/accounts/${id}`);
+  // Only the list: the open mailbox's reads would fail on the account just removed.
+  void revalidate(getAccounts.key);
+}
+
+/* ── Google and Microsoft sign-in ─────────────────────────────────────────── */
+
+const getOAuthClients = query(
+  () => api.get<OAuthClient[]>("/mail/oauth/clients"),
+  "mail-oauth-clients",
+);
+
+export function useOAuthClients(): Accessor<OAuthClient[]> {
+  return createMemo(() => getOAuthClients());
+}
+
+export function refreshOAuthClients(): void {
+  void revalidate(getOAuthClients.key);
+}
+
+/** Saves this install's OAuth client. Without a secret, the stored one stays. */
+export async function saveOAuthClient(
+  service: SignInService,
+  clientId: string,
+  clientSecret: string,
+): Promise<void> {
+  await api.put(`/mail/oauth/clients/${service}`, {
+    client_id: clientId,
+    client_secret: clientSecret || null,
+  });
+  refreshOAuthClients();
+}
+
+/** Begins a sign-in and returns the consent page's address. With an account, the
+ *  sign-in reconnects it. */
+export async function startSignIn(
+  service: SignInService,
+  origin: string,
+  target: { name: string } | { accountId: string },
+): Promise<string> {
+  const started = await api.post<{ url: string }>("/mail/oauth/start", {
+    service,
+    origin,
+    ...("accountId" in target
+      ? { account_id: target.accountId }
+      : { name: target.name }),
+  });
+  return started.url;
+}
+
+export async function finishSignIn(
+  state: string,
+  code: string,
+): Promise<EmailAccount> {
+  const account = await api.post<AccountOut>("/mail/oauth/finish", {
+    state,
+    code,
+  });
+  refreshMail();
+  return toAccount(account);
 }
 
 /* ── Folders ──────────────────────────────────────────────────────────────── */
@@ -141,6 +255,65 @@ export function useEmailFolders(
   accountId: () => string,
 ): Accessor<EmailFolder[]> {
   return createMemo(() => getFolders(accountId()));
+}
+
+/* ── Labels ───────────────────────────────────────────────────────────────── */
+
+const labelsPath = (accountId: string): string =>
+  `/mail/accounts/${accountId}/labels`;
+
+/** An id can be a name with a slash in it, so it goes in the query. */
+const labelPath = (accountId: string, labelId: string): string =>
+  `${labelsPath(accountId)}?${new URLSearchParams({ label_id: labelId })}`;
+
+const getLabels = query(async (accountId: string): Promise<EmailLabels> => {
+  if (!accountId) return { labels: [], supported: false, blocked: false };
+  const { labels, supported, blocked } = await api.get<LabelListOut>(
+    labelsPath(accountId),
+  );
+  return { labels, supported, blocked: blocked !== null };
+}, "mail-labels");
+
+export function useEmailLabels(accountId: () => string): Accessor<EmailLabels> {
+  return createMemo(() => getLabels(accountId()));
+}
+
+export async function createLabel(
+  accountId: string,
+  name: string,
+): Promise<EmailLabel> {
+  const made = await api.post<EmailLabel>(labelsPath(accountId), { name });
+  refreshFolders();
+  return made;
+}
+
+/** Every label that changed, by its old id: the ones nested under it change along, and an id
+ *  can be a name. */
+export async function renameLabel(
+  accountId: string,
+  labelId: string,
+  name: string,
+): Promise<RenamedLabels> {
+  const path = labelPath(accountId, labelId);
+  const renamed = await api.patch<RenamedLabels>(path, { name });
+  refreshMail();
+  return renamed;
+}
+
+export async function deleteLabel(
+  accountId: string,
+  labelId: string,
+): Promise<void> {
+  await api.del(labelPath(accountId, labelId));
+  refreshMail();
+}
+
+export async function changeLabels(
+  messageId: string,
+  change: LabelChange,
+): Promise<void> {
+  await api.patch(`/mail/messages/${messageId}/labels`, change);
+  pollMessages();
 }
 
 /* ── Messages ─────────────────────────────────────────────────────────────── */
@@ -171,7 +344,13 @@ const getSpam = query(async (account: string): Promise<EmailMessage[]> => {
 
 const getMessage = query(async (id: string | null) => {
   if (!id) return null;
-  return toMessage(await api.get<MessageOut>(`/mail/messages/${id}`));
+  try {
+    return toMessage(await api.get<MessageOut>(`/mail/messages/${id}`));
+  } catch (err) {
+    // It left the folder, here or in another mail app.
+    if (isApiError(err) && err.status === 404) return null;
+    throw err;
+  }
 }, "mail-message");
 
 /**
@@ -198,7 +377,33 @@ function refreshEmailMessages(): void {
 /** Invalidate every mail read, for a Retry. */
 export function refreshMail(): void {
   refreshEmailMessages();
-  void revalidate([getAccounts.key, getSuggestions.key]);
+  void revalidate([getAccounts.key, getLabels.key, getSuggestions.key]);
+}
+
+/** Picks up what the backend has synced meanwhile. The folders and labels are left out, since
+ *  each read of those goes to the mail server; `refreshFolders` has them. */
+export function pollMessages(): void {
+  void revalidate([getMessages.key, getSpam.key, getMessage.key]);
+}
+
+export function refreshFolders(): void {
+  void revalidate([getFolders.key, getLabels.key]);
+}
+
+/** Checks a folder against the mail server now, for changes made elsewhere, which otherwise
+ *  happens in the background. The inbox when `folderId` is empty. */
+export async function syncFolder(
+  accountId: string,
+  folderId: string,
+): Promise<void> {
+  const params = new URLSearchParams({
+    account_id: accountId,
+    refresh: "true",
+    limit: "1",
+  });
+  if (folderId) params.set("folder", folderId);
+  await api.get<MessageOut[]>(`/mail/messages?${params}`);
+  refreshMail();
 }
 
 /** The account's recent messages flagged as spam, which the listing leaves out. */
@@ -208,7 +413,8 @@ export function useEmailSpam(
   return createMemo(() => getSpam(accountId()));
 }
 
-/** One message with its body, fetched from the provider on first open, then cached. */
+/** One message with its body, fetched from the provider on first open, then cached. Null once
+ *  it has left the folder it was listed in. */
 export function useEmailMessage(
   messageId: () => string | null,
 ): Accessor<EmailMessage | null> {
@@ -248,6 +454,8 @@ export async function sendMessage(input: {
   subject: string;
   body: string;
   cc?: string[];
+  /** The `messageId` of the email this answers, which threads the reply. */
+  inReplyTo?: string | null;
 }): Promise<string> {
   const result = await api.post<SendResult>("/mail/send", {
     account_id: input.accountId,
@@ -255,20 +463,8 @@ export async function sendMessage(input: {
     subject: input.subject,
     body: input.body,
     cc: input.cc,
+    in_reply_to: input.inReplyTo,
   });
-  refreshEmailMessages();
-  return result.messageId;
-}
-
-export async function replyToMessage(
-  messageId: string,
-  body: string,
-  replyAll = false,
-): Promise<string> {
-  const result = await api.post<SendResult>(
-    `/mail/messages/${messageId}/reply`,
-    { body, reply_all: replyAll },
-  );
   refreshEmailMessages();
   return result.messageId;
 }

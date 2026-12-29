@@ -1,23 +1,17 @@
 """Mail surface — the Email screen's REST contract.
 
-Thin pass-throughs to :class:`~plugins.mail.services.service.MailService`; every decision the
-screen appears to make (what's urgent, what's spam, which folder is Sent, whether a
-provider supports a move) was already made below this layer. Out-shapes are camelCase to
-match the frontend's ``email`` seam, and message bodies come back decrypted — the operator
-owns their own mail.
+Thin pass-throughs to :class:`~plugins.mail.services.service.MailService`. Two things are left
+out on purpose:
 
-Two things are deliberately *not* here:
-
-- **No approval gate on sending.** An operator pressing SEND in their own client has
-  already consented; the gate belongs on the *agent's* tool (``plugins/mail/tools.py``),
-  which is a different actor asking for a different thing.
-- **No untrusted fencing.** Fencing is for content on its way into a *model's* context
-  (`XC-SEC-5`). This content is on its way to a human reading their own inbox, where a
-  fence would be noise.
+- **No approval gate on sending.** The operator pressing Send has consented; the gate is on
+  the agent's tool (``plugins/mail/tools.py``).
+- **No untrusted fencing.** That is for content entering a model's context (`XC-SEC-5`), and
+  this goes to a person.
 
 Domain errors map here rather than leaking: a missing account/message is 404, a rejected
-credential is 401, an unreachable provider is 503 (the caller retries or reads the cache),
-an unsupported operation is 409, and anything else the operator can act on is 400.
+credential is 502, an unreachable provider is 503 (the caller retries or reads the cache),
+a taken name, an unsupported operation or a sign-in that doesn't cover one is 409, and
+anything else the operator can act on is 400.
 """
 
 from __future__ import annotations
@@ -36,8 +30,10 @@ from .services import (
     AccountView,
     DraftView,
     MailAuthError,
+    MailConflictError,
     MailError,
     MailFolder,
+    MailReconnectError,
     MailService,
     MailUnavailableError,
     MailUnsupportedError,
@@ -55,6 +51,8 @@ class AccountOut(CamelModel):
     address: str
     provider: str
     auth_kind: str
+    # Hosts, ports and the like, so an edit form can start from them.
+    config: dict[str, object]
     enabled: bool
     # Last known reachability, recorded by a probe or a sync (`XC-DEG-3`).
     status: str
@@ -70,6 +68,13 @@ class FolderOut(CamelModel):
     # folder without telling IMAP special-use flags apart from Gmail label ids.
     role: str
     count: int
+
+
+class LabelOut(CamelModel):
+    """One of the operator's own labels. Its id also lists its messages, as a folder's does."""
+
+    id: str
+    name: str
 
 
 class MessageOut(CamelModel):
@@ -91,9 +96,13 @@ class MessageOut(CamelModel):
     read: bool
     flagged: bool
     urgency: str
+    # What a row shows: label names, then triage categories. `labels` is what can be changed.
     tags: list[str]
+    labels: list[LabelOut]
     spam: bool
     summary: str
+    # RFC 5322 Message-ID, which a reply sends back as `in_reply_to` to be threaded.
+    message_id: str | None
     # `EMAIL-4`: the sender's own prose, split from what they quoted and their sign-off, so
     # a reading pane can show the reply without the whole thread under it.
     reply_text: str = ""
@@ -130,6 +139,7 @@ class AccountCreate(BaseModel):
 
 class AccountUpdate(BaseModel):
     name: str | None = None
+    address: str | None = None
     config: dict[str, object] | None = None
     password: str | None = None
     enabled: bool | None = None
@@ -147,6 +157,9 @@ class SendRequest(BaseModel):
     body: str = ""
     cc: list[str] | None = None
     bcc: list[str] | None = None
+    # The Message-ID being replied to. Unlike the reply route, it works for an email that has
+    # left the cache since the reply was begun.
+    in_reply_to: str | None = None
 
 
 class ReplyRequest(BaseModel):
@@ -158,13 +171,14 @@ class StyleProfileUpdate(BaseModel):
     profile: str
 
 
-def _account_out(view: AccountView) -> AccountOut:
+def account_out(view: AccountView) -> AccountOut:
     return AccountOut(
         id=view.id,
         name=view.name,
         address=view.address,
         provider=view.provider,
         auth_kind=view.auth_kind,
+        config=view.config,
         enabled=view.enabled,
         status=view.status,
         error_detail=view.error_detail,
@@ -184,6 +198,14 @@ def _folder_out(account_id: str, folder: MailFolder) -> FolderOut:
     )
 
 
+def _tags_out(view: MessageView) -> list[str]:
+    """The operator's own labels, then the triage categories that don't repeat one. Every
+    email listed under a label has it, so that one goes unsaid."""
+    own = [label.name for label in view.labels if label.id != view.folder]
+    said = {label.name.casefold() for label in view.labels}
+    return [*own, *(tag for tag in view.tags if tag.casefold() not in said)]
+
+
 def _message_out(view: MessageView, detail: MessageDetail | None = None) -> MessageOut:
     return MessageOut(
         id=view.id,
@@ -199,9 +221,11 @@ def _message_out(view: MessageView, detail: MessageDetail | None = None) -> Mess
         read=view.seen,
         flagged=view.flagged,
         urgency=view.urgency,
-        tags=list(view.tags),
+        tags=_tags_out(view),
+        labels=[LabelOut(id=label.id, name=label.name) for label in view.labels],
         spam=view.spam,
         summary=view.summary or "",
+        message_id=view.message_id,
         reply_text=detail.reply_text if detail is not None else "",
         quoted_text=detail.quoted_text if detail is not None else None,
         signature=detail.signature if detail is not None else None,
@@ -220,7 +244,7 @@ def _profile_out(stored: StyleProfileView | None) -> StyleProfileOut | None:
     )
 
 
-def _fail(exc: MailError) -> HTTPException:
+def fail(exc: MailError) -> HTTPException:
     """The one place the domain's error taxonomy becomes status codes, so every endpoint
     reports the same failure the same way."""
     if isinstance(exc, MailAuthError):
@@ -228,7 +252,7 @@ def _fail(exc: MailError) -> HTTPException:
         return HTTPException(status_code=502, detail=str(exc))
     if isinstance(exc, MailUnavailableError):
         return HTTPException(status_code=503, detail=str(exc))
-    if isinstance(exc, MailUnsupportedError):
+    if isinstance(exc, MailConflictError | MailUnsupportedError | MailReconnectError):
         return HTTPException(status_code=409, detail=str(exc))
     return HTTPException(status_code=400, detail=str(exc))
 
@@ -236,38 +260,46 @@ def _fail(exc: MailError) -> HTTPException:
 # --- accounts ----------------------------------------------------------------
 
 
+def _address(raw: str) -> str:
+    address = raw.strip()
+    if not address:
+        raise HTTPException(status_code=422, detail="Enter the account's email address.")
+    return address
+
+
 @router.get("/accounts", response_model=list[AccountOut])
 async def list_accounts(request: Request) -> list[AccountOut]:
     return [
-        _account_out(v) for v in await deps.service(request, MailService).list_accounts(OPERATOR_ID)
+        account_out(v) for v in await deps.service(request, MailService).list_accounts(OPERATOR_ID)
     ]
 
 
 @router.post("/accounts", status_code=201, response_model=AccountOut)
 async def create_account(body: AccountCreate, request: Request) -> AccountOut:
-    if not body.address.strip():
-        raise HTTPException(status_code=422, detail="Enter the account's email address.")
+    address = _address(body.address)
     try:
         view = await deps.service(request, MailService).create_account(
             OPERATOR_ID,
-            name=body.name or body.address,
-            address=body.address,
+            name=body.name.strip() or address,
+            address=address,
             provider=body.provider,
             config=body.config,
             password=body.password,
         )
     except MailError as exc:
-        raise _fail(exc) from exc
-    return _account_out(view)
+        raise fail(exc) from exc
+    return account_out(view)
 
 
 @router.patch("/accounts/{account_id}", response_model=AccountOut)
 async def update_account(account_id: str, body: AccountUpdate, request: Request) -> AccountOut:
+    address = _address(body.address) if body.address is not None else None
     try:
         view = await deps.service(request, MailService).update_account(
             OPERATOR_ID,
             account_id,
-            name=body.name,
+            name=(body.name or "").strip() or None,
+            address=address,
             config=body.config,
             password=body.password,
             enabled=body.enabled,
@@ -275,8 +307,8 @@ async def update_account(account_id: str, body: AccountUpdate, request: Request)
     except NotFoundError:
         raise gone("mail account") from None
     except MailError as exc:
-        raise _fail(exc) from exc
-    return _account_out(view)
+        raise fail(exc) from exc
+    return account_out(view)
 
 
 @router.delete("/accounts/{account_id}", status_code=204)
@@ -295,7 +327,7 @@ async def probe_account(account_id: str, request: Request) -> AccountOut:
         view = await deps.service(request, MailService).probe_account(OPERATOR_ID, account_id)
     except NotFoundError:
         raise gone("mail account") from None
-    return _account_out(view)
+    return account_out(view)
 
 
 @router.get("/accounts/{account_id}/folders", response_model=list[FolderOut])
@@ -305,7 +337,7 @@ async def list_folders(account_id: str, request: Request) -> list[FolderOut]:
     except NotFoundError:
         raise gone("mail account") from None
     except MailError as exc:
-        raise _fail(exc) from exc
+        raise fail(exc) from exc
     return [_folder_out(account_id, folder) for folder in folders]
 
 
@@ -337,7 +369,7 @@ async def list_messages(
     except NotFoundError:
         raise gone("mail account") from None
     except MailError as exc:
-        raise _fail(exc) from exc
+        raise fail(exc) from exc
     return [_message_out(v) for v in views]
 
 
@@ -348,7 +380,7 @@ async def read_message(message_id: str, request: Request) -> MessageOut:
     except NotFoundError:
         raise gone("message") from None
     except MailError as exc:
-        raise _fail(exc) from exc
+        raise fail(exc) from exc
     return _message_out(detail.message, detail)
 
 
@@ -363,7 +395,7 @@ async def update_message(message_id: str, body: MessageUpdate, request: Request)
     except NotFoundError:
         raise gone("message") from None
     except MailError as exc:
-        raise _fail(exc) from exc
+        raise fail(exc) from exc
 
 
 @router.delete("/messages/{message_id}", status_code=204)
@@ -373,7 +405,7 @@ async def delete_message(message_id: str, request: Request) -> None:
     except NotFoundError:
         raise gone("message") from None
     except MailError as exc:
-        raise _fail(exc) from exc
+        raise fail(exc) from exc
 
 
 @router.get("/messages/{message_id}/suggestions", response_model=list[ReplySuggestionOut])
@@ -385,13 +417,13 @@ async def reply_suggestions(
     reopening a message doesn't re-spend model calls; a workspace with no utility model
     bound simply gets none (degraded, not an error)."""
     try:
-        drafts = await deps.service(request, MailService).suggest_replies(
+        drafts = await deps.service(request, MailService).replies.suggest(
             OPERATOR_ID, message_id, count=max(1, min(count, 5))
         )
     except NotFoundError:
         raise gone("message") from None
     except MailError as exc:
-        raise _fail(exc) from exc
+        raise fail(exc) from exc
     return [_suggestion_out(d) for d in drafts]
 
 
@@ -411,11 +443,12 @@ async def send_message(body: SendRequest, request: Request) -> SendResult:
             body=body.body,
             cc=body.cc,
             bcc=body.bcc,
+            in_reply_to=body.in_reply_to,
         )
     except NotFoundError:
         raise gone("mail account") from None
     except MailError as exc:
-        raise _fail(exc) from exc
+        raise fail(exc) from exc
     return SendResult(message_id=sent_id)
 
 
@@ -428,7 +461,7 @@ async def reply_to_message(message_id: str, body: ReplyRequest, request: Request
     except NotFoundError:
         raise gone("message") from None
     except MailError as exc:
-        raise _fail(exc) from exc
+        raise fail(exc) from exc
     return SendResult(message_id=sent_id)
 
 
@@ -459,9 +492,9 @@ async def learn_style(account_id: str, request: Request) -> StyleProfileOut | No
     alone — their own description outranks ours."""
     service = deps.service(request, MailService)
     try:
-        _ = await service.learn_style(OPERATOR_ID, account_id)
+        _ = await service.replies.learn_style(OPERATOR_ID, account_id)
     except NotFoundError:
         raise gone("mail account") from None
     except MailError as exc:
-        raise _fail(exc) from exc
+        raise fail(exc) from exc
     return _profile_out(await service.profiles.get(OPERATOR_ID))

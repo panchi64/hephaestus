@@ -17,10 +17,46 @@ Two rules make the seam worth having:
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 from typing import Protocol, runtime_checkable
 
-from .models import MailBody, MailFolder, MailHeader, OutgoingMail, TransportCapabilities
+from .models import (
+    MailBody,
+    MailFolder,
+    MailHeader,
+    MailLabel,
+    MessageState,
+    OutgoingMail,
+    TransportCapabilities,
+)
+
+
+class LabelStore(Protocol):
+    """The operator's own labels on one account: never the service's own, such as an inbox."""
+
+    async def all(self) -> list[MailLabel]:
+        """Every label. Raises :class:`~plugins.mail.services.errors.MailUnsupportedError`
+        when this server turns out to have none, and
+        :class:`~plugins.mail.services.errors.MailReconnectError` when the sign-in doesn't
+        cover them."""
+        ...
+
+    async def create(self, name: str) -> MailLabel: ...
+
+    async def rename(self, label: MailLabel, name: str) -> Mapping[str, MailLabel]:
+        """Rename ``label``. Returns what changed by its old id: some services identify a
+        label by its name, and the ones nested under it are renamed along."""
+        ...
+
+    async def delete(self, label: MailLabel) -> None:
+        """Take the label off every message and remove it. No message is deleted."""
+        ...
+
+    async def apply(
+        self, folder: str, uid: str, *, add: Sequence[MailLabel], remove: Sequence[MailLabel]
+    ) -> None:
+        """Change which labels one message carries."""
+        ...
 
 
 @runtime_checkable
@@ -40,15 +76,24 @@ class MailTransport(Protocol):
         ...
 
     async def list_folders(self) -> list[MailFolder]:
-        """Every mailbox on the account, each stamped with a normalized role."""
+        """Every mailbox on the account, each stamped with a normalized role. One that is a
+        label is left to :meth:`labels`."""
+        ...
+
+    def labels(self) -> LabelStore | None:
+        """The account's labels, or ``None`` where the service has none."""
         ...
 
     async def list_messages(
-        self, folder: str, *, limit: int = 50, since_uid: str | None = None
+        self, folder: str, *, limit: int = 50, known: Collection[str] = ()
     ) -> list[MailHeader]:
-        """Newest-first headers from ``folder``. ``since_uid`` requests only what arrived
-        after a previously-seen uid — the incremental path the sync loop uses so a
-        re-sync costs one small request rather than a full listing."""
+        """Headers of the newest ``limit`` messages in ``folder``, newest first, without
+        those in ``known``. A folder, or a label's id."""
+        ...
+
+    async def check(self, folder: str, uids: Sequence[str]) -> dict[str, MessageState | None]:
+        """What each message says now, without reading its content. ``None`` is a message
+        the server says has left ``folder``; one it says nothing about is left out."""
         ...
 
     async def fetch(self, folder: str, uid: str) -> MailBody:

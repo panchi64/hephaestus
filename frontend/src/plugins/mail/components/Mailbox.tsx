@@ -1,43 +1,60 @@
-import { createSignal, onSettled, Show, type Accessor } from "solid-js";
+import { createSignal, onSettled, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   Button,
-  Drawer,
+  confirmThen,
+  errorText,
   Panel,
   toast,
-  errorText,
   type HeaderReadout,
 } from "~/ui";
+import { createInFlight } from "~/lib/inFlight";
 import { createSettled } from "~/lib/settled";
+import { usePoll } from "~/lib/usePoll";
 import type { ComposeStart } from "../compose";
 import {
+  deleteLabel,
   markMessage,
+  pollMessages,
+  refreshFolders,
+  syncFolder,
   useEmailFolders,
+  useEmailLabels,
   useEmailMessages,
   useEmailSpam,
 } from "../data";
+import { foldersCollapsed } from "../folderColumn";
 import { inboxFolderId } from "../folders";
-import type { EmailAccount, EmailFolder, EmailMessage } from "../model";
-import { AccountFolderRail } from "./AccountFolderRail";
+import type { EmailLabel, EmailMessage, RenamedLabels } from "../model";
+import { FolderColumn, FolderMenu, type FolderListProps } from "./Folders";
+import { LabelDialog } from "./LabelDialog";
 import { MessageList } from "./MessageList";
 import { ReadingPane } from "./ReadingPane";
 
+// A read lists new mail once a minute at most, and shows what the one before it had checked
+// in the background.
+const MESSAGE_POLL_MS = 30_000;
+const FOLDER_POLL_MS = 120_000;
+
 export interface MailboxProps {
-  accounts: Accessor<EmailAccount[]>;
   accountId: string;
-  onAccountSelect: (account: EmailAccount) => void;
-  /** The small-screen accounts and folders drawer. */
-  sidebarOpen: boolean;
-  onSidebarClose: () => void;
+  /** Nothing is read from its mail server unless asked for. */
+  paused: boolean;
   onReply: (start: ComposeStart) => void;
   /** Hands the page header this mailbox's readouts, and takes them back on unmount. */
   onReadouts: (read: (() => HeaderReadout[]) | undefined) => void;
 }
 
+/** One account's folders, messages and open message. Mounted anew for each account, since
+ *  the folder and message picked in one mean nothing in another. */
 export function Mailbox(props: MailboxProps): JSX.Element {
   const [pickedFolderId, setPickedFolderId] = createSignal("");
   const [spamView, setSpamView] = createSignal(false);
   const [messageId, setMessageId] = createSignal<string | null>(null);
+  /** The label being named: a new one when it holds none. */
+  const [naming, setNaming] = createSignal<{ label?: EmailLabel } | null>(null);
+  /** The folders being read again. */
+  const syncing = createInFlight();
 
   const folders = useEmailFolders(() => props.accountId);
   const settledFolders = createSettled(folders);
@@ -46,6 +63,9 @@ export function Mailbox(props: MailboxProps): JSX.Element {
     inboxFolderId(settledFolders.value() ?? [], props.accountId);
   const messages = useEmailMessages(() => props.accountId, folderId);
   const spam = useEmailSpam(() => props.accountId);
+  const labels = useEmailLabels(() => props.accountId);
+  const settledLabels = createSettled(labels);
+  const allLabels = () => settledLabels.value()?.labels ?? [];
   const settledMessages = createSettled(messages);
   const settledSpam = createSettled(spam);
 
@@ -63,12 +83,6 @@ export function Mailbox(props: MailboxProps): JSX.Element {
     setPickedFolderId(folder);
     setSpamView(spamOnly);
     setMessageId(null);
-    props.onSidebarClose();
-  }
-
-  function selectAccount(account: EmailAccount): void {
-    show("", false);
-    props.onAccountSelect(account);
   }
 
   function openMessage(message: EmailMessage): void {
@@ -81,20 +95,69 @@ export function Mailbox(props: MailboxProps): JSX.Element {
     }
   }
 
-  const rail = () => (
-    <AccountFolderRail
-      accounts={props.accounts}
-      folders={folders}
-      selectedAccountId={props.accountId}
-      selectedFolderId={spamView() ? "" : folderId()}
-      // A count that hasn't been read can't say there is no spam, so the row shows.
-      spam={flagged() === 0 ? undefined : { count: flagged() }}
-      spamSelected={spamView()}
-      onAccountSelect={selectAccount}
-      onFolderSelect={(folder: EmailFolder) => show(folder.id, false)}
-      onSpamSelect={() => show("", true)}
-    />
-  );
+  function refresh(): void {
+    const { accountId } = props;
+    const folder = folderId();
+    syncing
+      .run(folder, () => syncFolder(accountId, folder))
+      .catch((err: unknown) =>
+        toast.error(`Couldn't refresh the messages: ${errorText(err)}`),
+      );
+  }
+
+  /** A rename can change the ids of a label and those under it, and the open list goes by one. */
+  function followRename(renamed: RenamedLabels): void {
+    const open = renamed[pickedFolderId()];
+    if (open) setPickedFolderId(open.id);
+  }
+
+  async function removeLabel(label: EmailLabel): Promise<void> {
+    const { accountId } = props;
+    const removed = await confirmThen({
+      title: `Delete "${label.name}"?`,
+      detail: "The label comes off every email that has it. The emails stay.",
+      confirmLabel: "Delete",
+      tone: "alert",
+      run: () => deleteLabel(accountId, label.id),
+      failure: (err) => `Couldn't delete "${label.name}": ${errorText(err)}`,
+    });
+    if (removed && pickedFolderId() === label.id) show("", false);
+  }
+
+  const folderList: FolderListProps = {
+    folders,
+    get selectedFolderId() {
+      return spamView() ? "" : folderId();
+    },
+    // A count that hasn't been read can't say there is no spam, so the row shows.
+    get spam() {
+      return flagged() === 0 ? undefined : { count: flagged() };
+    },
+    get spamSelected() {
+      return spamView();
+    },
+    onFolderSelect: (folder) => show(folder.id, false),
+    onSpamSelect: () => show("", true),
+    labels: {
+      labels,
+      onSelect: (label) => show(label.id, false),
+      onCreate: () => setNaming({}),
+      onRename: (label) => setNaming({ label }),
+      onDelete: (label) => void removeLabel(label),
+    },
+  };
+  /** What the message list is showing, which the closed column no longer says. */
+  const listName = () => {
+    if (spamView()) return "Spam flagged";
+    const listed = [...(settledFolders.value() ?? []), ...allLabels()];
+    return listed.find(({ id }) => id === folderId())?.name ?? "Messages";
+  };
+
+  usePoll(pollMessages, MESSAGE_POLL_MS, { visibleOnly: true });
+  usePoll(refreshFolders, FOLDER_POLL_MS, {
+    visibleOnly: true,
+    while: () => !props.paused,
+  });
 
   onSettled(() => {
     props.onReadouts(() =>
@@ -107,87 +170,105 @@ export function Mailbox(props: MailboxProps): JSX.Element {
   });
 
   return (
-    <>
-      <Drawer
-        dirty={false}
-        open={props.sidebarOpen}
-        onClose={() => props.onSidebarClose()}
-        title="Accounts and folders"
-        side="left"
-      >
-        {rail()}
-      </Drawer>
-
-      <div class="flex h-full min-h-0 gap-4">
-        <aside class="hidden w-48 shrink-0 flex-col gap-4 lg:flex">
-          {rail()}
+    <div class="flex h-full min-h-0 gap-4">
+      <Show when={!foldersCollapsed()}>
+        <aside class="w-48 shrink-0 max-lg:hidden">
+          <FolderColumn {...folderList} />
         </aside>
+      </Show>
 
-        {/* Below md the list and the open message take turns. */}
-        <section
-          class={[
-            "min-h-0 min-w-0 flex-col md:flex md:w-72 md:flex-none md:shrink-0",
-            messageId() ? "hidden" : "flex flex-1",
-          ]}
-        >
-          <Panel
-            label={spamView() ? "Spam flagged" : "Messages"}
-            meta={
+      {/* Below md the list and the open message take turns. */}
+      <section
+        class={[
+          "min-h-0 min-w-0 flex-col md:flex md:w-72 md:flex-none md:shrink-0",
+          messageId() ? "hidden" : "flex flex-1",
+        ]}
+      >
+        <Panel
+          label={listName()}
+          meta={
+            <>
               <Show when={spamView()}>
                 <Button
                   variant="ghost"
                   size="sm"
+                  leading="chevron-left"
+                  aria-label="Back to inbox"
                   onClick={() => show("", false)}
                 >
-                  Back to inbox
+                  Inbox
                 </Button>
               </Show>
-            }
-            flush
-            class="flex min-h-0 flex-1 flex-col"
-          >
-            <div class="min-h-0 flex-1 overflow-y-auto">
-              <Show
-                when={spamView()}
-                fallback={
-                  <MessageList
-                    messages={messages}
-                    selectedId={messageId()}
-                    emptyMessage="No messages"
-                    emptyHint="This folder is empty."
-                    onOpen={openMessage}
-                  />
-                }
-              >
-                <MessageList
-                  messages={spam}
-                  selectedId={messageId()}
-                  emptyMessage="No spam flagged"
-                  onOpen={openMessage}
-                />
-              </Show>
-            </div>
-          </Panel>
-        </section>
-
-        <section
-          class={[
-            "min-h-0 min-w-0 flex-1 flex-col gap-4 md:flex",
-            messageId() ? "flex" : "hidden",
-          ]}
+              <Button
+                variant="ghost"
+                size="sm"
+                leading="refresh"
+                aria-label="Refresh messages"
+                title="Refresh messages"
+                pending={syncing.has(folderId())}
+                onClick={refresh}
+              />
+              <div class={foldersCollapsed() ? undefined : "lg:hidden"}>
+                <FolderMenu {...folderList} iconOnly={spamView()} />
+              </div>
+            </>
+          }
+          flush
+          fill
+          scroll
+          class="max-h-full"
         >
-          <div class="md:hidden">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setMessageId(null)}
-            >
-              Back to messages
-            </Button>
-          </div>
-          <ReadingPane messageId={messageId()} onReply={props.onReply} />
-        </section>
-      </div>
-    </>
+          <Show
+            when={spamView()}
+            fallback={
+              <MessageList
+                messages={messages}
+                selectedId={messageId()}
+                emptyMessage="No messages"
+                emptyHint={
+                  props.paused
+                    ? "This account is paused. Refresh to check this folder now."
+                    : "This folder is empty."
+                }
+                onOpen={openMessage}
+              />
+            }
+          >
+            <MessageList
+              messages={spam}
+              selectedId={messageId()}
+              emptyMessage="No spam flagged"
+              onOpen={openMessage}
+            />
+          </Show>
+        </Panel>
+      </section>
+
+      <section
+        class={[
+          "scrollbar-thin min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto md:flex",
+          messageId() ? "flex" : "hidden",
+        ]}
+      >
+        <div class="md:hidden">
+          <Button variant="ghost" size="sm" onClick={() => setMessageId(null)}>
+            Back to messages
+          </Button>
+        </div>
+        <ReadingPane messageId={messageId()} onReply={props.onReply} />
+      </section>
+
+      <Show when={naming()} keyed>
+        {({ label }) => (
+          <LabelDialog
+            accountId={props.accountId}
+            labels={allLabels()}
+            label={label}
+            onRenamed={followRename}
+            onClose={() => setNaming(null)}
+          />
+        )}
+      </Show>
+    </div>
   );
 }

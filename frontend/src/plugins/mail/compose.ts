@@ -9,8 +9,9 @@ export interface ComposeFields {
 /** What a compose drawer opens with. */
 export interface ComposeStart extends ComposeFields {
   accountId: string;
-  /** The message being replied to, or null for a new one. */
-  replyTo: string | null;
+  /** What the reply needs of the email it answers, which can leave the folder before it is
+   *  sent. Null for a new message. */
+  replyTo: Pick<EmailMessage, "messageId"> | null;
 }
 
 export function newMessage(accountId: string): ComposeStart {
@@ -20,7 +21,7 @@ export function newMessage(accountId: string): ComposeStart {
 export function replyTo(message: EmailMessage, body = ""): ComposeStart {
   return {
     accountId: message.accountId,
-    replyTo: message.id,
+    replyTo: { messageId: message.messageId },
     to: message.from,
     subject: replySubject(message.subject),
     body,

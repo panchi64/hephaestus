@@ -9,14 +9,30 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
+from email.message import EmailMessage
 from typing import override
 
 import aioimaplib
+import aiosmtplib
 import pytest
 
 from plugins.mail.services.errors import MailAuthError, MailError, MailUnavailableError
-from plugins.mail.services.imap import ImapTransport, first_literal, parse_list_line, search_uids
-from plugins.mail.services.models import ROLE_SENT, ROLE_SPAM, AccountSpec
+from plugins.mail.services.gmail_imap import is_label
+from plugins.mail.services.imap import ImapTransport
+from plugins.mail.services.imap_wire import (
+    encode_name,
+    fetched,
+    first_literal,
+    parse_list_line,
+    search_uids,
+)
+from plugins.mail.services.models import (
+    ROLE_SENT,
+    ROLE_SPAM,
+    AccountSpec,
+    MailAddress,
+    OutgoingMail,
+)
 
 RAW = (
     b"From: Ada Lovelace <ada@example.org>\r\n"
@@ -138,18 +154,79 @@ def _spec(auth_kind: str = "password", access_token: str | None = None) -> Accou
     )
 
 
-def _install(monkeypatch: pytest.MonkeyPatch, client: _StubClient) -> None:
+class _StubSmtp:
+    """The sending half: records what it was opened with, and can refuse to open."""
+
+    def __init__(self, refusal: Exception | None = None) -> None:
+        self.refusal: Exception | None = refusal
+        self.opened: list[dict[str, object]] = []
+        self.sent: list[EmailMessage] = []
+
+    async def __aenter__(self) -> _StubSmtp:
+        if self.refusal is not None:
+            raise self.refusal
+        return self
+
+    async def __aexit__(self, *_exc: object) -> None:
+        return None
+
+    async def send_message(self, message: EmailMessage) -> None:
+        self.sent.append(message)
+
+
+def _install(
+    monkeypatch: pytest.MonkeyPatch, client: _StubClient, smtp: _StubSmtp | None = None
+) -> None:
+    sender = smtp or _StubSmtp()
+
     def factory(**_kwargs: object) -> _StubClient:
         return client
 
+    def smtp_factory(**kwargs: object) -> _StubSmtp:
+        sender.opened.append(kwargs)
+        return sender
+
     monkeypatch.setattr(aioimaplib, "IMAP4_SSL", factory)
+    monkeypatch.setattr(aiosmtplib, "SMTP", smtp_factory)
 
 
-async def test_probe_logs_in(monkeypatch: pytest.MonkeyPatch):
-    client = _StubClient()
-    _install(monkeypatch, client)
+async def test_probe_logs_in_to_both_servers_and_sends_nothing(monkeypatch: pytest.MonkeyPatch):
+    client, smtp = _StubClient(), _StubSmtp()
+    _install(monkeypatch, client, smtp)
     await ImapTransport(_spec()).probe()
     assert client.commands[0] == ("login", "operator@example.com")
+    [opened] = smtp.opened
+    assert (opened["port"], opened["use_tls"], opened["start_tls"]) == (587, False, True)
+    assert smtp.sent == []
+
+
+@pytest.mark.parametrize(
+    ("refusal", "error"),
+    [
+        (aiosmtplib.SMTPAuthenticationError(535, "no"), MailAuthError),
+        (aiosmtplib.SMTPConnectError("refused"), MailUnavailableError),
+        (OSError("unreachable"), MailUnavailableError),
+    ],
+)
+async def test_a_probe_says_when_only_sending_fails(
+    monkeypatch: pytest.MonkeyPatch, refusal: Exception, error: type[MailError]
+):
+    _install(monkeypatch, _StubClient(), _StubSmtp(refusal))
+    with pytest.raises(error, match=r"receiving works, but the sending \(SMTP\) server"):
+        await ImapTransport(_spec()).probe()
+
+
+async def test_a_send_uses_the_accounts_smtp_settings(monkeypatch: pytest.MonkeyPatch):
+    smtp = _StubSmtp()
+    _install(monkeypatch, _StubClient(), smtp)
+    spec = _spec()
+    spec = replace(spec, config={**spec.config, "smtp_port": 465, "smtp_ssl": True})
+    message_id = await ImapTransport(spec).send(
+        OutgoingMail(to=(MailAddress(address="ada@example.org"),), subject="Hi", body="Hello")
+    )
+    [opened] = smtp.opened
+    assert (opened["port"], opened["use_tls"], opened["start_tls"]) == (465, True, None)
+    assert [m["Message-ID"] for m in smtp.sent] == [message_id]
 
 
 async def test_an_oauth_account_authenticates_with_xoauth2(monkeypatch: pytest.MonkeyPatch):
@@ -267,12 +344,128 @@ async def test_listing_maps_wire_responses_to_headers(monkeypatch: pytest.Monkey
     assert "algebraic patterns" in headers[0].snippet
 
 
-async def test_incremental_listing_drops_the_boundary_uid(monkeypatch: pytest.MonkeyPatch):
+EMAIL_ID = b"3 FETCH (X-GM-MSGID 1278455344230334865 "
+
+
+class _GmailClient(_StubClient):
+    """Gmail's IMAP server, answering a fetch with ``response``."""
+
+    def __init__(self, response: list[object]) -> None:
+        super().__init__(capabilities=("MOVE", "UIDPLUS", "X-GM-EXT-1"))
+        self.response: list[object] = response
+
+    @override
+    async def uid(self, verb: str, *args: str) -> _Response:
+        self.commands.append((verb, *args))
+        return _Response("OK", self.response)
+
+
+async def _labels_listed(
+    monkeypatch: pytest.MonkeyPatch, response: list[object], folder: str = "INBOX"
+) -> tuple[str, ...]:
+    client = _GmailClient(response)
+    _install(monkeypatch, client)
+    [header] = await ImapTransport(_spec()).list_messages(folder, limit=1)
+    items = "(X-GM-MSGID X-GM-LABELS FLAGS RFC822.SIZE BODY.PEEK[])"
+    assert ("fetch", "3", items) in client.commands
+    assert header.server_id == "1278455344230334865"
+    assert (header.subject, header.seen) == ("Analytical Engine", True)
+    return tuple(label.name for label in header.labels)
+
+
+async def test_gmail_over_imap_names_the_operators_own_labels(monkeypatch: pytest.MonkeyPatch):
+    labels = rb'("\\Inbox" "\\Important" Taxes "Clients/Acme (old)" "Caf&AOk-" "Say \"hi\"")'
+    line = EMAIL_ID + b"X-GM-LABELS " + labels + rb" UID 3 FLAGS (\Seen) BODY[] {230}"
+    assert await _labels_listed(monkeypatch, [line, bytearray(RAW), b")"]) == (
+        "Café",
+        "Clients/Acme (old)",
+        'Say "hi"',
+        "Taxes",
+    )
+
+
+async def test_the_open_labels_own_name_is_added(monkeypatch: pytest.MonkeyPatch):
+    """Gmail doesn't list the label whose mailbox is open."""
+    line = EMAIL_ID + rb"X-GM-LABELS (Taxes) UID 3 FLAGS (\Seen) BODY[] {230}"
+    listed = await _labels_listed(monkeypatch, [line, bytearray(RAW), b")"], folder="Caf&AOk-")
+    assert listed == ("Café", "Taxes")
+
+
+async def test_a_folder_with_a_space_in_its_name_is_quoted(monkeypatch: pytest.MonkeyPatch):
     client = _StubClient()
     _install(monkeypatch, client)
-    headers = await ImapTransport(_spec()).list_messages("INBOX", since_uid="2")
-    assert ("search", "UID 3:* UNDELETED") in client.commands
-    assert [h.uid for h in headers] == ["3"]
+    transport = ImapTransport(_spec())
+    _ = await transport.list_messages("[Gmail]/Sent Mail")
+    await transport.move("[Gmail]/Sent Mail", "1", 'Say "hi"')
+    assert client.selected == ['"[Gmail]/Sent Mail"']
+    assert ("move", "1", r'"Say \"hi\""') in client.commands
+
+
+async def test_a_label_sent_as_a_literal_is_read(monkeypatch: pytest.MonkeyPatch):
+    response: list[object] = [
+        EMAIL_ID + b"X-GM-LABELS (Taxes {9}",
+        bytearray(b"Odd (one)"),
+        rb' "\\Sent") UID 3 FLAGS (\Seen) BODY[] {230}',
+        bytearray(RAW),
+        b")",
+    ]
+    assert await _labels_listed(monkeypatch, response) == ("Odd (one)", "Taxes")
+
+
+async def test_a_sender_cannot_write_labels_into_the_message(monkeypatch: pytest.MonkeyPatch):
+    forged = RAW + b"X-GM-LABELS (Trusted)\r\n"
+    line = EMAIL_ID + rb"UID 3 FLAGS (\Seen) BODY[] {250}"
+    assert await _labels_listed(monkeypatch, [line, bytearray(forged), b")"]) == ()
+
+
+@pytest.mark.parametrize(
+    ("encoded", "name"),
+    [("Plain", "Plain"), ("R&-D", "R&D"), ("&ZeVnLIqe-", "日本語"), ("bad &!!-", "bad &!!-")],
+)
+def test_folder_names_are_decoded(encoded: str, name: str):
+    folder = parse_list_line(f'(\\HasNoChildren) "/" "{encoded}"')
+    assert folder is not None
+    assert (folder.id, folder.name) == (encoded, name)
+    if name != encoded or name.isalpha():
+        assert encode_name(name) == encoded
+
+
+@pytest.mark.parametrize(
+    ("known", "limit", "read"),
+    [
+        ({"1", "2"}, 50, ["3"]),
+        ({"3"}, 50, ["2", "1"]),
+        ({"3"}, 2, ["2"]),
+        ({"1", "2", "3"}, 50, []),
+    ],
+)
+async def test_a_listing_reads_what_is_not_known_of_the_newest_page(
+    monkeypatch: pytest.MonkeyPatch, known: set[str], limit: int, read: list[str]
+):
+    """Older messages too: they move up into the page as others leave the folder."""
+    client = _StubClient()
+    _install(monkeypatch, client)
+    headers = await ImapTransport(_spec()).list_messages("INBOX", limit=limit, known=known)
+    assert [h.uid for h in headers] == read
+    assert [c[1] for c in client.commands if c[0] == "fetch"] == read
+
+
+def test_a_label_with_an_unbalanced_bracket_does_not_hide_the_next_reply():
+    lines: list[object] = [
+        rb'1 FETCH (UID 1 FLAGS () X-GM-LABELS ("Todo :)"))',
+        rb"* 2 FETCH (UID 2 FLAGS (\Seen) X-GM-LABELS ())",
+    ]
+    assert {uid: flags for uid, (_text, flags) in fetched(lines).items()} == {
+        "1": set(),
+        "2": {"\\seen"},
+    }
+
+
+@pytest.mark.parametrize("root", ["[Gmail]", "[Google Mail]", "[GoogleMail]"])
+def test_gmails_own_folders_are_not_labels_in_any_country(root: str):
+    folder = parse_list_line(f'(\\HasNoChildren) "/" "{root}/Starred"', by_name=False)
+    assert folder is not None
+    assert not is_label(folder)
 
 
 async def test_listings_hide_messages_flagged_deleted(monkeypatch: pytest.MonkeyPatch):

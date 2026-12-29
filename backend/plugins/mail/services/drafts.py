@@ -1,9 +1,7 @@
 """Drafts and the writing-style profile — the two sealed stores behind `EMAIL-3`.
 
-Both are small, both are pure persistence (no model calls, no network), and both are the
-seal/open boundary for their own content — the same split :mod:`plugins.mail.services.cache` makes
-for messages. Kept together because they are two halves of one feature: a profile
-describes how the operator writes, and a draft is what that produces.
+Each is the seal/open boundary for its own content, as :mod:`plugins.mail.services.message_rows`
+is for messages.
 """
 
 from __future__ import annotations

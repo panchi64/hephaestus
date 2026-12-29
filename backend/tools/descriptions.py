@@ -100,7 +100,7 @@ unchanged since. Use `files_edit_file` to change part of a file. Documentation o
 summary files nobody asked for belong in your reply instead.""",
     "files_grep": """\
 Searches file contents with ripgrep and returns matching lines as `path:line:text`. \
-Respects `.gitignore` and skips hidden files unless the glob names them.
+Respects `.gitignore` and skips hidden files unless `path` or `glob` names them.
 
 Use it to find where something is defined or used before reading files. `pattern` is a \
 regular expression (`literal=true` for a fixed string). Narrow with `path`, `glob` \

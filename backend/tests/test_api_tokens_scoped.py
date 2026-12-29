@@ -57,7 +57,8 @@ async def test_issue_returns_the_token_once_and_stores_only_a_hash():
         assert len(rows) == 1
         assert rows[0].token_hash.startswith("$argon2")
         assert token not in rows[0].token_hash
-        assert token.rsplit("_", 1)[1] not in rows[0].token_hash
+        # The secret can hold an underscore of its own.
+        assert token.split("_", 2)[2] not in rows[0].token_hash
 
 
 async def test_issue_rejects_an_unknown_or_empty_scope_set():

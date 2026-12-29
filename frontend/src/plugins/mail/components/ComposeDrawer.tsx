@@ -19,7 +19,7 @@ import {
   type ComposeFields,
   type ComposeStart,
 } from "../compose";
-import { replyToMessage, sendMessage } from "../data";
+import { sendMessage } from "../data";
 
 export interface ComposeDrawerProps {
   start: ComposeStart;
@@ -48,15 +48,13 @@ export function ComposeDrawer(props: ComposeDrawerProps): JSX.Element {
   ): Promise<void> {
     setSending(true);
     try {
-      // Replying through the message keeps the provider's threading headers.
-      if (start.replyTo) await replyToMessage(start.replyTo, draft.body);
-      else
-        await sendMessage({
-          accountId: start.accountId,
-          to: [draft.to.trim()],
-          subject: draft.subject,
-          body: draft.body,
-        });
+      await sendMessage({
+        accountId: start.accountId,
+        to: [draft.to.trim()],
+        subject: draft.subject,
+        body: draft.body,
+        inReplyTo: start.replyTo?.messageId,
+      });
     } finally {
       setSending(false);
     }

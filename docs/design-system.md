@@ -264,6 +264,8 @@ The base is pure neutral. Both modes are built on true black and true white — 
 | `surface` | `#0A0A0A` | Panels, cards |
 | `surface-raised` | `#161616` | Hover, selected, nested surfaces |
 | `surface-sunken` | `#0F0F0F` | A fill *set into* the page, not lifted off it — one speaker's turn in a transcript. Nowhere below black to go, so it steps up. **Matched to Paper perceptually, not by hex delta:** the same raw step off `#000` carries far less perceived lightness than off `#FFF`, so a mirrored value read visibly fainter than its Paper twin. ΔL\* ≈ 4.3 from `bg`, against Paper's ≈ 4.2 |
+| `surface-stripe` | `#0A0A0A` | Every other row of a striped list (§10.7), over `bg`. Fainter than `surface-sunken`, which marks a change of speaker |
+| `surface-selected` | `#1F1F1F` | The open row of a striped list (§10.7). Quiet text on it is `text`, not `text-dim` |
 | `line` | `#212121` | Hairline borders (the default rule) |
 | `line-strong` | `#333333` | Emphasized borders, active control outlines |
 | `text-dim` | `#858585` | Quiet text that is still read: telemetry, hints, inactive labels (5.7:1 on `bg`, 4.9:1 on `surface-raised`) |
@@ -288,6 +290,8 @@ The base is pure neutral. Both modes are built on true black and true white — 
 | `surface` | `#FFFFFF` | Panels sit *level* with the page; a hairline and a shadow separate them, not a fill (§6) |
 | `surface-raised` | `#F5F5F4` | Hover, selected, nested surfaces |
 | `surface-sunken` | `#F4F3F0` | **The one place Paper cannot hold "panels sit level with the page."** A transcript alternates two voices and tells them apart by fill; with `surface` = `bg` = white, that distinction vanishes. So it steps *down* — but only to a tint. Push it further (`#F0EFEC` was tried) and it crosses into a visible panel behind every operator turn, which is the thing this must not become |
+| `surface-stripe` | `#F9F9F7` | Every other row of a striped list (§10.7), over `bg` |
+| `surface-selected` | `#E9E9E5` | The open row of a striped list (§10.7). Quiet text on it is `text` |
 | `line` | `#E4E4E1` | Hairline borders |
 | `line-strong` | `#CFCFCB` | Emphasized borders |
 | `text-dim` | `#6B6B67` | Quiet text that is still read (5.4:1 on `bg`, 4.8:1 on `surface-sunken`) |
@@ -381,7 +385,7 @@ The order of preference for separating two things:
 
 1. **Space.** If a gap says "these are different", that is the whole job. Most separation is this.
 2. **Surface value.** A panel one step lighter than the page is an object without being a box.
-3. **The shadow's own ring.** `shadow-1` and `shadow-2` carry a 1px hairline ring as part of the shadow, so an elevated surface stays defined without a border in layout — this is what lets popovers, modals and toasts drop their borders and still read as distinct.
+3. **The shadow's own ring.** `shadow-1` and `shadow-2` carry a 1px hairline ring as part of the shadow, so an elevated surface stays defined without a border in layout — this is what lets modals and toasts drop their borders and still read as distinct. A popover is the exception, below.
 4. **A real border — last.** Only where a line does work nothing else can.
 
 **A border is justified when:**
@@ -391,9 +395,10 @@ The order of preference for separating two things:
 - it is a **process timeline** rail, where an unbroken vertical line is the thing being communicated;
 - it is the **boundary between two tiled panes** — a splitter, or a strip stacked on the region below it. Panes fill one surface edge to edge, so there is no gap for space to work in, and anything inside a framed region is bare (§8), so there is no fill for surface value to work with. Both of the other devices are unavailable by construction, which is exactly the case this last resort is for. The splitter's own hairline is that line; it does not draw a second one;
 - it is a **panel** (§10.2): the frame, and the hairline under its band. The console is built of ruled panels, and the band is where each says what it is;
-- it is the **strip** at the head of every column (§10.3). Its rules meet as one line across the window.
+- it is the **strip** at the head of every column (§10.3). Its rules meet as one line across the window;
+- it is a **popover** or a menu, in `line-strong`. It opens over undimmed rows that share its near-black fill in Ink, and the shadow's ring is lost among them.
 
-**A border is not justified** around a panel inside a panel, under every list row, or around a chip. All of those were borders drawn where the eye had already found the break.
+**A border is not justified** around a panel inside a panel, under every list row, or around a chip. All of those were borders drawn where the eye had already found the break. A tag (§10.5) is outlined because side by side its words have no other break, and a fill there outweighs the subject line above it.
 
 - **Hairline (1px, `line`)** for the justified cases above.
 - **`line-strong`** marks an emphasized or hovered edge.
@@ -613,9 +618,13 @@ A square lamp and a `meta` word, no fill, no border. This is machine state, so i
 
 The exception is `warn` and `alert`, which keep the accent on the label too. Those are the two states that genuinely need to interrupt, and a failure the operator can miss is worse than one more colour on the page. That exception is what makes the rule worth having: when only real problems are coloured, a coloured word means something.
 
+**A tag** (`Tag`) is for labels that sit side by side, where unboxed words run together: an email's Urgent, Spam and category. It is a 14px box, 4px of padding at the sides, holding 10px capitals. The outline and the word share one colour: the accent for `alert` and `warn`, `text-dim` for a label that only describes. The inside is transparent. On a selected row the `text-dim` one steps up to `text`, like the row's other quiet text. Descriptive tags at the end of a line of text (`TagList`) take at most half of it; the rest sit behind a `+N` that opens them. Where the operator can take a tag off, as on an open email, it ends in a close glyph (`onRemove`) whose target reaches past the box.
+
 ### 10.7 List row
 
 Single line, square, label left (`label`, or `name` for what a person or a model wrote), mono meta right. Hover fills `surface-raised`. Disabled drops to `text-dim` with a lock glyph.
+
+**A row of several lines**, such as an email, alternates `bg` and `surface-stripe` so neighbours read apart without a rule between them. The open row is `surface-selected` with the selected edge, since `surface-raised` is too close to a stripe in Paper; hover is the same fill at 65%. An email's labels are tags (§10.5): Urgent and Spam beside the date, where they are read first, and at the end of the preview line the operator's own labels, then its categories. Unread is an 8px `text-bright` square in the leading gutter with the sender and subject in `text-bright`; once read, the square goes and both turn `text-dim`, and the gutter stays so nothing shifts.
 
 #### Ledger row: the Agents roster
 
@@ -714,7 +723,7 @@ The right holds `N queued` while messages wait in the run (it toggles the inbox 
 
 While the thread waits on the operator and the room isn't holding the ask, the plate is *replaced* by the action tier's strip (`Waiting on you · Jump ↑`, §10.18).
 
-**The strip is for everything about the writing** (`StatusBar variant="recede"`): `surface-sunken`, a hairline, no dividers, dim mono in a 28px row that brightens only on hover or focus-within. At its start, what the message *is*: `+` (attach), the model and the permission level (its square is hollow at Plan, filled at Auto and red at Full, the one level that never asks), then effort, agent and project. At its end, the state of the thread: `Tasks 3/5 · active` (only when there are tasks), `Stats`, the **context bar** and the commit keys. `+` is disabled, not hidden, while a message is recalled, so nothing reflows. The pickers open square ruled menus (`Popover variant="console"`). The context bar is a 64×4px track filled to the window fraction, with the figure beside it in the tone of the backend's `level` (the strip's own, then warn, then alert). A 1px warn tick crosses the track where this thread compacts (`usage.fold`, the operator's threshold with the thread's override applied) while auto-compaction is on; with it off or unreported there is no tick. Clicking the gauge opens the context breakdown.
+**The strip is for everything about the writing** (`StatusBar variant="recede"`): `surface-sunken`, a hairline, no dividers, dim mono in a 28px row that brightens only on hover or focus-within. At its start, what the message *is*: `+` (attach), the model and the permission level (its square is hollow at Plan, filled at Auto and red at Full, the one level that never asks), then effort, agent and project. At its end, the state of the thread: `Tasks 3/5 · active` (only when there are tasks), `Stats`, the **context bar** and the commit keys. `+` is disabled, not hidden, while a message is recalled, so nothing reflows. The pickers open menus (`Popover`). The context bar is a 64×4px track filled to the window fraction, with the figure beside it in the tone of the backend's `level` (the strip's own, then warn, then alert). A 1px warn tick crosses the track where this thread compacts (`usage.fold`, the operator's threshold with the thread's override applied) while auto-compaction is on; with it off or unreported there is no tick. Clicking the gauge opens the context breakdown.
 
 **The strip never overlaps itself.** Its widths are the composer's own, not the window's. Below 864px effort, agent and project go behind `more`. Below 704px the cells shorten: the tasks cell is its count, the context bar its figure, and the keys lose their chords. Below 512px tasks and stats go behind `more` too. Below 384px the context figure is hidden while a turn runs, which leaves room for Queue beside Stop & correct. The level never shrinks: the model gives way first, down to nothing. Below 512px the level is its first word, `more` is its icon, and Stop & correct reads Correct.
 
@@ -1054,6 +1063,7 @@ A run is Queued, Running, Waiting, Done, Failed, Stopped or Limit reached, and r
   /* ---- INK (dark, default) ---- */
   --bg: #000000;         --surface: #0a0a0a;      --surface-raised: #161616;
   --surface-sunken: #0f0f0f;
+  --surface-stripe: #0a0a0a;     --surface-selected: #1f1f1f;
   --line: #212121;       --line-strong: #333333;
   --text-dim: #858585;   --text: #a8a8a8;         --text-bright: #ffffff;
   --mark-dim: #6e6e6e;           /* non-text marks only */
@@ -1072,6 +1082,7 @@ A run is Queued, Running, Waiting, Done, Failed, Stopped or Limit reached, and r
 [data-theme="paper"] {
   --bg: #ffffff;         --surface: #ffffff;      --surface-raised: #f5f5f4;
   --surface-sunken: #f4f3f0;
+  --surface-stripe: #f9f9f7;     --surface-selected: #e9e9e5;
   --line: #e4e4e1;       --line-strong: #cfcfcb;
   --text-dim: #6b6b67;   --text: #3d3d3a;         --text-bright: #000000;
   --mark-dim: #8a8a85;           /* non-text marks only */

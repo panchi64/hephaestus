@@ -95,6 +95,14 @@ Dana""",
 )
 
 
+#: The operator's own labels, by sender.
+_LABELS = {
+    "billing@cloudhost.example": ["Hosting", "Taxes 2026"],
+    "dana@northwind.example": ["Brightline", "Clients/Renewals", "Needs signature"],
+    "sam.ortega@fieldnotes.example": ["Friends"],
+}
+
+
 def mailbox(now: datetime) -> str:
     """The seeded inbox as the mailbox file's JSON, stamped relative to ``now`` so it
     never ages into last year."""
@@ -106,6 +114,7 @@ def mailbox(now: datetime) -> str:
             "subject": subject,
             "text": text,
             "received_at": (now - timedelta(hours=hours)).isoformat(),
+            "labels": _LABELS.get(sender, []),
         }
         for index, (sender, name, subject, hours, text) in enumerate(_MESSAGES, start=1)
     ]

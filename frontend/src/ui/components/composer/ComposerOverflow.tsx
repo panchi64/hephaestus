@@ -34,7 +34,6 @@ export function ComposerOverflow(props: {
       {/* The width rule sits on a wrapper: Popover's own `inline-flex` would beat `hidden`. */}
       <div ref={fold} class="hidden @max-composer-fold/composer:flex">
         <Popover
-          variant="console"
           trigger={(api) => {
             close = api.close;
             return (

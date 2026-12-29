@@ -16,8 +16,8 @@ Four tables, one per durable shape the mail capability needs:
   which the operator can view and edit.
 
 **What is sealed vs clear.** Everything that is operator content — addresses, subjects,
-bodies, snippets, AI summaries — is application-layer encrypted. What stays in the clear is
-structural: the provider kind, host/port transport config (never a secret), the opaque
+bodies, snippets, label names, AI summaries — is application-layer encrypted. What stays in
+the clear is structural: the provider kind, host/port transport config (never a secret), the opaque
 provider-side message uid, timestamps, and the triage *verdicts* (urgency, spam, category
 tags) so the inbox can be filtered and ordered in the DB without decrypting every row.
 """
@@ -79,6 +79,9 @@ class MailAccount(Table, table=True):
     last_status: str | None = None  # "ok" | "error" | "untested"
     last_error_detail: str | None = None
     last_synced_at: datetime | None = None
+    # Label renames that stopped partway (JSON list of `[label id, new name]`), so that trying
+    # again finishes them.
+    unfinished_renames_enc: str | None = None
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 
@@ -101,6 +104,10 @@ class MailMessage(Table, table=True):
     # no content, and must be queryable to dedupe a re-sync.
     folder: str = Field(index=True)
     uid: str
+    # The server's own id for the email, the same in every folder it is in; null where the
+    # server gives none. It finds an email's other copies, which `message_id` must not do: the
+    # sender writes that one, and could pass a message off as one already judged safe.
+    server_id: str | None = Field(default=None, index=True)
     # Provider-side conversation grouping, when it exposes one (Gmail/JMAP thread ids).
     thread_id: str | None = None
     # RFC 5322 Message-ID / In-Reply-To — identifiers rather than content, and needed to
@@ -115,6 +122,7 @@ class MailMessage(Table, table=True):
     cc_enc: str | None = None  # JSON list of addresses
     subject_enc: str | None = None
     snippet_enc: str | None = None
+    labels_enc: str | None = None  # JSON list of the operator's own labels, `{id, name}`
     # The full plain-text body, then the `EMAIL-4` split of it: the sender's own new
     # prose, the quoted history below it, and the trailing signature block.
     body_enc: str | None = None

@@ -6,8 +6,8 @@ involved and they live in **different places on purpose**:
 
 - The **client registration** (client id + secret) is one per *install*, identifies this
   copy of Hephaestus to Google/Microsoft, and is the same no matter how many mailboxes the
-  operator connects. That is exactly what ``services/credential_store``'s static catalog
-  models, so it lives there, on the API Tokens surface.
+  operator connects. The secret lives in ``services/credential_store``'s static catalog and
+  the id in the settings store; :mod:`plugins.mail.services.signin` owns the pair.
 - The **per-account token bundle** (access token, refresh token, expiry, scope) is one per
   *mailbox* and rotates. It lives sealed on the account row (``MailAccount.secret_enc``).
 
@@ -24,6 +24,8 @@ nor an SSRF surface the way a JMAP server URL is.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import logging
 import time
@@ -54,9 +56,9 @@ _REFRESH_MARGIN = timedelta(minutes=5)
 
 _TIMEOUT_S = 30.0
 
-#: Token-endpoint error codes (RFC 6749 §5.2) that mean the grant or the client is dead,
-#: as opposed to the provider being unreachable or broken.
-_REFUSED = frozenset({"invalid_grant", "invalid_client", "unauthorized_client"})
+#: Token-endpoint error codes (RFC 6749 §5.2) that mean the grant is dead, as opposed to
+#: the provider being unreachable or broken.
+_REFUSED = frozenset({"invalid_grant", "unauthorized_client"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,8 +71,10 @@ class OAuthProvider:
     token_url: str
     scopes: tuple[str, ...]
     # The `OAUTH_CLIENT_SERVICES` id whose stored key is this provider's client secret. The
-    # client id is not a secret and is held beside it in the account's config.
+    # client id is not a secret; each account's config keeps the one its tokens belong to.
     credential_service: str
+    # The operator can untick single scopes on the consent page.
+    partial_consent: bool = False
 
 
 #: The OAuth *client* registrations mail reads a stored secret for, one per install rather
@@ -112,13 +116,21 @@ PROVIDERS: dict[str, OAuthProvider] = {
             "https://www.googleapis.com/auth/gmail.send",
         ),
         credential_service="google_oauth",
+        partial_consent=True,
     ),
     "microsoft": OAuthProvider(
         id="microsoft",
         label="Microsoft",
         authorize_url="https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
         token_url="https://login.microsoftonline.com/common/oauth2/v2.0/token",
-        scopes=("offline_access", "Mail.ReadWrite", "Mail.Send", "User.Read"),
+        # `MailboxSettings.ReadWrite` is for the list of categories, which are its labels.
+        scopes=(
+            "offline_access",
+            "Mail.ReadWrite",
+            "Mail.Send",
+            "MailboxSettings.ReadWrite",
+            "User.Read",
+        ),
         credential_service="microsoft_oauth",
     ),
 }
@@ -165,11 +177,17 @@ class TokenBundle:
 
 
 def authorization_url(
-    provider: OAuthProvider, *, client_id: str, redirect_uri: str, state: str
+    provider: OAuthProvider,
+    *,
+    client_id: str,
+    redirect_uri: str,
+    state: str,
+    code_verifier: str,
 ) -> str:
     """The consent URL to send the operator to. ``access_type``/``prompt`` are Google's
     levers for actually issuing a refresh token — without them a re-consent returns an
     access token only and the account silently stops syncing a week later."""
+    digest = hashlib.sha256(code_verifier.encode()).digest()
     query = urlencode(
         {
             "response_type": "code",
@@ -177,6 +195,8 @@ def authorization_url(
             "redirect_uri": redirect_uri,
             "scope": " ".join(provider.scopes),
             "state": state,
+            "code_challenge": base64.urlsafe_b64encode(digest).rstrip(b"=").decode(),
+            "code_challenge_method": "S256",
             "access_type": "offline",
             "prompt": "consent",
         }
@@ -190,6 +210,7 @@ async def exchange_code(
     client_id: str,
     client_secret: str,
     code: str,
+    code_verifier: str,
     redirect_uri: str,
     client: httpx2.AsyncClient | None = None,
 ) -> TokenBundle:
@@ -202,6 +223,7 @@ async def exchange_code(
         client=client,
         grant="authorization_code",
         code=code,
+        code_verifier=code_verifier,
     )
 
 
@@ -258,8 +280,10 @@ async def _token_request(
         fields = as_dict(parse_json(response.content)) or {}
     except ValueError:
         fields = {}
-    # A refused grant and a broken identity provider are different problems for the
-    # operator: one needs a reconnect, the other needs waiting.
+    # Three different problems for the operator: a wrong client needs new settings, a
+    # refused grant a reconnect, and a broken identity provider only waiting.
+    if fields.get("error") == "invalid_client":
+        raise MailAuthError(f"{provider.label} rejected the OAuth client ID or secret")
     if fields.get("error") in _REFUSED or response.status_code == 401:
         raise MailAuthError("the provider rejected this account's authorization — reconnect it")
     if response.is_error or not fields.get("access_token"):
@@ -323,11 +347,10 @@ class MailSecrets:
             account.owner_id, provider.credential_service
         )
         if not client_id or not client_secret:
-            message = (
-                f"no {provider.label} OAuth client is configured — add one on the API "
-                "Tokens page before this account can refresh its access"
+            raise MailAuthError(
+                f"no {provider.label} OAuth client is saved — reconnect this account on the "
+                + "Email screen to set one up"
             )
-            raise MailAuthError(message)
         refreshed = await refresh_tokens(
             provider,
             client_id=client_id,

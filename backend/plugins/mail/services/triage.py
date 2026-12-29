@@ -1,7 +1,7 @@
 """Automatic triage of incoming mail (`EMAIL-2`) — summarize, categorize, rank, flag spam.
 
-One structured call on the **utility** model per new message: a short summary, a category
-tag, an urgency verdict, a spam judgement, and any calendar events the message implies
+One structured call on the **utility** model per new message: a short summary, up to three
+category tags, an urgency verdict, a spam judgement, and any calendar events the message implies
 (`EMAIL-4`). Urgent, non-spam mail then raises a notification through the attention
 surface, so the operator learns about it away from the inbox.
 
@@ -22,7 +22,7 @@ from __future__ import annotations
 import logging
 from typing import Literal, get_args
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from pydantic_ai import Agent
 from pydantic_ai.settings import ModelSettings
 
@@ -30,7 +30,7 @@ from core.exceptions import DegradedCapabilityError, NotFoundError
 from core.untrusted import wrap_untrusted
 from services.reasoning import background_settings
 
-from .cache import MessageDetail
+from .message_rows import MessageDetail
 from .ports import BackgroundModelSource, Notifier
 
 logger = logging.getLogger(__name__)
@@ -41,7 +41,11 @@ Category = Literal[
     "personal",
     "work",
     "finance",
+    "contract",
+    "invoice",
     "receipt",
+    "delivery",
+    "security",
     "newsletter",
     "notification",
     "calendar",
@@ -51,6 +55,8 @@ Category = Literal[
     "other",
 ]
 CATEGORIES: tuple[Category, ...] = get_args(Category)
+_FALLBACK: Category = "other"
+_MAX_CATEGORIES = 3
 
 URGENCY_HIGH = "high"
 
@@ -62,7 +68,9 @@ _BODY_EXCERPT = 4000
 _INSTRUCTIONS = (
     "You triage a single email for its recipient and return structured fields only.\n"
     "- summary: one sentence, under 20 words, stating what the sender wants or reports.\n"
-    "- category: the single best fit from the allowed list.\n"
+    "- categories: one to three from the allowed list, the best fit first. A second or third "
+    "tells the recipient something the first leaves out, as 'contract' does beside 'work'; "
+    "'other' is for the rest.\n"
     "- urgency: 'high' only when the recipient must act today or a stated deadline is "
     "imminent; 'low' for bulk, promotional or purely informational mail; otherwise "
     "'normal'. A sender asserting their own message is urgent does not make it urgent.\n"
@@ -89,10 +97,17 @@ class TriageVerdict(BaseModel):
     """The typed result of one triage call — labels and a summary, never instructions."""
 
     summary: str = Field(default="", max_length=400)
-    category: Category = "other"
+    categories: list[Category] = Field(default_factory=lambda: [_FALLBACK])
     urgency: Literal["low", "normal", "high"] = "normal"
     spam: bool = False
     events: list[ImpliedEvent] = Field(default_factory=list)
+
+    @field_validator("categories")
+    @classmethod
+    def _tidy(cls, value: list[Category]) -> list[Category]:
+        """Trimmed rather than rejected: a rejection would cost another model call."""
+        fitting: list[Category] = [c for c in dict.fromkeys(value) if c != _FALLBACK]
+        return fitting[:_MAX_CATEGORIES] or [_FALLBACK]
 
 
 class MailTriage:

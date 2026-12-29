@@ -693,6 +693,22 @@ async def test_endpoint_test_route_returns_verdict_and_reflects_on_list(
         assert listed["last_status"] == "ok"
 
 
+@pytest.mark.parametrize("base_url", ["http:/localhost:8000/v1", "http://localhost:abc/v1"])
+async def test_an_endpoint_address_that_is_not_a_url_is_a_verdict_not_a_crash(base_url: str):
+    async with client_app() as (client, _app):
+        ep = json_body(
+            await client.post(
+                "/models/endpoints", json={"name": "typo", "base_url": base_url, "model": "m"}
+            )
+        )
+        tested = await client.post(f"/models/endpoints/{s(ep['id'])}/test")
+        assert tested.status_code == 200
+        assert json_body(tested)["error_category"] == "bad_response"
+        listed = await client.get(f"/models/endpoints/{s(ep['id'])}/models")
+        assert listed.status_code == 200
+        assert json_body(listed) == {"models": [], "supported": False}
+
+
 async def test_endpoint_test_route_404_for_unknown():
     async with client_app() as (client, _app):
         assert (await client.post("/models/endpoints/nope/test")).status_code == 404

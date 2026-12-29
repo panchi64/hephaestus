@@ -137,7 +137,6 @@ export function Select(props: SelectProps): JSX.Element {
       <Popover
         block
         // Described rows run two to three lines, hence the taller cap.
-        variant={props.cell ? "console" : "default"}
         panelClass={cx(
           "overflow-y-auto",
           props.cell ? "w-72" : "py-1",

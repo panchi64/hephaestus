@@ -28,6 +28,7 @@ from pydantic_ai import (
 from pydantic_ai.messages import (
     ERROR_OUTCOMES,
     CapabilityPart,
+    DataCapabilityPart,
     ModelMessage,
     ModelRequestPart,
     ModelResponsePart,
@@ -460,20 +461,17 @@ def _part_chars(part: ModelRequestPart | ModelResponsePart) -> tuple[int, int]:
 
 
 def _frame_chars(part: CapabilityPart) -> int:
-    """What a typed part adds around its content on the wire: its note (which also names
-    who wrote it), and the tag it is framed in, opened with its attributes and closed."""
-    rendering = part.rendering
-    tag = rendering.tag or part.kind.rpartition(".")[2]
-    attributes = sum(
-        len(name) + len(str(getattr(part, name, ""))) + 4 for name in rendering.attributes
-    )
-    # The note names the frame twice, attributes and all, and adds who wrote it.
-    note = len(rendering.note or "") + 2 * (len(tag) + attributes) + _AUTHOR_LINE_CHARS
-    return note + 2 * len(tag) + attributes + 5
+    """What a typed part adds around its content on the wire: the tag it is framed in, and
+    its note, which names that frame and, unless the platform wrote the part, its author."""
+    if not isinstance(part, DataCapabilityPart | StatePart):
+        return 0
+    frame = part.frame_overhead()
+    author = 0 if part.source.authority == "operator" else frame + _AUTHOR_LINE_CHARS
+    return len(part.rendering.note or "") + 2 * frame + author
 
 
-#: Roughly what the framework adds to a note naming who wrote the part.
-_AUTHOR_LINE_CHARS = 80
+#: Roughly what the sentence naming a part's author adds to the frame it names.
+_AUTHOR_LINE_CHARS = 45
 
 
 def message_class_chars(messages: Sequence[ModelMessage]) -> dict[str, ContentChars]:

@@ -7,13 +7,13 @@ from dataclasses import replace
 from typing import override
 
 import httpx2
+import pytest
 from fastapi import FastAPI
 from pydantic import JsonValue
 
-from plugins.mail.services import MailService
+from plugins.mail.services import AccountView, MailService
 from plugins.mail.services.errors import MailAuthError
-from plugins.mail.services.models import MailBody, MailFolder
-from plugins.mail.services.service import AccountView
+from plugins.mail.services.models import MailBody, MailFolder, MailLabel
 from routes.deps import app_state
 
 from ._helpers import client_app
@@ -77,6 +77,83 @@ async def test_an_account_needs_an_address():
         assert resp.status_code == 422
 
 
+async def test_two_accounts_cannot_share_a_name():
+    async with client_app() as (client, _app):
+        first = {"name": "Work", "address": "a@example.com"}
+        assert (await client.post("/mail/accounts", json=first)).status_code == 201
+        clash = await client.post("/mail/accounts", json={**first, "address": "b@example.com"})
+        assert clash.status_code == 409
+        assert "Work" in clash.text
+
+        other = json_body(
+            await client.post("/mail/accounts", json={"name": "Home", "address": "b@example.com"})
+        )
+        renamed = await client.patch(f"/mail/accounts/{other['id']}", json={"name": "Work"})
+        assert renamed.status_code == 409
+
+
+async def test_an_edit_form_can_start_from_the_accounts_settings():
+    async with client_app() as (client, _app):
+        config: dict[str, JsonValue] = {"imap_host": "mail.example.com", "imap_port": 993}
+        created = await client.post(
+            "/mail/accounts",
+            json={"address": "operator@example.com", "config": config, "password": "hunter2"},
+        )
+        assert json_body(created)["config"] == config
+        [listed] = json_list(await client.get("/mail/accounts"))
+        assert obj(listed)["config"] == config
+
+
+async def test_moving_an_account_to_another_mailbox_drops_its_cached_mail():
+    async with client_app() as (client, app):
+        await _boot(client)
+        account, transport = await _connected(app)
+        _ = await _only_message(client, account.id)
+        mail = app_state(app).services.get(MailService)
+
+        same = await client.patch(
+            f"/mail/accounts/{account.id}", json={"name": "Renamed", "address": account.address}
+        )
+        assert same.status_code == 200
+        assert len(await mail.cache.list_messages("operator", account_id=account.id)) == 1
+
+        moved = await client.patch(
+            f"/mail/accounts/{account.id}", json={"address": "other@example.com"}
+        )
+        assert json_body(moved)["address"] == "other@example.com"
+        assert await mail.cache.list_messages("operator", account_id=account.id) == []
+        assert transport.closed
+
+
+async def test_a_failed_sync_marks_the_account_until_one_works():
+    class _Expired(FakeTransport):
+        expired: bool = True
+
+        @override
+        async def list_folders(self) -> list[MailFolder]:
+            if self.expired:
+                raise MailAuthError("this account's authorization has expired")
+            return await super().list_folders()
+
+    async with client_app() as (client, app):
+        await _boot(client)
+        account, _transport = await _connected(app)
+        mail = app_state(app).services.get(MailService)
+        transport = _Expired()
+        await install_transport(mail, "operator", account.id, transport)
+
+        with pytest.raises(MailAuthError):
+            await mail.sync.pull("operator", account.id, None)
+        [failing] = json_list(await client.get("/mail/accounts"))
+        assert obj(failing)["status"] == "error"
+        assert "expired" in s(obj(failing)["errorDetail"])
+
+        transport.expired = False
+        await mail.sync.pull("operator", account.id, None)
+        [working] = json_list(await client.get("/mail/accounts"))
+        assert (obj(working)["status"], obj(working)["errorDetail"]) == ("ok", None)
+
+
 async def test_a_missing_account_is_a_404_not_a_crash():
     async with client_app() as (client, _app):
         assert (await client.get("/mail/accounts/nope/folders")).status_code == 404
@@ -101,6 +178,25 @@ async def test_the_listing_carries_the_triage_the_backend_decided():
     assert message["subject"] == "Quarterly report"
     assert message["body"] == ""  # a listing carries no body
     assert set(message) >= {"urgency", "tags", "spam", "summary", "read", "flagged"}
+
+
+async def test_the_operators_labels_come_before_the_categories_and_are_not_repeated():
+    async with client_app() as (client, app):
+        await _boot(client)
+        account, transport = await _connected(app)
+        labels = (MailLabel("L1", "Clients/Acme"), MailLabel("L2", "Work"))
+        header = replace(sample_header("1"), labels=labels)
+        transport.messages["INBOX"] = [MailBody(header=header, text="hello")]
+        listed = await _only_message(client, account.id)
+        mail = app_state(app).services.get(MailService)
+        await mail.cache.apply_triage(
+            s(listed["id"]), summary="", urgency="normal", tags=["work", "contract"], spam=False
+        )
+        assert (await _only_message(client, account.id))["tags"] == [
+            "Clients/Acme",
+            "Work",
+            "contract",
+        ]
 
 
 async def test_reading_a_message_returns_the_body_split_from_its_quoted_history():
@@ -181,6 +277,30 @@ async def test_a_reply_threads_the_original():
     [sent] = transport.sent
     assert sent.subject.startswith("Re: ")
     assert [a.address for a in sent.to] == ["ada@example.org"]
+
+
+async def test_a_reply_can_be_sent_after_its_email_left_the_folder():
+    async with client_app() as (client, app):
+        await _boot(client)
+        account, transport = await _connected(app)
+        listed = await _only_message(client, account.id)
+        transport.messages["INBOX"] = []  # archived on a phone while the reply was written
+        refreshed = f"/mail/messages?account_id={account.id}&refresh=true"
+        assert json_list(await client.get(refreshed)) == []
+        resp = await client.post(
+            "/mail/send",
+            json={
+                "account_id": account.id,
+                "to": [listed["from"]],
+                "subject": "Re: Quarterly report",
+                "body": "Understood.",
+                "in_reply_to": listed["messageId"],
+            },
+        )
+        assert resp.status_code == 200
+
+    [sent] = transport.sent
+    assert sent.in_reply_to == "<1@example.org>"
 
 
 async def test_a_missing_message_is_a_404_on_every_message_endpoint():

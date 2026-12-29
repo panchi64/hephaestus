@@ -15,8 +15,10 @@ that flips to a private address after the account was added is still refused.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import replace
 from typing import override
+from urllib.parse import urlsplit
 
 import httpx2
 
@@ -26,6 +28,7 @@ from core.ssrf import assert_public_url
 from services.shapes import as_dict, as_int, as_list, as_str, dict_list
 
 from .errors import MailAuthError, MailError, MailUnavailableError
+from .jmap_labels import Call, JmapLabels, all_mailboxes, labels_among, labels_on, require_done
 from .models import (
     ROLE_ARCHIVE,
     ROLE_DRAFTS,
@@ -39,11 +42,12 @@ from .models import (
     MailBody,
     MailFolder,
     MailHeader,
+    MessageState,
     OutgoingMail,
     TransportCapabilities,
 )
 from .parse import html_to_text, parse_utc, snippet_of
-from .transport import MailTransport
+from .transport import LabelStore, MailTransport
 
 logger = logging.getLogger(__name__)
 
@@ -51,9 +55,6 @@ _TIMEOUT_S = 30.0
 _CORE = "urn:ietf:params:jmap:core"
 _MAIL = "urn:ietf:params:jmap:mail"
 _SUBMISSION = "urn:ietf:params:jmap:submission"
-
-#: One JMAP method call: its name, its arguments and the id its response comes back under.
-type Call = tuple[str, dict[str, object], str]
 
 # JMAP mailbox roles (RFC 8621 §2) are already normalized names — map them onto ours.
 _ROLES = {
@@ -103,9 +104,11 @@ class JmapTransport(MailTransport):
 
     @override
     async def list_folders(self) -> list[MailFolder]:
-        [response] = await self._call([("Mailbox/get", {"accountId": None, "ids": None}, "m0")])
+        [response] = await self._call([all_mailboxes()])
         folders: list[MailFolder] = []
         for mailbox in dict_list(response.get("list")):
+            if not mailbox.get("role"):
+                continue
             role = _ROLES.get(str(mailbox.get("role") or "").lower(), ROLE_OTHER)
             folders.append(
                 MailFolder(
@@ -119,8 +122,12 @@ class JmapTransport(MailTransport):
         return folders
 
     @override
+    def labels(self) -> LabelStore:
+        return JmapLabels(self._call)
+
+    @override
     async def list_messages(
-        self, folder: str, *, limit: int = 50, since_uid: str | None = None
+        self, folder: str, *, limit: int = 50, known: Collection[str] = ()
     ) -> list[MailHeader]:
         # One round trip: query the mailbox, then `#ids` back-references the query's own
         # result into the get — this is the batching JMAP exists for.
@@ -136,17 +143,43 @@ class JmapTransport(MailTransport):
             "#ids": {"resultOf": "q0", "name": "Email/query", "path": "/ids"},
             "properties": _EMAIL_PROPERTIES,
         }
-        _query_response, get_response = await self._call(
-            [("Email/query", query, "q0"), ("Email/get", get, "g0")]
+        _queried, found, mailboxes = await self._call(
+            [("Email/query", query, "q0"), ("Email/get", get, "g0"), all_mailboxes()]
         )
-        headers = [_to_header(email) for email in dict_list(get_response.get("list"))]
-        if since_uid is not None:
-            # JMAP ids are opaque, not ordered — "since" is resolved by position: stop at
-            # the message the caller last saw.
-            for index, header in enumerate(headers):
-                if header.uid == since_uid:
-                    return headers[:index]
-        return headers
+        labels = labels_among(dict_list(mailboxes.get("list")))
+        return [
+            replace(_to_header(email), labels=labels_on(email, labels))
+            for email in dict_list(found.get("list"))
+            if str(email["id"]) not in known
+        ]
+
+    @override
+    async def check(self, folder: str, uids: Sequence[str]) -> dict[str, MessageState | None]:
+        if not uids:
+            return {}
+        get: dict[str, object] = {
+            "accountId": None,
+            "ids": list(uids),
+            "properties": ["id", "keywords", "mailboxIds"],
+        }
+        found, mailboxes = await self._call([("Email/get", get, "g0"), all_mailboxes()])
+        labels = labels_among(dict_list(mailboxes.get("list")))
+        states: dict[str, MessageState | None] = {
+            str(uid): None for uid in as_list(found.get("notFound")) or ()
+        }
+        for email in dict_list(found.get("list")):
+            keywords = as_dict(email.get("keywords")) or {}
+            there = folder in (as_dict(email.get("mailboxIds")) or {})
+            states[str(email["id"])] = (
+                MessageState(
+                    seen=bool(keywords.get("$seen")),
+                    flagged=bool(keywords.get("$flagged")),
+                    labels=labels_on(email, labels),
+                )
+                if there
+                else None
+            )
+        return states
 
     @override
     async def fetch(self, folder: str, uid: str) -> MailBody:
@@ -200,9 +233,8 @@ class JmapTransport(MailTransport):
             patch["keywords/$seen"] = True if seen else None
         if flagged is not None:
             patch["keywords/$flagged"] = True if flagged else None
-        if not patch:
-            return
-        _ = await self._call([("Email/set", {"accountId": None, "update": {uid: patch}}, "e0")])
+        if patch:
+            await self._update(uid, patch)
 
     @override
     async def move(self, folder: str, uid: str, destination: str) -> None:
@@ -212,8 +244,7 @@ class JmapTransport(MailTransport):
             # and the removal half would silently vanish, leaving a patch that does
             # nothing while reporting success.
             return
-        patch: dict[str, object] = {f"mailboxIds/{folder}": None, f"mailboxIds/{destination}": True}
-        _ = await self._call([("Email/set", {"accountId": None, "update": {uid: patch}}, "e0")])
+        await self._update(uid, {f"mailboxIds/{folder}": None, f"mailboxIds/{destination}": True})
 
     @override
     async def delete(self, folder: str, uid: str) -> None:
@@ -235,6 +266,12 @@ class JmapTransport(MailTransport):
         self._client = None
 
     # --- internals -------------------------------------------------------------
+
+    async def _update(self, uid: str, patch: dict[str, object]) -> None:
+        [response] = await self._call(
+            [("Email/set", {"accountId": None, "update": {uid: patch}}, "e0")]
+        )
+        require_done(response, "notUpdated")
 
     async def _http(self) -> httpx2.AsyncClient:
         if self._client is None:
@@ -292,6 +329,10 @@ class JmapTransport(MailTransport):
         return results
 
     async def _request(self, method: str, url: str, *, json: object = None) -> dict[str, object]:
+        # Checked here because the server names the API address itself, and every request
+        # carries the account's token.
+        if urlsplit(url).scheme != "https":
+            raise MailError("that mail server address is not allowed: it must use https")
         # Re-resolved per request, never once at account-add: a hostname that later
         # points at a private address must still be refused.
         try:
@@ -355,6 +396,7 @@ def _to_header(email: Mapping[str, object]) -> MailHeader:
     sender = _address(senders[0]) or MailAddress(address="unknown@invalid")
     return MailHeader(
         uid=str(email["id"]),
+        server_id=str(email["id"]),
         sender=sender,
         subject=str(email.get("subject") or ""),
         received_at=parse_utc(email.get("receivedAt")),

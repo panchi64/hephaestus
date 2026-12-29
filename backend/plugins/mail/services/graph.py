@@ -10,15 +10,18 @@ thing downstream.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import replace
 from typing import override
 
 import httpx2
 
+from core.concurrency import gather_bounded
 from services.shapes import as_dict, as_int, as_list, as_str, dict_list
 
-from .errors import MailError
+from .errors import MailError, MailGoneError
+from .graph_categories import GraphCategories, carrying, categories_on, category_of
 from .models import (
     ROLE_ARCHIVE,
     ROLE_DRAFTS,
@@ -32,12 +35,13 @@ from .models import (
     MailBody,
     MailFolder,
     MailHeader,
+    MessageState,
     OutgoingMail,
     TransportCapabilities,
 )
 from .parse import html_to_text, parse_utc, snippet_of
 from .rest import RestApi
-from .transport import MailTransport
+from .transport import LabelStore, MailTransport
 
 _BASE_URL = "https://graph.microsoft.com/v1.0/me"
 
@@ -53,8 +57,15 @@ _ROLES = {
 
 _LIST_FIELDS = (
     "id,conversationId,internetMessageId,subject,from,toRecipients,ccRecipients,"
-    "receivedDateTime,isRead,flag,hasAttachments,bodyPreview"
+    "receivedDateTime,isRead,flag,categories,hasAttachments,bodyPreview,parentFolderId"
 )
+_STATE_FIELDS = "id,isRead,flag,categories,parentFolderId"
+_CONCURRENCY = 4
+
+# Where an email keeps its categories but shouldn't be listed under them.
+_SET_ASIDE = ("deleteditems", "junkemail")
+# How far a category's listing reads on to replace the emails left out of it.
+_MAX_PAGES = 5
 
 
 class GraphTransport(MailTransport):
@@ -63,6 +74,8 @@ class GraphTransport(MailTransport):
     def __init__(self, spec: AccountSpec, *, client: httpx2.AsyncClient | None = None) -> None:
         self._spec: AccountSpec = spec
         self._api: RestApi = RestApi(spec, _BASE_URL, client=client)
+        self._categories: GraphCategories = GraphCategories(self._api)
+        self._set_aside_ids: frozenset[str] | None = None
 
     @override
     def capabilities(self) -> TransportCapabilities:
@@ -71,6 +84,12 @@ class GraphTransport(MailTransport):
     @override
     async def probe(self) -> None:
         _ = await self._api.request("GET", "")
+
+    async def address(self) -> str | None:
+        """The mailbox's own address, which a sign-in doesn't otherwise reveal. A personal
+        account can have no ``mail``, and then signs in with its address."""
+        me = await self._api.request("GET", "")
+        return as_str(me.get("mail")) or as_str(me.get("userPrincipalName"))
 
     @override
     async def list_folders(self) -> list[MailFolder]:
@@ -90,25 +109,30 @@ class GraphTransport(MailTransport):
         return folders
 
     @override
+    def labels(self) -> LabelStore:
+        return self._categories
+
+    @override
     async def list_messages(
-        self, folder: str, *, limit: int = 50, since_uid: str | None = None
+        self, folder: str, *, limit: int = 50, known: Collection[str] = ()
     ) -> list[MailHeader]:
-        payload = await self._api.request(
-            "GET",
-            f"mailFolders/{folder}/messages",
-            params={
-                "$top": str(limit),
-                "$orderby": "receivedDateTime desc",
-                "$select": _LIST_FIELDS,
-            },
-        )
-        headers: list[MailHeader] = []
-        for message in dict_list(payload.get("value")):
-            header = _to_header(message)
-            if since_uid is not None and header.uid == since_uid:
-                break  # ordered newest-first — stop at what the caller last saw.
-            headers.append(header)
-        return headers
+        listed = await self._newest(folder, limit, _LIST_FIELDS)
+        return [_to_header(message) for message in listed if str(message["id"]) not in known]
+
+    @override
+    async def check(self, folder: str, uids: Sequence[str]) -> dict[str, MessageState | None]:
+        if not uids:
+            return {}
+        # One request usually answers for all of them; whatever it leaves out has either
+        # left the folder or is further down than it reaches.
+        listed = await self._newest(folder, len(uids), _STATE_FIELDS)
+        states: dict[str, MessageState | None] = {
+            str(message["id"]): _to_state(message) for message in listed
+        }
+        missing = [uid for uid in uids if uid not in states]
+        found = await gather_bounded([self._state(folder, uid) for uid in missing], _CONCURRENCY)
+        states |= zip(missing, found, strict=True)
+        return {uid: states[uid] for uid in uids}
 
     @override
     async def fetch(self, folder: str, uid: str) -> MailBody:
@@ -137,8 +161,7 @@ class GraphTransport(MailTransport):
         }
         payload: dict[str, object] = {"message": envelope, "saveToSentItems": True}
         if message.in_reply_to:
-            # Graph has no In-Reply-To field on `sendMail`; the internet message headers
-            # extension is how a reply is threaded without fetching the parent first.
+            # `sendMail` has no In-Reply-To field of its own.
             envelope["internetMessageHeaders"] = [
                 {"name": "In-Reply-To", "value": message.in_reply_to},
                 {
@@ -147,9 +170,7 @@ class GraphTransport(MailTransport):
                 },
             ]
         _ = await self._api.request("POST", "sendMail", json=payload)
-        # Graph mints the Message-ID server-side and `sendMail` returns nothing, so there
-        # is genuinely no id to hand back — better an honest empty string than a fabricated
-        # one the caller might record as the sent message's identity.
+        # Graph makes the Message-ID itself, and `sendMail` doesn't return it.
         return ""
 
     @override
@@ -181,6 +202,61 @@ class GraphTransport(MailTransport):
     async def close(self) -> None:
         await self._api.close()
 
+    # --- internals -------------------------------------------------------------
+
+    async def _newest(self, folder: str, limit: int, fields: str) -> list[dict[str, object]]:
+        """The newest messages in a folder, or in a category across all of them but the deleted
+        and the junk."""
+        params = {
+            "$top": str(limit),
+            "$orderby": "receivedDateTime desc",
+            "$select": fields,
+        }
+        category = category_of(folder)
+        if category is None:
+            path = f"mailFolders/{folder}/messages"
+            return dict_list((await self._api.request("GET", path, params=params)).get("value"))
+        params["$filter"] = carrying(category)
+        set_aside = await self._set_aside()
+        kept: list[dict[str, object]] = []
+        for page in range(_MAX_PAGES):
+            params["$skip"] = str(page * limit)
+            payload = await self._api.request("GET", "messages", params=params)
+            found = dict_list(payload.get("value"))
+            kept += [each for each in found if each.get("parentFolderId") not in set_aside]
+            if len(kept) >= limit or len(found) < limit:
+                break
+        return kept[:limit]
+
+    async def _set_aside(self) -> frozenset[str]:
+        """The ids of the Deleted Items and Junk folders."""
+        if self._set_aside_ids is None:
+            found: set[str] = set()
+            for name in _SET_ASIDE:
+                with suppress(MailGoneError):
+                    folder = await self._api.request(
+                        "GET", f"mailFolders/{name}", params={"$select": "id"}
+                    )
+                    found.add(str(folder.get("id")))
+            self._set_aside_ids = frozenset(found)
+        return self._set_aside_ids
+
+    async def _state(self, folder: str, uid: str) -> MessageState | None:
+        try:
+            message = await self._api.request(
+                "GET", f"messages/{uid}", params={"$select": _STATE_FIELDS}
+            )
+        except MailGoneError:
+            return None
+        state = _to_state(message)
+        category = category_of(folder)
+        parent = message.get("parentFolderId")
+        if category is None:
+            return state if parent == folder else None
+        if parent in await self._set_aside():
+            return None
+        return state if any(label.name == category for label in state.labels) else None
+
 
 def _recipient(address: MailAddress) -> dict[str, object]:
     return {"emailAddress": {"address": address.address, "name": address.name or ""}}
@@ -198,9 +274,17 @@ def _addresses(entries: object) -> tuple[MailAddress, ...]:
     return tuple(address for address in found if address is not None)
 
 
+def _to_state(message: Mapping[str, object]) -> MessageState:
+    return MessageState(
+        seen=bool(message.get("isRead")),
+        flagged=(as_dict(message.get("flag")) or {}).get("flagStatus") == "flagged",
+        labels=categories_on(message),
+    )
+
+
 def _to_header(message: Mapping[str, object]) -> MailHeader:
     sender = _address(message.get("from")) or MailAddress(address="unknown@invalid")
-    flag_status = str((as_dict(message.get("flag")) or {}).get("flagStatus") or "")
+    state = _to_state(message)
     header = MailHeader(
         uid=str(message["id"]),
         sender=sender,
@@ -211,8 +295,10 @@ def _to_header(message: Mapping[str, object]) -> MailHeader:
         snippet=snippet_of(str(message.get("bodyPreview") or "")),
         thread_id=as_str(message.get("conversationId")),
         message_id=as_str(message.get("internetMessageId")),
-        seen=bool(message.get("isRead")),
-        flagged=flag_status == "flagged",
+        seen=state.seen,
+        flagged=state.flagged,
+        labels=state.labels,
+        server_id=str(message["id"]),
         has_attachments=bool(message.get("hasAttachments")),
     )
     return replace(header, size_bytes=as_int(message.get("size")))

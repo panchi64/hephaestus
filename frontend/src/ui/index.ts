@@ -82,6 +82,8 @@ export {
   type Status,
 } from "./components/StatusFlag";
 export { StatusDot, type StatusDotProps } from "./components/StatusDot";
+export { Tag, type TagProps } from "./components/Tag";
+export { TagList, type TagListProps } from "./components/TagList";
 // The mission-control register.
 export {
   SettingList,
@@ -268,6 +270,7 @@ export {
 } from "./components/FramedOverlay";
 export { useGatedMount, type GatedMount } from "./components/useGatedMount";
 export { Menu, type MenuProps, type MenuItem } from "./components/Menu";
+export { MenuItems } from "./components/menuItems";
 export {
   ContextMenu,
   createContextMenu,

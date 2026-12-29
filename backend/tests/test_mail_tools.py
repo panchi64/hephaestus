@@ -22,8 +22,9 @@ from agent import build_chat_orchestrator
 from core.container import ServiceContainer
 from core.db import init_db, make_engine
 from core.vault import Vault
+from plugins.mail.services.accounts import AccountView
 from plugins.mail.services.models import MailAddress, MailBody
-from plugins.mail.services.service import AccountView, MailService
+from plugins.mail.services.service import MailService
 from plugins.mail.tools import mail_toolset
 from runs import Run, RunRegistry, RunStatus
 from runs.stream import RunStream
@@ -125,6 +126,30 @@ async def test_a_send_stops_itself_and_a_draft_does_not(wired: _Wired):
     )
     assert drafted["draft_id"] and "message_id" not in drafted
     assert transport.sent == []
+
+
+async def test_a_paused_account_is_out_of_the_agents_reach(wired: _Wired):
+    service, account, transport = wired
+    [view] = await service.list_messages("operator", account_id=account.id)
+    _ = await service.update_account("operator", account.id, enabled=False)
+    assert not await service.accounts.any_active("operator")
+
+    listing = await _call(mail_toolset(), "list", _deps(service))
+    assert (listing["accounts"], listing["messages"]) == ([], [])
+    refused: list[tuple[str, dict[str, str | bool]]] = [
+        ("list", {"account_id": account.id}),
+        ("read", {"message_id": view.id}),
+        ("mark", {"message_id": view.id, "seen": True}),
+        ("send", {"in_reply_to": view.id, "body": "Hi", "explanation": "Replies."}),
+        ("send", {"in_reply_to": view.id, "body": "Hi", "explanation": "Drafts.", "draft": True}),
+    ]
+    for name, args in refused:
+        with pytest.raises(ToolFailed, match="paused"):
+            _ = await _call(mail_toolset(), name, _deps(service), approved=False, **args)
+    assert transport.sent == [] and transport.flagged == []
+    assert await service.cache.untriaged("operator") == []
+    # The operator still reads what was cached.
+    assert len(await service.cache.list_messages("operator", account_id=account.id)) == 1
 
 
 async def test_no_mail_description_promises_an_approval_outcome(wired: _Wired):

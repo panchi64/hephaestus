@@ -8,9 +8,17 @@ network.
 
 from __future__ import annotations
 
-from .cache import MessageDetail, MessageView
+from .accounts import AccountView
 from .drafts import DraftView, StyleProfileView
-from .errors import MailAuthError, MailError, MailUnavailableError, MailUnsupportedError
+from .errors import (
+    MailAuthError,
+    MailConflictError,
+    MailError,
+    MailReconnectError,
+    MailUnavailableError,
+    MailUnsupportedError,
+)
+from .message_rows import MessageDetail, MessageView
 from .models import (
     AccountSpec,
     MailAddress,
@@ -20,7 +28,7 @@ from .models import (
     OutgoingMail,
     TransportCapabilities,
 )
-from .service import AccountView, MailService
+from .service import MailService
 from .transport import MailTransport, WatchableTransport
 
 __all__ = [
@@ -30,9 +38,11 @@ __all__ = [
     "MailAddress",
     "MailAuthError",
     "MailBody",
+    "MailConflictError",
     "MailError",
     "MailFolder",
     "MailHeader",
+    "MailReconnectError",
     "MailService",
     "MailTransport",
     "MailUnavailableError",

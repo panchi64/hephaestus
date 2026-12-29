@@ -14,6 +14,8 @@ import { relativeTime } from "~/lib/format";
 import { replyTo, type ComposeStart } from "../compose";
 import { refreshMail, useEmailMessage, useReplySuggestions } from "../data";
 import type { EmailMessage } from "../model";
+import { shownSummary } from "../summary";
+import { MessageLabels } from "./MessageLabels";
 
 const URGENCY = {
   low: { status: "idle", label: "Low" },
@@ -59,17 +61,19 @@ function OpenMessage(props: {
       onRetry={refreshMail}
     >
       {(loaded) => (
-        <Show when={loaded()}>
+        <Show
+          when={loaded()}
+          fallback={
+            <EmptyState
+              icon="mail"
+              message="This email is no longer here"
+              hint="It was moved or deleted, or lost the label it was listed under."
+            />
+          }
+        >
           {(msg) => (
             <Stack gap={4}>
               <MessagePanel message={msg()} onReply={props.onReply} />
-              <Show when={msg().summary}>
-                <Panel label="AI summary" state="active">
-                  <Text variant="body" tone="default">
-                    {msg().summary}
-                  </Text>
-                </Panel>
-              </Show>
               <SuggestedReplies message={msg()} onReply={props.onReply} />
             </Stack>
           )}
@@ -111,7 +115,26 @@ function MessagePanel(props: {
               {relativeTime(props.message.receivedAt)}
             </Text>
           </Row>
+          <MessageLabels message={props.message} />
         </div>
+        {/* Named, so a model's words are never taken for the sender's. */}
+        <Show when={shownSummary(props.message)}>
+          {(summary) => (
+            <div class="bg-sunken px-3 py-2">
+              <Text variant="plate" tone="dim" as="p">
+                AI summary
+              </Text>
+              <Text
+                variant="body"
+                tone="default"
+                as="p"
+                class="mt-1 break-words"
+              >
+                {summary()}
+              </Text>
+            </div>
+          )}
+        </Show>
         <Text
           variant="body"
           tone="default"

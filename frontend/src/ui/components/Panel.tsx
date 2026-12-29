@@ -18,6 +18,8 @@ export interface PanelProps extends JSX.HTMLAttributes<HTMLElement> {
   flush?: boolean;
   /** The body fills the height left under the band. Pair it with a height in `class`. */
   fill?: boolean;
+  /** With `fill`, the body scrolls under the band once the panel is as tall as it may be. */
+  scroll?: boolean;
   /** The transcript's and docks' tighter band. */
   dense?: boolean;
 }
@@ -38,6 +40,7 @@ export function Panel(props: PanelProps): JSX.Element {
     "state",
     "flush",
     "fill",
+    "scroll",
     "dense",
     "class",
     "children",
@@ -58,7 +61,7 @@ export function Panel(props: PanelProps): JSX.Element {
         <header
           class={cx(
             "flex shrink-0 items-center gap-3 border-b border-line bg-raised",
-            props.dense ? "min-h-6 px-2 py-0.5" : "min-h-8 px-3 py-1",
+            props.dense ? "min-h-6 px-2 py-0.5" : "min-h-8 px-3 py-0.5",
           )}
         >
           <Show when={props.label}>
@@ -75,6 +78,7 @@ export function Panel(props: PanelProps): JSX.Element {
         class={cx(
           !props.flush && (props.dense ? "p-1" : "p-3"),
           props.fill && "min-h-0 flex-1",
+          props.scroll && "scrollbar-thin overflow-y-auto",
         )}
       >
         {props.children}
