@@ -97,7 +97,7 @@ function MessageRow(props: {
           <Tag status="warn">Spam</Tag>
         </Show>
         <For each={props.message.tags.slice(0, 2)}>
-          {(tag) => <Tag>{tag}</Tag>}
+          {(tag) => <Tag selected={props.selected}>{tag}</Tag>}
         </For>
       </Row>
     </button>

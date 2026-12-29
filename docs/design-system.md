@@ -617,7 +617,7 @@ A square lamp and a `meta` word, no fill, no border. This is machine state, so i
 
 The exception is `warn` and `alert`, which keep the accent on the label too. Those are the two states that genuinely need to interrupt, and a failure the operator can miss is worse than one more colour on the page. That exception is what makes the rule worth having: when only real problems are coloured, a coloured word means something.
 
-**A tag** (`Tag`) is for labels that sit side by side, where unboxed words run together: an email's Urgent, Spam and category. It is a 14px box, 4px of padding at the sides, holding 10px capitals. The outline and the word share one colour: the accent for `alert` and `warn`, `text-dim` for a label that only describes. The inside is `bg`, so the word stays legible on a selected row.
+**A tag** (`Tag`) is for labels that sit side by side, where unboxed words run together: an email's Urgent, Spam and category. It is a 14px box, 4px of padding at the sides, holding 10px capitals. The outline and the word share one colour: the accent for `alert` and `warn`, `text-dim` for a label that only describes. The inside is transparent. On a selected row the `text-dim` one steps up to `text`, like the row's other quiet text.
 
 ### 10.7 List row
 
