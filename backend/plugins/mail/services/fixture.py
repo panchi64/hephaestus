@@ -148,6 +148,7 @@ class FixtureTransport:
             MailBody(
                 header=MailHeader(
                     uid=m.uid,
+                    server_id=m.uid,
                     sender=MailAddress(m.sender, m.sender_name),
                     subject=m.subject,
                     received_at=m.received_at,

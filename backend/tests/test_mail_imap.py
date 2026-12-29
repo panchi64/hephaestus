@@ -342,6 +342,9 @@ async def test_listing_maps_wire_responses_to_headers(monkeypatch: pytest.Monkey
     assert "algebraic patterns" in headers[0].snippet
 
 
+EMAIL_ID = b"3 FETCH (X-GM-MSGID 1278455344230334865 "
+
+
 class _GmailClient(_StubClient):
     """Gmail's IMAP server, answering a fetch with ``response``."""
 
@@ -361,16 +364,16 @@ async def _labels_listed(
     client = _GmailClient(response)
     _install(monkeypatch, client)
     [header] = await ImapTransport(_spec()).list_messages(folder, limit=1)
-    assert ("fetch", "3", "(X-GM-LABELS FLAGS RFC822.SIZE BODY.PEEK[])") in client.commands
+    items = "(X-GM-MSGID X-GM-LABELS FLAGS RFC822.SIZE BODY.PEEK[])"
+    assert ("fetch", "3", items) in client.commands
+    assert header.server_id == "1278455344230334865"
     assert (header.subject, header.seen) == ("Analytical Engine", True)
     return tuple(label.name for label in header.labels)
 
 
 async def test_gmail_over_imap_names_the_operators_own_labels(monkeypatch: pytest.MonkeyPatch):
-    line = (
-        rb'3 FETCH (X-GM-LABELS ("\\Inbox" "\\Important" Taxes "Clients/Acme (old)" '
-        rb'"Caf&AOk-" "Say \"hi\"") UID 3 FLAGS (\Seen) RFC822.SIZE 120 BODY[] {230}'
-    )
+    labels = rb'("\\Inbox" "\\Important" Taxes "Clients/Acme (old)" "Caf&AOk-" "Say \"hi\"")'
+    line = EMAIL_ID + b"X-GM-LABELS " + labels + rb" UID 3 FLAGS (\Seen) BODY[] {230}"
     assert await _labels_listed(monkeypatch, [line, bytearray(RAW), b")"]) == (
         "Café",
         "Clients/Acme (old)",
@@ -381,7 +384,7 @@ async def test_gmail_over_imap_names_the_operators_own_labels(monkeypatch: pytes
 
 async def test_the_open_labels_own_name_is_added(monkeypatch: pytest.MonkeyPatch):
     """Gmail doesn't list the label whose mailbox is open."""
-    line = rb"3 FETCH (X-GM-LABELS (Taxes) UID 3 FLAGS (\Seen) BODY[] {230}"
+    line = EMAIL_ID + rb"X-GM-LABELS (Taxes) UID 3 FLAGS (\Seen) BODY[] {230}"
     listed = await _labels_listed(monkeypatch, [line, bytearray(RAW), b")"], folder="Caf&AOk-")
     assert listed == ("Café", "Taxes")
 
@@ -398,7 +401,7 @@ async def test_a_folder_with_a_space_in_its_name_is_quoted(monkeypatch: pytest.M
 
 async def test_a_label_sent_as_a_literal_is_read(monkeypatch: pytest.MonkeyPatch):
     response: list[object] = [
-        b"3 FETCH (X-GM-LABELS (Taxes {9}",
+        EMAIL_ID + b"X-GM-LABELS (Taxes {9}",
         bytearray(b"Odd (one)"),
         rb' "\\Sent") UID 3 FLAGS (\Seen) BODY[] {230}',
         bytearray(RAW),
@@ -409,7 +412,7 @@ async def test_a_label_sent_as_a_literal_is_read(monkeypatch: pytest.MonkeyPatch
 
 async def test_a_sender_cannot_write_labels_into_the_message(monkeypatch: pytest.MonkeyPatch):
     forged = RAW + b"X-GM-LABELS (Trusted)\r\n"
-    line = rb"3 FETCH (UID 3 FLAGS (\Seen) BODY[] {250}"
+    line = EMAIL_ID + rb"UID 3 FLAGS (\Seen) BODY[] {250}"
     assert await _labels_listed(monkeypatch, [line, bytearray(forged), b")"]) == ()
 
 

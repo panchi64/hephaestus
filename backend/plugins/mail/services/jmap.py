@@ -396,6 +396,7 @@ def _to_header(email: Mapping[str, object]) -> MailHeader:
     sender = _address(senders[0]) or MailAddress(address="unknown@invalid")
     return MailHeader(
         uid=str(email["id"]),
+        server_id=str(email["id"]),
         sender=sender,
         subject=str(email.get("subject") or ""),
         received_at=parse_utc(email.get("receivedAt")),

@@ -88,8 +88,10 @@ class MailHeader:
     flagged: bool = False
     has_attachments: bool = False
     size_bytes: int | None = None
-    # Only a listing fills these in.
+    # Only a listing fills these in. `server_id` is the server's own id for the email, the same
+    # in every folder it is in. `message_id` can't stand in for it, since the sender writes that.
     labels: tuple[MailLabel, ...] = ()
+    server_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

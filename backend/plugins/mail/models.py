@@ -101,6 +101,10 @@ class MailMessage(Table, table=True):
     # no content, and must be queryable to dedupe a re-sync.
     folder: str = Field(index=True)
     uid: str
+    # The server's own id for the email, the same in every folder it is in; null where the
+    # server gives none. It finds an email's other copies, which `message_id` must not do: the
+    # sender writes that one, and could pass a message off as one already judged safe.
+    server_id: str | None = Field(default=None, index=True)
     # Provider-side conversation grouping, when it exposes one (Gmail/JMAP thread ids).
     thread_id: str | None = None
     # RFC 5322 Message-ID / In-Reply-To — identifiers rather than content, and needed to

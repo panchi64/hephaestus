@@ -268,6 +268,7 @@ def _to_header(message: Mapping[str, object]) -> MailHeader:
         seen=state.seen,
         flagged=state.flagged,
         labels=state.labels,
+        server_id=str(message["id"]),
         has_attachments=bool(message.get("hasAttachments")),
     )
     return replace(header, size_bytes=as_int(message.get("size")))

@@ -67,12 +67,13 @@ def _in_folder(account_id: str, folder: str) -> SelectOfScalar[MailMessage]:
 
 
 def _copies(session: Session, row: MailMessage) -> list[MailMessage]:
-    """The same email cached under the account's other folders and labels."""
-    if not row.message_id:
+    """The same email cached under the account's other folders and labels, going by the
+    server's id for it."""
+    if not row.server_id:
         return []
     same = select(MailMessage).where(
         MailMessage.account_id == row.account_id,
-        MailMessage.message_id == row.message_id,
+        MailMessage.server_id == row.server_id,
         MailMessage.id != row.id,
     )
     return list(session.exec(same).all())
@@ -439,6 +440,7 @@ class MailCache:
             account_id=account_id,
             folder=folder,
             uid=header.uid,
+            server_id=header.server_id,
             thread_id=header.thread_id,
             message_id=header.message_id,
             in_reply_to=header.in_reply_to,

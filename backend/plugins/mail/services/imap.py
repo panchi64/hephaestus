@@ -29,9 +29,11 @@ import aiosmtplib
 
 from .errors import MailAuthError, MailError, MailUnavailableError
 from .gmail_imap import (
+    EMAIL_ID_ITEM,
     GMAIL_CAPABILITY,
     LABELS_ITEM,
     GmailImapLabels,
+    email_id_in,
     is_label,
     labels_in,
     without,
@@ -381,7 +383,7 @@ class ImapTransport(MailTransport, WatchableTransport):
         items = ["FLAGS", "RFC822.SIZE", "BODY.PEEK[]"]
         labelled = client.has_capability(GMAIL_CAPABILITY)
         if labelled:
-            items.insert(0, LABELS_ITEM)
+            items = [EMAIL_ID_ITEM, LABELS_ITEM, *items]
         status, lines = await self._command(client.uid("fetch", uid, f"({' '.join(items)})"))
         raw = first_literal(lines)
         if status != "OK" or raw is None:
@@ -393,6 +395,7 @@ class ImapTransport(MailTransport, WatchableTransport):
             seen="\\seen" in flags,
             flagged="\\flagged" in flags,
             labels=labels_in(text, self._selected or "") if labelled else (),
+            server_id=email_id_in(text) if labelled else None,
         )
 
 

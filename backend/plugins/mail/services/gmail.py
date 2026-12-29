@@ -230,7 +230,8 @@ class GmailTransport(MailTransport):
             received_at=_internal_date(payload.get("internalDate")),
             size_bytes=as_int(payload.get("sizeEstimate")),
         )
-        header = replace(header, labels=by_name(own[label] for label in labels & own.keys()))
+        carried = by_name(own[label] for label in labels & own.keys())
+        header = replace(header, labels=carried, server_id=message_id)
         return MailBody(header=header, text=body.text, html=body.html, attachments=body.attachments)
 
 

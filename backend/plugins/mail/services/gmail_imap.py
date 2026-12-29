@@ -22,12 +22,15 @@ from .transport import LabelStore
 #: Advertised by servers that answer ``X-GM-LABELS``.
 GMAIL_CAPABILITY = "X-GM-EXT-1"
 LABELS_ITEM = "X-GM-LABELS"
+#: Gmail's own id for an email, the same under every label.
+EMAIL_ID_ITEM = "X-GM-MSGID"
 
 type Session = Callable[[], AbstractAsyncContextManager[aioimaplib.IMAP4_SSL]]
 type Select = Callable[[aioimaplib.IMAP4_SSL, str], Awaitable[None]]
 type Run = Callable[[Awaitable[aioimaplib.Response]], Awaitable[tuple[str, list[object]]]]
 
 _ITEM = re.compile(rf"{LABELS_ITEM} \(")
+_EMAIL_ID = re.compile(rf"{EMAIL_ID_ITEM} (\d+)")
 _TOKEN = re.compile(r'\s*("(?:[^"\\]|\\.)*"|[^\s()"]+)')
 _LITERAL = re.compile(r"\{\d+\}$")
 _SYSTEM = ("[gmail]", "[googlemail]")
@@ -49,6 +52,11 @@ def without(lines: list[object], message: bytes) -> str:
     """A FETCH response's text without the email in it, whose sender could have written
     something that reads as a label list."""
     return "\n".join(text_of(line) for line in lines if line != message)
+
+
+def email_id_in(text: str) -> str | None:
+    found = _EMAIL_ID.search(text)
+    return found.group(1) if found else None
 
 
 def labels_in(text: str, folder: str) -> tuple[MailLabel, ...]:

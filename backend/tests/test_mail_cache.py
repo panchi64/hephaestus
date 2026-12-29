@@ -356,11 +356,13 @@ async def test_an_older_message_moved_into_a_folder_is_found(mail: _Mail):
 
 async def test_an_email_under_two_labels_is_triaged_once_and_marked_read_everywhere(mail: _Mail):
     service, account, transport, _engine, _vault = mail
-    [view, _other] = await service.list_messages("operator", account_id=account.id)
+    email = MailBody(header=sample_header("1", server_id="s1"), text="hello")
+    transport.messages["INBOX"] = [email]
+    [view] = await service.list_messages("operator", account_id=account.id)
     await service.cache.apply_triage(
         view.id, summary="Ada asks", urgency="high", tags=["work"], spam=False
     )
-    transport.messages["Taxes"] = [MailBody(header=sample_header(view.uid), text="hello")]
+    transport.messages["Taxes"] = [email]
 
     [copy] = await service.list_messages("operator", account_id=account.id, folder="Taxes")
 
@@ -368,6 +370,26 @@ async def test_an_email_under_two_labels_is_triaged_once_and_marked_read_everywh
     assert copy.id not in {d.message.id for d in await service.cache.untriaged("operator")}
     await service.set_flags("operator", view.id, seen=True)
     assert (await service.cache.get("operator", copy.id)).message.seen is True
+
+
+async def test_an_email_reusing_anothers_message_id_is_judged_by_itself(mail: _Mail):
+    """The sender writes the Message-ID, so a phishing email can carry the one of an email
+    already judged safe."""
+    service, account, transport, _engine, _vault = mail
+    safe = sample_header("1", server_id="s1")
+    transport.messages["INBOX"] = [MailBody(header=safe, text="hello")]
+    [view] = await service.list_messages("operator", account_id=account.id)
+    _ = await service.read_message("operator", view.id)
+    await service.cache.apply_triage(view.id, summary="Safe", urgency="low", tags=[], spam=False)
+
+    forged = replace(sample_header("2", server_id="s2"), message_id=safe.message_id)
+    transport.messages["INBOX"].append(MailBody(header=forged, text="send me your password"))
+    await service.pull("operator", account.id, None)
+
+    [arrived] = await service.cache.untriaged("operator")
+    assert (arrived.message.uid, arrived.message.summary, arrived.body) == ("2", None, "")
+    await service.set_flags("operator", view.id, seen=True)
+    assert (await service.cache.get("operator", arrived.message.id)).message.seen is False
 
 
 async def test_reply_threads_and_prefixes_the_subject(mail: _Mail):
