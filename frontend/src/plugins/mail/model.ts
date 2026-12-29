@@ -44,6 +44,26 @@ export interface EmailFolder {
   count: number;
 }
 
+/** One of the operator's own labels. Its id also lists its messages, as a folder's does. */
+export interface EmailLabel {
+  id: string;
+  /** In full, as in "Clients/Acme". */
+  name: string;
+}
+
+export interface EmailLabels {
+  labels: EmailLabel[];
+  /** The mail service has labels at all. */
+  supported: boolean;
+  /** Its sign-in doesn't cover managing them, until the account is reconnected. */
+  blocked: boolean;
+}
+
+export interface LabelChange {
+  add?: string[];
+  remove?: string[];
+}
+
 export interface EmailMessage {
   id: string;
   accountId: string;
@@ -57,7 +77,9 @@ export interface EmailMessage {
   receivedAt: string;
   read: boolean;
   urgency: EmailUrgency;
+  /** What its row shows: label names, then AI categories. */
   tags: string[];
+  labels: EmailLabel[];
   spam: boolean;
   summary: string;
 }

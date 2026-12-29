@@ -72,6 +72,7 @@ export function EmailInboxScreen(): JSX.Element {
   return (
     <Page
       title="Email"
+      panes
       readouts={mailbox()?.() ?? []}
       actions={
         <>

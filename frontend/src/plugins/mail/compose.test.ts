@@ -22,6 +22,7 @@ const message: EmailMessage = {
   read: true,
   urgency: "normal",
   tags: [],
+  labels: [],
   spam: false,
   summary: "",
 };

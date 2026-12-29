@@ -1,12 +1,15 @@
 import { query, revalidate } from "@solidjs/router";
 import { createMemo, type Accessor } from "solid-js";
-import { api } from "~/lib/api";
+import { api, isApiError } from "~/lib/api";
 import type {
   AccountInput,
   EmailAccount,
   EmailFolder,
+  EmailLabel,
+  EmailLabels,
   EmailMessage,
   EmailUrgency,
+  LabelChange,
   OAuthClient,
   ReplySuggestion,
   SignInService,
@@ -35,6 +38,12 @@ interface FolderOut {
   count: number;
 }
 
+interface LabelListOut {
+  labels: EmailLabel[];
+  supported: boolean;
+  blocked: string | null;
+}
+
 interface MessageOut {
   id: string;
   accountId: string;
@@ -50,6 +59,7 @@ interface MessageOut {
   flagged: boolean;
   urgency: string;
   tags: string[];
+  labels: EmailLabel[];
   spam: boolean;
   summary: string;
   replyText: string;
@@ -116,6 +126,7 @@ function toMessage(dto: MessageOut): EmailMessage {
     read: dto.read,
     urgency: toUrgency(dto.urgency),
     tags: dto.tags,
+    labels: dto.labels,
     spam: dto.spam,
     summary: dto.summary,
   };
@@ -243,6 +254,64 @@ export function useEmailFolders(
   return createMemo(() => getFolders(accountId()));
 }
 
+/* ── Labels ───────────────────────────────────────────────────────────────── */
+
+const labelsPath = (accountId: string): string =>
+  `/mail/accounts/${accountId}/labels`;
+
+/** An id can be a name with a slash in it, so it goes in the query. */
+const labelPath = (accountId: string, labelId: string): string =>
+  `${labelsPath(accountId)}?${new URLSearchParams({ label_id: labelId })}`;
+
+const getLabels = query(async (accountId: string): Promise<EmailLabels> => {
+  if (!accountId) return { labels: [], supported: false, blocked: false };
+  const { labels, supported, blocked } = await api.get<LabelListOut>(
+    labelsPath(accountId),
+  );
+  return { labels, supported, blocked: blocked !== null };
+}, "mail-labels");
+
+export function useEmailLabels(accountId: () => string): Accessor<EmailLabels> {
+  return createMemo(() => getLabels(accountId()));
+}
+
+export async function createLabel(
+  accountId: string,
+  name: string,
+): Promise<EmailLabel> {
+  const made = await api.post<EmailLabel>(labelsPath(accountId), { name });
+  refreshFolders();
+  return made;
+}
+
+/** The renamed label, whose id can have changed with its name. */
+export async function renameLabel(
+  accountId: string,
+  labelId: string,
+  name: string,
+): Promise<EmailLabel> {
+  const path = labelPath(accountId, labelId);
+  const renamed = await api.patch<EmailLabel>(path, { name });
+  refreshMail();
+  return renamed;
+}
+
+export async function deleteLabel(
+  accountId: string,
+  labelId: string,
+): Promise<void> {
+  await api.del(labelPath(accountId, labelId));
+  refreshMail();
+}
+
+export async function changeLabels(
+  messageId: string,
+  change: LabelChange,
+): Promise<void> {
+  await api.patch(`/mail/messages/${messageId}/labels`, change);
+  pollMessages();
+}
+
 /* ── Messages ─────────────────────────────────────────────────────────────── */
 
 async function fetchMessages(
@@ -271,7 +340,13 @@ const getSpam = query(async (account: string): Promise<EmailMessage[]> => {
 
 const getMessage = query(async (id: string | null) => {
   if (!id) return null;
-  return toMessage(await api.get<MessageOut>(`/mail/messages/${id}`));
+  try {
+    return toMessage(await api.get<MessageOut>(`/mail/messages/${id}`));
+  } catch (err) {
+    // It left the folder, here or in another mail app.
+    if (isApiError(err) && err.status === 404) return null;
+    throw err;
+  }
 }, "mail-message");
 
 /**
@@ -298,12 +373,21 @@ function refreshEmailMessages(): void {
 /** Invalidate every mail read, for a Retry. */
 export function refreshMail(): void {
   refreshEmailMessages();
-  void revalidate([getAccounts.key, getSuggestions.key]);
+  void revalidate([getAccounts.key, getLabels.key, getSuggestions.key]);
 }
 
-/** Reads a folder's newest messages from the mail server again, which a listing alone doesn't:
- *  it asks only for new ones, so it misses a label or read mark changed elsewhere. The inbox
- *  when `folderId` is empty. */
+/** Picks up what the backend has synced meanwhile. The folders and labels are left out, since
+ *  each read of those goes to the mail server; `refreshFolders` has them. */
+export function pollMessages(): void {
+  void revalidate([getMessages.key, getSpam.key, getMessage.key]);
+}
+
+export function refreshFolders(): void {
+  void revalidate([getFolders.key, getLabels.key]);
+}
+
+/** Checks a folder against the mail server now, for changes made elsewhere, which otherwise
+ *  happens in the background. The inbox when `folderId` is empty. */
 export async function syncFolder(
   accountId: string,
   folderId: string,
@@ -325,7 +409,8 @@ export function useEmailSpam(
   return createMemo(() => getSpam(accountId()));
 }
 
-/** One message with its body, fetched from the provider on first open, then cached. */
+/** One message with its body, fetched from the provider on first open, then cached. Null once
+ *  it has left the folder it was listed in. */
 export function useEmailMessage(
   messageId: () => string | null,
 ): Accessor<EmailMessage | null> {

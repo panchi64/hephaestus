@@ -13,6 +13,7 @@ import {
 import { refreshMail } from "../data";
 import { setFoldersCollapsed } from "../folderColumn";
 import type { EmailFolder } from "../model";
+import { LabelSection, type LabelSectionProps } from "./Labels";
 
 export interface FolderListProps {
   folders: Accessor<EmailFolder[]>;
@@ -23,6 +24,8 @@ export interface FolderListProps {
   spamSelected: boolean;
   onFolderSelect: (folder: EmailFolder) => void;
   onSpamSelect: () => void;
+  /** The labels under them; the open one counts as the selected folder. */
+  labels: Omit<LabelSectionProps, "selectedId">;
 }
 
 function FolderList(props: FolderListProps): JSX.Element {
@@ -68,6 +71,7 @@ function FolderList(props: FolderListProps): JSX.Element {
           />
         )}
       </Show>
+      <LabelSection {...props.labels} selectedId={props.selectedFolderId} />
     </>
   );
 }
@@ -88,6 +92,9 @@ export function FolderColumn(props: FolderListProps): JSX.Element {
         />
       }
       flush
+      fill
+      scroll
+      class="max-h-full"
     >
       <FolderList {...props} />
     </Panel>
@@ -133,6 +140,25 @@ export function FolderMenu(
             onSpamSelect={() => {
               close();
               props.onSpamSelect();
+            }}
+            labels={{
+              labels: props.labels.labels,
+              onSelect: (label) => {
+                close();
+                props.labels.onSelect(label);
+              },
+              onCreate: () => {
+                close();
+                props.labels.onCreate();
+              },
+              onRename: (label) => {
+                close();
+                props.labels.onRename(label);
+              },
+              onDelete: (label) => {
+                close();
+                props.labels.onDelete(label);
+              },
             }}
           />
           {/* A narrower window has no room for the column. */}
