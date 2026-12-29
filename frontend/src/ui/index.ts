@@ -83,6 +83,7 @@ export {
 } from "./components/StatusFlag";
 export { StatusDot, type StatusDotProps } from "./components/StatusDot";
 export { Tag, type TagProps } from "./components/Tag";
+export { TagList, type TagListProps } from "./components/TagList";
 // The mission-control register.
 export {
   SettingList,
