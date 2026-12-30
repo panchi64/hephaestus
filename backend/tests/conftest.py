@@ -16,6 +16,7 @@ import tempfile
 from collections.abc import Iterator
 from dataclasses import replace
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 import pytest
 from argon2 import PasswordHasher
@@ -91,6 +92,15 @@ def _own_temp_dir() -> Iterator[None]:
     later test on the worker writing into a deleted folder."""
     yield
     tempfile.tempdir = None
+
+
+@pytest.fixture(autouse=True)
+def _own_git_records(tmp_path_factory: pytest.TempPathFactory) -> None:
+    """A workspace that shuts down leaves the process trusting no repository until the next
+    one opens, so a test that ends that way would fail every later git test on the worker."""
+    from services.projects.own_git import OWN_GITS  # after the patches above
+
+    OWN_GITS.persist_at(tmp_path_factory.getbasetemp() / "own-gits" / f"{uuid4().hex}.json")
 
 
 def egress_policy(domains: tuple[str, ...] = ("pypi.org",)) -> EgressPolicy:
