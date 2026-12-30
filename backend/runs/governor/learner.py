@@ -366,6 +366,7 @@ class Learner:
             # Past the level it was cut at, twice over: whatever cut it has gone.
             if self._level >= 2 * (self._ceiling + 1):
                 self._ceiling = None
+                self._failures = 0
                 self._move(None, "it has kept up")
             else:
                 self._move(self._level + 1, "it has kept up")

@@ -18,6 +18,8 @@ from runs.governor import TICK_S, Governor, OpenRequest
 STEP_S = 0.5
 READ_SPEED = 500.0
 WRITE_SPEED = 30.0
+#: The part of every prompt that is the same for all agents, and so stays cached.
+SHARED_PREFIX = 3_000
 
 #: The server's total throughput with this many requests on it, one alone being 1.0.
 type Throughput = Callable[[int], float]
@@ -43,6 +45,9 @@ class _Agent:
     busy_until: float = 0.0
     held: bool = False
     before: int = 0
+    #: Gave its place up since then.
+    interrupted: bool = False
+    cached: int = 0
     request: OpenRequest | None = None
     to_read: float = 0.0
     to_write: float = 0.0
@@ -62,6 +67,8 @@ class ServerSpec:
     serial: bool = False
     #: The server reports how much of a prompt it had cached.
     reports_cache: bool = True
+    #: Only the agents served last, as many as the level, still have their prompt cached.
+    evicts: bool = False
 
 
 class Simulation:
@@ -82,6 +89,7 @@ class Simulation:
             _Agent(context=self.random.randint(4_000, 12_000)) for _ in range(spec.agents)
         ]
         self._line: list[_Agent] = []
+        self._recent: list[_Agent] = []
         self._ticked: float = self.clock.now
 
     @property
@@ -111,7 +119,12 @@ class Simulation:
         held = [agent for agent in self.crew if agent.held and agent.request is None]
         limit = self._limit()
         while held and limit is not None and self.snapshot(key)[0] > limit:
-            held.pop().held = False
+            self._give_up(held.pop())
+
+    @staticmethod
+    def _give_up(agent: _Agent) -> None:
+        agent.held = False
+        agent.interrupted = True
 
     # --- running --------------------------------------------------------------
     async def run(self, seconds: float) -> None:
@@ -152,9 +165,18 @@ class Simulation:
         added = agent.context if not agent.before else int(math.exp(self.random.uniform(4.5, 8)))
         if agent.before:
             agent.context += added
+        kept = self._recent[-max(1, self._limit() or len(self.crew)) :]
+        evicted = self.spec.evicts and bool(agent.before) and agent not in kept
+        if evicted:
+            added = agent.context - SHARED_PREFIX
+        self._recent = [*(each for each in self._recent if each is not agent), agent]
         request = self.governor.sent(
-            self.endpoint, context_tokens=agent.context, before_tokens=agent.before
+            self.endpoint,
+            context_tokens=agent.context,
+            before_tokens=agent.before,
+            interrupted=agent.interrupted,
         )
+        agent.interrupted = False
         if self.spec.refuse_at is not None and opened + 1 >= self.spec.refuse_at:
             self.refused += 1
             request.overloaded("429")
@@ -163,6 +185,7 @@ class Simulation:
         self.most_open = max(self.most_open, opened + 1)
         request.probe = lambda: int(agent.written)
         agent.request = request
+        agent.cached = agent.context - added
         agent.to_read = float(added)
         agent.to_write = float(self.random.randint(40, 700))
         agent.written = 0.0
@@ -193,7 +216,7 @@ class Simulation:
     def _finish(self, agent: _Agent) -> None:
         assert agent.request is not None
         request, agent.request = agent.request, None
-        cached = agent.before if self.spec.reports_cache else 0
+        cached = agent.cached if self.spec.reports_cache else 0
         written = int(agent.to_write)
         first_s = request.first_at - request.sent_at if request.first_at else None
         request.finished(context=agent.context, cached=cached, written=written, first_s=first_s)
@@ -202,8 +225,9 @@ class Simulation:
         gap = self.random.expovariate(1 / 12)
         agent.busy_until = math.inf if self.away else self.clock.now + gap
         if agent.context > 60_000:
-            agent.context, agent.before = self.random.randint(4_000, 12_000), 0
+            agent.context = self.random.randint(4_000, 12_000)
+            agent.before = 0
         limit = self._limit()
         crowded = limit is not None and self.snapshot("sim")[0] > limit
         if crowded or (self._line and gap > 5):
-            agent.held = False
+            self._give_up(agent)

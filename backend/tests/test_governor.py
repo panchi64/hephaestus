@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import override
+
 import pytest
 
 from runs import Endpoint
@@ -118,9 +120,9 @@ def test_a_request_ends_only_once():
     assert governor.level(HOSTED) is None
 
 
-def _stream(governor: Governor, *, context_tokens: int) -> OpenRequest:
+def _stream(governor: Governor, *, context_tokens: int, endpoint: Endpoint = HOSTED) -> OpenRequest:
     """A streamed request that has said nothing yet."""
-    request = governor.sent(HOSTED, context_tokens=context_tokens, before_tokens=0)
+    request = governor.sent(endpoint, context_tokens=context_tokens, before_tokens=0)
     request.probe = lambda: 0
     return request
 
@@ -135,30 +137,105 @@ async def _learn_speeds(governor: Governor, clock: FakeClock, endpoint: Endpoint
         await governor.tick()
 
 
-async def test_a_first_output_far_later_than_the_prompt_explains_is_overload():
+class _Eager(_NoLines):
+    """Work always waiting for another place."""
+
+    @override
+    def snapshot(self, key: str) -> tuple[int, int]:
+        return 1, 5
+
+
+async def _trying_two() -> tuple[Governor, FakeClock]:
     governor, clock = _governor()
-    await _learn_speeds(governor, clock, HOSTED)
-    for _ in range(2):
-        _ = _stream(governor, context_tokens=2000)
-    for _ in range(14):
-        clock.now += TICK_S
-        await governor.tick()
-    assert governor.level(HOSTED) is None
+    governor.attach(_Eager())
     for _ in range(3):
+        await _learn_speeds(governor, clock, LOCAL)
+    assert governor.level(LOCAL) == 2
+    return governor, clock
+
+
+async def test_two_prompts_that_get_no_answer_end_the_trial():
+    governor, clock = await _trying_two()
+    for _ in range(2):
+        _ = _stream(governor, context_tokens=2000, endpoint=LOCAL)
+    for _ in range(15):
         clock.now += TICK_S
         await governor.tick()
-    assert governor.level(HOSTED) == 1
+    assert governor.level(LOCAL) == 1
 
 
 async def test_a_long_prompt_is_given_the_time_it_needs():
+    governor, clock = await _trying_two()
+    for _ in range(2):
+        _ = _stream(governor, context_tokens=60_000, endpoint=LOCAL)
+    for _ in range(50):
+        clock.now += TICK_S
+        await governor.tick()
+    assert governor.level(LOCAL) == 2
+
+
+async def test_a_kept_level_drops_when_the_server_stops_answering():
+    stalled = False
+
+    def throughput(n: int) -> float:
+        return 0.0 if stalled else _to_three(n)
+
+    run = Simulation(1, ServerSpec(throughput, agents=6))
+    await run.run(HOURS_2)
+    assert run.usual_level() == 3
+    while run.open < 3 or run.governor.level(run.endpoint) != 3:
+        await run.run(1)
+    stalled = True
+    await run.run(300)
+    assert run.governor.level(run.endpoint) == 1
+
+
+async def test_a_hosted_model_that_thinks_in_silence_is_not_overloaded():
     governor, clock = _governor()
     await _learn_speeds(governor, clock, HOSTED)
-    for _ in range(2):
-        _ = _stream(governor, context_tokens=60_000)
-    for _ in range(100):
+    quiet = [_stream(governor, context_tokens=2000) for _ in range(4)]
+    quiet[0].output()
+    for _ in range(150):
         clock.now += TICK_S
         await governor.tick()
     assert governor.level(HOSTED) is None
+
+
+async def test_a_hosted_server_forgets_its_cuts_once_it_is_open_again():
+    governor, clock = _governor()
+
+    def dropped_together() -> None:
+        first, second = (governor.sent(HOSTED, context_tokens=1, before_tokens=0) for _ in range(2))
+        first.overloaded("a dropped connection")
+        second.discarded()
+
+    async def until_open() -> float:
+        since = clock.now
+        while governor.level(HOSTED) is not None:
+            await _learn_speeds(governor, clock, HOSTED)
+        return clock.now - since
+
+    waits: list[float] = []
+    for _ in range(4):
+        dropped_together()
+        waits.append(await until_open())
+        clock.now += 86_400
+    assert max(waits) < min(waits) * 1.5
+
+
+@pytest.mark.parametrize("reports", [True, False], ids=["reported", "silent"])
+async def test_losing_the_prompt_cache_is_not_taken_for_overload(reports: bool):
+    good = ServerSpec(_to_three, agents=6, evicts=True, reports_cache=reports)
+    settled = [run.usual_level() or 0 for run in await _runs(good)]
+    assert sum(level >= 3 for level in settled) >= 0.7 * SEEDS, settled
+
+    bad = ServerSpec(lambda n: 1.0 if n == 1 else 0.15, 4, evicts=True, reports_cache=reports)
+    crowded: list[float] = []
+    for run in await _runs(bad):
+        assert run.usual_level() == 1
+        crowded.append(sum((level or 0) > 1 for level in run.levels) / len(run.levels))
+    # A cold prompt of 40,000 tokens takes minutes to read honestly, so a trial does too.
+    assert sum(crowded) / len(crowded) < 0.1
 
 
 async def test_a_response_that_is_not_streamed_may_take_its_time():
@@ -172,15 +249,3 @@ async def test_a_response_that_is_not_streamed_may_take_its_time():
     assert governor.level(HOSTED) is None
 
 
-async def test_a_stream_gone_silent_is_overload_unless_a_prompt_is_being_read():
-    governor, clock = _governor()
-    for _ in range(2):
-        _stream(governor, context_tokens=1).output()
-    reading = _stream(governor, context_tokens=1)
-    for _ in range(25):
-        clock.now += TICK_S
-        await governor.tick()
-    assert governor.level(HOSTED) is None
-    reading.discarded()
-    await governor.tick()
-    assert governor.level(HOSTED) == 1

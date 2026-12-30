@@ -95,7 +95,12 @@ class RegistryEmbedder:
         if self._gate is None or endpoint is None or len(texts) == 1:
             return await self._embed(spec, texts)
         async with self._gate.request(endpoint):
-            return await self._embed(spec, texts)
+            # Followed so it counts as work on the server; its speed compares with nothing.
+            work = self._gate.governor.sent(endpoint, context_tokens=0, before_tokens=0)
+            try:
+                return await self._embed(spec, texts)
+            finally:
+                work.discarded()
 
     @staticmethod
     async def _embed(spec: EndpointSpec, texts: list[str]) -> EmbeddingBatch:

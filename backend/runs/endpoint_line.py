@@ -6,6 +6,8 @@ give the place up between requests and take it back before its next one. A **one
 request (a title, a summary) takes a place for itself, or, once it has waited a moment,
 borrows a run's place in the gap between two of that run's requests.
 
+The level also bounds the requests themselves, since one run can make several at once.
+
 Everything but :meth:`Line.take` and :meth:`Line.open` is synchronous, so each change is
 settled before anything else runs.
 """
@@ -13,10 +15,9 @@ settled before anything else runs.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
-from dataclasses import dataclass, field, replace
-from typing import Protocol
+from collections.abc import Awaitable, Callable
 
+from .endpoint_place import Endpoint, Place
 from .served_timeout import in_line
 
 #: How long a one-off request waits before it goes between a run's requests.
@@ -24,96 +25,6 @@ ONE_OFF_PATIENCE_S = 5.0
 #: How long a run may go without a request, in a tool call, before a waiting run gets its
 #: place. A run whose last prompt took longer to read keeps it that much longer.
 IDLE_PATIENCE_S = 5.0
-
-
-@dataclass(frozen=True)
-class Endpoint:
-    """One endpoint as the gate sees it. ``slots`` is how many requests the server says it
-    serves at once, None when it doesn't say."""
-
-    id: str
-    name: str
-    slots: int | None = None
-    model: str = ""
-    #: Shared by every endpoint one personal server answers for; empty for a hosted one.
-    server: str = ""
-    #: On this computer or its own network.
-    personal: bool = False
-    #: On this computer.
-    loopback: bool = False
-
-    @property
-    def key(self) -> str:
-        """The line this endpoint's requests wait in."""
-        return self.server or self.id
-
-
-class WaitListener(Protocol):
-    """Hears how a run's wait for its place goes."""
-
-    def queued(self, position: int, can_pause: bool) -> None:
-        """The run is at ``position``. ``can_pause``: unattended work holds a place it could
-        be asked to give up."""
-        ...
-
-    def resumed(self) -> None:
-        """The run has the place it gave up back."""
-        ...
-
-
-@dataclass(eq=False)
-class Place:
-    """One claim on a server: a run's, for its turn, or a one-off request's."""
-
-    line: Line
-    endpoint: Endpoint
-    rank: int
-    seq: int
-    #: May be asked to step aside: a run nobody is in front of.
-    yields: bool = False
-    one_off: bool = False
-    listener: WaitListener | None = None
-
-    held: bool = False
-    #: The lease is over; requests still made under it are nobody's.
-    closed: bool = False
-    #: Asked to give the place up once no request is open.
-    leaving: bool = False
-    #: An operator's turn that gave its place up during a tool call and gets it back first.
-    reclaims: bool = False
-    #: Requests open on the server through this place.
-    open: int = 0
-    idle_since: float = 0.0
-    #: How long the last prompt took to read: what losing the place costs.
-    read_s: float = 0.0
-    #: The size of the last prompt, 0 before the first.
-    context_tokens: int = 0
-
-    granted: asyncio.Future[None] | None = None
-    waiting_since: float = 0.0
-    #: The ``(position, can_pause)`` last told to the listener.
-    told: tuple[int, bool] | None = None
-
-    #: The one-off request borrowing this place, and the place a one-off borrows.
-    guest: Place | None = None
-    host: Place | None = None
-    #: Set while no guest has the place.
-    free: asyncio.Event = field(default_factory=asyncio.Event)
-    #: Requests of this run waiting for its guest to finish.
-    wanted: int = 0
-    returning: asyncio.Lock = field(default_factory=asyncio.Lock)
-
-    @property
-    def order(self) -> tuple[int, int]:
-        return self.rank, self.seq
-
-    @property
-    def idle(self) -> bool:
-        return self.held and not self.one_off and not (self.open or self.guest or self.wanted)
-
-    def outside(self) -> Place:
-        """A stand-in that keeps this place's rank and holds nothing."""
-        return replace(self, held=False, closed=True, listener=None, guest=None, host=None)
 
 
 class Line:
@@ -126,6 +37,8 @@ class Line:
         # The slot count last reported for each model.
         self._slots: dict[str, int] = {}
         self._timer: asyncio.TimerHandle | None = None
+        # Requests of runs that have a place, waiting for the server to have less to do.
+        self._openers: list[asyncio.Future[None]] = []
 
     @property
     def held(self) -> int:
@@ -133,7 +46,8 @@ class Line:
 
     @property
     def waiting(self) -> int:
-        return len(self._waiting)
+        """Runs and requests that would use another place."""
+        return len(self._waiting) + sum(not turn.done() for turn in self._openers)
 
     @property
     def wanted(self) -> bool:
@@ -159,7 +73,7 @@ class Line:
         self._waiting.append(place)
         self._waiting.sort(key=lambda each: each.order)
         if place.reclaims:
-            _ = self._ask_to_leave()
+            _ = self.make_room(place)
         self.serve()
         try:
             with in_line():
@@ -176,7 +90,9 @@ class Line:
 
     async def take_back(self, place: Place) -> None:
         """Wait for a place given up earlier; at once if it is still held."""
-        async with place.returning:
+        with in_line():
+            _ = await place.returning.acquire()
+        try:
             if place.held or place.closed:
                 return
             await self.take(place)
@@ -184,9 +100,14 @@ class Line:
             if place.told is not None and place.listener is not None:
                 place.told = None
                 place.listener.resumed()
+        finally:
+            place.returning.release()
 
     def drop(self, place: Place) -> None:
         """End ``place``, whatever state it is in."""
+        if place in self._waiting:
+            # Its lease ended while a task it started still waited for the place.
+            self._grant(place)
         host = place.host
         if host is not None:
             place.host = None
@@ -218,20 +139,35 @@ class Line:
     # --- requests under a run's place -----------------------------------------
     async def open(self, place: Place) -> None:
         """Start a request under a run's place, taking the place back first if it was given
-        up and letting a guest finish."""
+        up, letting a guest finish, and waiting while the server has all it should: one run
+        can ask for several things at once."""
         while not place.closed:
             if not place.held:
                 await self.take_back(place)
-            elif place.guest is None:
-                break
+            elif place.leaving and not (place.open or place.guest):
+                self._give_up(place)
+                self.serve()
+            elif place.guest is not None:
+                await self._while_wanted(place, place.free.wait())
+            elif not self._may_open(place.endpoint):
+                turn = asyncio.get_running_loop().create_future()
+                self._openers.append(turn)
+                await self._while_wanted(place, turn)
             else:
-                place.wanted += 1
-                try:
-                    with in_line():
-                        _ = await place.free.wait()
-                finally:
-                    place.wanted -= 1
+                break
         place.open += 1
+
+    async def _while_wanted(self, place: Place, turn: Awaitable[object]) -> None:
+        """Wait for ``turn``, with ``place`` counted as in use meanwhile."""
+        place.wanted += 1
+        try:
+            with in_line():
+                _ = await turn
+        except asyncio.CancelledError:
+            place.wanted -= 1
+            self.serve()
+            raise
+        place.wanted -= 1
 
     def close(self, place: Place) -> None:
         """End a request started with :meth:`open`."""
@@ -242,11 +178,16 @@ class Line:
         self.serve()
 
     # --- making room ----------------------------------------------------------
-    def make_room(self) -> bool:
-        """Have the least urgent unattended run step aside. False when none can."""
-        asked = self._ask_to_leave()
+    def make_room(self, place: Place) -> bool:
+        """Have unattended runs step aside, least urgent first, until ``place`` would fit.
+        False, with nobody asked, when even all of them leaving wouldn't do it."""
+        if not self._could_fit(place):
+            return False
+        while not self._fits_beside(place, self._staying()):
+            if not self._ask_to_leave():
+                break
         self.serve()
-        return asked
+        return True
 
     def promote(self, place: Place, rank: int) -> None:
         """Move ``place`` to ``rank`` and never ask it to step aside."""
@@ -262,7 +203,7 @@ class Line:
         if limits:
             over = len(self._held) - min(limits)
             for _ in range(over - sum(each.leaving for each in self._held)):
-                if not self._ask_to_leave(again=True):
+                if not self._ask_to_leave():
                     break
         self.serve()
 
@@ -274,8 +215,15 @@ class Line:
             if not self._pass_on_an_idle_place(now):
                 break
         for place in [each for each in self._waiting if each.one_off]:
-            if now - place.waiting_since >= ONE_OFF_PATIENCE_S and (host := self._gap_for(place)):
+            waiting = place.granted is not None and not place.granted.done()
+            patient = now - place.waiting_since >= ONE_OFF_PATIENCE_S
+            if waiting and patient and (host := self._gap_for(place)):
                 self._lend(host, place)
+        # Each looks again for itself, in the order they came.
+        openers, self._openers = self._openers, []
+        for turn in openers:
+            if not turn.done():
+                turn.set_result(None)
         self._announce()
         self._set_timer(now)
 
@@ -284,11 +232,34 @@ class Line:
         bounds = [self._level(endpoint), self._slots.get(endpoint.model, endpoint.slots)]
         return min((bound for bound in bounds if bound is not None), default=None)
 
+    @property
+    def _opened(self) -> int:
+        """Requests on the server: a run's own, and each one-off's."""
+        return sum(
+            1 if each.one_off else each.open + (each.guest is not None) for each in self._held
+        )
+
+    def _may_open(self, endpoint: Endpoint) -> bool:
+        limit = self._limit(endpoint)
+        return limit is None or self._opened < limit
+
     def _has_room(self, place: Place) -> bool:
-        limit = self._limit(place.endpoint)
-        if limit is not None and len(self._held) >= limit:
+        if place.one_off and not self._may_open(place.endpoint):
             return False
-        return self._shares_a_model(place, self._held)
+        return self._fits_beside(place, self._held)
+
+    def _fits_beside(self, place: Place, others: list[Place]) -> bool:
+        limit = self._limit(place.endpoint)
+        if limit is not None and len(others) >= limit:
+            return False
+        return self._shares_a_model(place, others)
+
+    def _staying(self) -> list[Place]:
+        return [each for each in self._held if not each.leaving]
+
+    def _could_fit(self, place: Place) -> bool:
+        """Whether ``place`` would fit with every unattended run out of the way."""
+        return self._fits_beside(place, [each for each in self._held if not each.yields])
 
     @staticmethod
     def _shares_a_model(place: Place, others: list[Place]) -> bool:
@@ -308,6 +279,7 @@ class Line:
         self._held.remove(place)
         place.held = False
         place.leaving = False
+        place.interrupted = True
 
     def _grant(self, place: Place) -> None:
         self._waiting.remove(place)
@@ -344,23 +316,20 @@ class Line:
     def _gap_for(self, one_off: Place) -> Place | None:
         """A run's place with no request open, if the server's open requests allow it."""
         busy = [each for each in self._held if not each.idle]
-        if not self._shares_a_model(one_off, busy):
+        if not self._shares_a_model(one_off, busy) or not self._may_open(one_off.endpoint):
             return None
         return next((each for each in self._held if each.idle), None)
 
     def _lend(self, host: Place, one_off: Place) -> None:
         self._grant(one_off)
+        host.interrupted = True
         host.guest = one_off
         host.free.clear()
         one_off.host = host
 
-    def _ask_to_leave(self, *, again: bool = False) -> bool:
-        """Ask the least urgent, newest unattended run to give its place up. One already
-        asked counts, unless ``again`` wants another."""
-        able = [each for each in self._held if each.yields]
-        if not again and any(each.leaving for each in able):
-            return True
-        able = [each for each in able if not each.leaving]
+    def _ask_to_leave(self) -> bool:
+        """Ask the least urgent, newest unattended run not asked yet to give its place up."""
+        able = [each for each in self._staying() if each.yields]
         if not able:
             return False
         place = max(able, key=lambda each: each.order)
@@ -371,9 +340,13 @@ class Line:
         return True
 
     def _announce(self) -> None:
-        pausable = any(each.yields and not each.leaving for each in self._held)
         for position, place in enumerate(self._waiting, start=1):
-            state = position, pausable and not place.yields and not place.one_off
+            can_pause = (
+                not (place.yields or place.one_off)
+                and not self._fits_beside(place, self._staying())
+                and self._could_fit(place)
+            )
+            state = position, can_pause
             if place.told != state:
                 place.told = state
                 if place.listener is not None:

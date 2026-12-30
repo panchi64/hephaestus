@@ -369,9 +369,8 @@ class Settings(BaseSettings):
 
     # Auto-titling: a best-effort reasoning-off utility call naming a fresh thread from its
     # first exchange. It runs beside the answer and never holds the run open; its
-    # `title_timeout_s` starts when the answer is written, since a one-slot server queues
-    # the title behind it. `title_max_tokens` leaves room for a `<think>` block plus the
-    # title, as some runtimes (e.g. LM Studio + Qwen) ignore reasoning-off. The manual
+    # `title_timeout_s` leaves out the wait for the server. `title_max_tokens` leaves room for
+    # a `<think>` block plus the title, as some runtimes ignore reasoning-off. The manual
     # re-title spans every operator turn and is awaited, so it gets wider bounds.
     title_enabled: bool = True
     title_timeout_s: float = 20.0

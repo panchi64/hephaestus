@@ -1,6 +1,7 @@
-import { Show, createSignal } from "solid-js";
+import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Button, Row, Text } from "~/ui";
+import { createQueueChoice } from "../queueChoice";
 import type { RunQueue } from "../stream/fold";
 
 /**
@@ -14,16 +15,15 @@ export function QueueChoiceDock(props: {
   /** Ask for the pause; false when it couldn't be had. */
   onPause: () => Promise<boolean>;
 }): JSX.Element {
-  const [choice, setChoice] = createSignal<"open" | "pausing" | "waiting">(
-    "open",
+  const state = createQueueChoice(
+    () => props.queue.canPause,
+    () => props.onPause(),
   );
-  const pause = async (): Promise<void> => {
-    setChoice("pausing");
-    if (!(await props.onPause())) setChoice("open");
-  };
-  const pausing = () => choice() === "pausing";
+  const pausing = () => state.choice() === "pausing";
   return (
-    <Show when={pausing() || (choice() === "open" && props.queue.canPause)}>
+    <Show
+      when={pausing() || (state.choice() === "open" && props.queue.canPause)}
+    >
       <Row
         justify="between"
         align="center"
@@ -37,14 +37,14 @@ export function QueueChoiceDock(props: {
         </Text>
         <Show when={!pausing()}>
           <Row gap={2} align="center" class="shrink-0">
-            <Button size="sm" variant="default" onClick={() => void pause()}>
-              Pause it
-            </Button>
             <Button
               size="sm"
-              variant="ghost"
-              onClick={() => setChoice("waiting")}
+              variant="default"
+              onClick={() => void state.pause()}
             >
+              Pause it
+            </Button>
+            <Button size="sm" variant="ghost" onClick={state.keepWaiting}>
               Keep waiting
             </Button>
           </Row>

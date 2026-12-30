@@ -35,6 +35,7 @@ from pydantic_ai.workspaces import WorkspaceUnavailableError
 
 from core.diagnostics import PLATFORM_CODE, UNAVAILABLE_CODE, render_tool_error
 from core.exceptions import HephaestusError
+from runs import served_timeout
 
 from .deps import RunDeps
 from .failures import WorkspaceFailure, withdrawn
@@ -135,14 +136,14 @@ class RecoveringToolset(WrapperToolset[RunDeps]):
         tool: ToolsetTool[RunDeps],
     ) -> object:
         limit = _call_limit(self.call_timeout_s, name, tool_args)
-        deadline = asyncio.timeout(limit)
+        deadline: asyncio.Timeout | None = None
         try:
-            async with ctx.deps.run.keepalive(), deadline:
+            async with ctx.deps.run.keepalive(), served_timeout(limit) as deadline:
                 result = cast(object, await self.wrapped.call_tool(name, tool_args, ctx, tool))
         except _PASS_THROUGH:
             raise
         except Exception as exc:
-            if isinstance(exc, TimeoutError) and deadline.expired():
+            if isinstance(exc, TimeoutError) and deadline is not None and deadline.expired():
                 raise ToolFailed(
                     render_tool_error(
                         f"`{name}` hit the platform's {limit or 0:.0f}s per-call limit "

@@ -22,7 +22,7 @@ from typing import Protocol
 
 from core.host_load import HostReading
 
-from ..endpoint_line import Endpoint
+from ..endpoint_place import Endpoint
 from .host import HostWatch, Strain
 from .learner import Learner, Served, Standing
 
@@ -32,11 +32,13 @@ TICK_S = 2.0
 #: A first output this many times later than expected is stuck, and never sooner than
 #: :data:`STUCK_FLOOR_S`.
 LATE_FACTOR = 3.0
-#: A stream silent this many times longer than the server's usual longest gap is stuck.
-SILENT_FACTOR = 10.0
+#: A stream silent this many times longer than any of the server's last few was is stuck.
+SILENT_FACTOR = 3.0
 STUCK_FLOOR_S = 30.0
-#: A trial ends at once when requests at least this old gain less than this between them.
+#: A trial ends at once when requests at least this old gain less than this between them. A
+#: level already earned is given longer before the same is held against it.
 CRAWL_AFTER_S = 20.0
+KEPT_CRAWL_AFTER_S = 60.0
 CRAWL_GAIN = 0.6
 #: How long one request alone may have this computer short of memory before it is said.
 TOO_MUCH_AFTER_S = 60.0
@@ -58,8 +60,12 @@ class Lines(Protocol):
 class OpenRequest:
     """One request on a server, from being sent until it ends. The first ending counts."""
 
-    def __init__(self, server: _Server, endpoint: Endpoint, context: int, before: int) -> None:
+    def __init__(
+        self, server: _Server, endpoint: Endpoint, context: int, before: int, interrupted: bool
+    ) -> None:
         self._server: _Server = server
+        #: Another run has used the server since this run's previous prompt.
+        self.interrupted: bool = interrupted
         self.endpoint: Endpoint = endpoint
         #: The prompt's size as estimated on sending.
         self.context_tokens: int = context
@@ -137,6 +143,7 @@ class _Awake:
 @dataclass(eq=False)
 class _Server:
     key: str
+    personal: bool
     loopback: bool
     learner: Learner
     clock: Callable[[], float]
@@ -146,6 +153,8 @@ class _Server:
     ended: Callable[[_Server], None]
     open: list[OpenRequest] = field(default_factory=list)
     gaps: deque[float] = field(default_factory=lambda: deque[float](maxlen=8))
+    #: Whether a run's prompt was still cached, the last times another run came between.
+    survived: deque[bool] = field(default_factory=lambda: deque[bool](maxlen=8))
     # Requests in flight summed over time, so a request's average company is one subtraction.
     _crowd: float = 0.0
     _crowd_at: float = 0.0
@@ -184,11 +193,15 @@ class _Server:
         total_s = now - request.sent_at
         if total_s <= 0 or written <= 0:
             return
-        grown = context - request.before_tokens
+        company = self.company(request)
         fresh = context - cached
-        new = grown if request.before_tokens and grown > 0 else fresh
-        if request.longest_gap_s:
-            self.gaps.append(request.longest_gap_s)
+        if request.interrupted and request.before_tokens:
+            self._note_survival(request, context, cached, first_s if company < 1.1 else None)
+        grown = self.unread(request, context)
+        new = grown if grown < context else fresh
+        if request.first_at is not None:
+            # The last wait counts too: a tool call can be held back until it is whole.
+            self.gaps.append(max(request.longest_gap_s, now - request.last_output_at))
         before = self.learner.level
         self.learner.served(
             Served(
@@ -200,13 +213,44 @@ class _Server:
                 written_tokens=written,
                 total_s=total_s,
                 first_s=first_s,
-                company=self.company(request),
+                company=company,
                 peak=request.peak,
             )
         )
         self.want_more(self, request.endpoint)
         if self.learner.level != before:
             self.changed(self.key)
+
+    def unread(self, request: OpenRequest, context: int) -> int:
+        """How much of a ``context``-token prompt the server has to read for ``request``, going
+        by what its run sent before and whether this server keeps that between runs."""
+        kept = not request.interrupted or sum(self.survived) * 2 >= len(self.survived)
+        grown = context - request.before_tokens
+        return grown if kept and request.before_tokens and grown > 0 else context
+
+    def unread_at_most(self, request: OpenRequest) -> int:
+        """As :meth:`unread`, allowing for a lost cache on a server that has lost one lately,
+        even while the run kept its place."""
+        whole = request.context_tokens
+        return self.unread(request, whole) if all(self.survived) else whole
+
+    def leftover(self, request: OpenRequest) -> bool:
+        """Whether ``request`` is from a bigger crowd than the level now allows, so its
+        slowness says nothing about the level."""
+        level = self.learner.level
+        return level is not None and request.peak > level
+
+    def _note_survival(
+        self, request: OpenRequest, context: int, cached: int, first_s: float | None
+    ) -> None:
+        """Record whether the run's prompt was still cached after another run's turn: from
+        what the server reports, else from how soon a request on its own got its answer."""
+        if cached:
+            self.survived.append(cached * 2 >= request.before_tokens)
+            return
+        reading_s = self.learner.reading_s(request.endpoint.model, context)
+        if reading_s and first_s is not None:
+            self.survived.append(first_s * 2 < reading_s)
 
     def failed(self, request: OpenRequest, reason: str) -> None:
         in_flight = len(self.open)
@@ -219,8 +263,8 @@ class _Server:
         if self.learner.level != before:
             self.changed(self.key)
 
-    def usual_gap_s(self) -> float:
-        return statistics.median(self.gaps) if self.gaps else 0.0
+    def longest_gap_s(self) -> float:
+        return max(self.gaps, default=0.0)
 
 
 class Governor:
@@ -280,16 +324,24 @@ class Governor:
         """What is known about ``endpoint``'s server."""
         return self._server(endpoint).learner.standing()
 
-    def sent(self, endpoint: Endpoint, *, context_tokens: int, before_tokens: int) -> OpenRequest:
+    def sent(
+        self,
+        endpoint: Endpoint,
+        *,
+        context_tokens: int,
+        before_tokens: int,
+        interrupted: bool = False,
+    ) -> OpenRequest:
         """Follow a request that is about to be sent.
 
         Args:
             endpoint: Where it goes.
             context_tokens: An estimate of the whole prompt.
             before_tokens: The size of the same run's previous prompt, 0 when there was none.
+            interrupted: Whether another run has used the server since that prompt.
         """
         server = self._server(endpoint)
-        request = OpenRequest(server, endpoint, context_tokens, before_tokens)
+        request = OpenRequest(server, endpoint, context_tokens, before_tokens, interrupted)
         server.add(request)
         return request
 
@@ -349,47 +401,65 @@ class Governor:
         server.learner.tick(passed, len(server.open))
         if len(server.open) > 1 and (reason := self._stuck(server)):
             server.overloaded(reason, len(server.open))
-        if server.learner.trying and self._crawls(server):
-            server.learner.fail_trial("its requests were crawling")
+        if server.learner.trying:
+            if self._crawls(server, CRAWL_AFTER_S):
+                server.learner.fail_trial("its requests were crawling")
+        elif server.personal and self._crawls(server, KEPT_CRAWL_AFTER_S):
+            server.overloaded("crawling requests", len(server.open))
         if server.learner.level != before:
             self._changed(server.key)
         self._want_more(server, server.open[0].endpoint)
 
-    def _crawls(self, server: _Server) -> bool:
-        """Whether the open requests together do clearly less than one alone would. Each is
+    def _crawls(self, server: _Server, after_s: float) -> bool:
+        """Whether the requests open for ``after_s`` do clearly less than one alone would. Each is
         credited with its whole prompt read, so one that has said nothing yet looks better
         than it is."""
         now = self._clock()
         gains: list[float] = []
+        trying = server.learner.trying
         for request in server.open:
+            if server.leftover(request):
+                continue
             lived = now - request.sent_at
             alone = server.learner.alone_s(
                 request.endpoint.model,
                 context=request.context_tokens,
-                new=request.context_tokens - request.before_tokens,
+                new=server.unread(request, request.context_tokens)
+                if trying
+                else server.unread_at_most(request),
                 written=request.produced,
             )
-            old_enough = lived >= CRAWL_AFTER_S and request.peak > 1
+            old_enough = lived >= after_s and request.peak > 1
             if old_enough and request.probe is not None and alone is not None:
                 gains.append(server.company(request) * alone / lived)
         return len(gains) > 1 and statistics.median(gains) < CRAWL_GAIN
 
     def _stuck(self, server: _Server) -> str | None:
+        # A hosted server says when it has too much; its silence is a model thinking.
+        if not server.personal:
+            return None
         now = self._clock()
         # One that isn't streamed says nothing until it is done, however well it goes.
         streams = [each for each in server.open if each.probe is not None]
+        if any(server.leftover(each) for each in streams):
+            return None
         reading = [each for each in streams if each.first_at is None]
-        for request in reading:
-            alone = server.learner.reading_s(request.endpoint.model, request.context_tokens)
-            if alone is None:
+        alone = [
+            server.learner.reading_s(each.endpoint.model, server.unread_at_most(each))
+            for each in reading
+        ]
+        # A server may read them one after another, so each can wait for all of them.
+        together = sum(each or 0.0 for each in alone)
+        for request, own in zip(reading, alone, strict=True):
+            if own is None:
                 continue
-            due = max(STUCK_FLOOR_S, LATE_FACTOR * alone * len(server.open))
+            due = max(STUCK_FLOOR_S, LATE_FACTOR * max(together, own * len(server.open)))
             if now - request.sent_at > due:
                 return f"a first output {now - request.sent_at:.0f}s late"
         # A server can hold every stream while it reads one long prompt.
         if reading:
             return None
-        limit = max(STUCK_FLOOR_S, SILENT_FACTOR * server.usual_gap_s())
+        limit = max(STUCK_FLOOR_S, SILENT_FACTOR * server.longest_gap_s())
         for request in streams:
             if now - request.last_output_at > limit:
                 return f"a stream silent for {now - request.last_output_at:.0f}s"
@@ -417,6 +487,7 @@ class Governor:
             learner = Learner(endpoint.name, personal=endpoint.personal, clock=self._clock)
             server = _Server(
                 endpoint.key,
+                endpoint.personal,
                 endpoint.loopback,
                 learner,
                 self._clock,

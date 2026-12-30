@@ -5,21 +5,23 @@ Every link of a chain is wrapped. A run that falls back to a second server gives
 place on the first while it waits, so two runs can't wait on each other.
 
 **A request's timeouts start once it is admitted.** The library starts them when the request
-is made, which would count the wait in line; so this model reports none of its own, and the
-wrapped model's start when it is called through `pydantic_ai.direct`. A timeout then also
-arrives here as one, instead of as a cancellation.
+is made, which would count the wait in line; so this model reports none, and starts the
+wrapped model's itself. A timeout then also arrives here as one, instead of as a
+cancellation. The wrapped model gets exactly what this one was given: `pydantic_ai.direct`
+would prepare the messages again and drop a change of effort recorded in the history, which
+costs the thread its prompt cache.
 """
 
 from __future__ import annotations
 
 import time
+from abc import ABC
 from collections.abc import AsyncGenerator, Generator, Sequence
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager, nullcontext
 from dataclasses import dataclass
 from typing import override
 
 from pydantic_ai import RunContext
-from pydantic_ai.direct import model_request, model_request_stream
 from pydantic_ai.messages import (
     ModelMessage,
     ModelRequest,
@@ -29,12 +31,13 @@ from pydantic_ai.messages import (
     ToolCallPart,
 )
 from pydantic_ai.models import Model, ModelRequestParameters, StreamedResponse
+from pydantic_ai.models._request_timeout import RequestDeadline
 from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.settings import ModelSettings
 
 from core.text import CHARS_PER_TOKEN
 from runs import Endpoint, EndpointGate
-from runs.endpoint_line import Place
+from runs.endpoint_place import Place
 from runs.governor import OpenRequest
 from services.model_overload import overload_reason
 
@@ -76,6 +79,14 @@ def _prompt_tokens(messages: Sequence[ModelMessage], before: int) -> int:
     return before + (_asked([last]) if last is not None else 0)
 
 
+class _Bounded(StreamedResponse, ABC):
+    """Reaches the library's protected hook for a deadline on each pull of a stream."""
+
+    @staticmethod
+    def bound(stream: StreamedResponse, deadline: RequestDeadline) -> None:
+        stream._enforce_request_deadline(deadline)
+
+
 @dataclass(init=False)
 class EndpointGatedModel(WrapperModel):
     gate: EndpointGate
@@ -98,8 +109,12 @@ class EndpointGatedModel(WrapperModel):
         without being reported as finished was stopped, which says nothing."""
         before = place.context_tokens
         request = self.gate.governor.sent(
-            self.endpoint, context_tokens=_prompt_tokens(messages, before), before_tokens=before
+            self.endpoint,
+            context_tokens=_prompt_tokens(messages, before),
+            before_tokens=before,
+            interrupted=place.interrupted,
         )
+        place.interrupted = False
         try:
             yield request
         except Exception as exc:
@@ -116,14 +131,14 @@ class EndpointGatedModel(WrapperModel):
         usage = response.usage
         if first_s is not None:
             place.read_s = first_s
-        if usage.input_tokens:
-            place.context_tokens = usage.input_tokens
-            request.finished(
-                context=usage.input_tokens,
-                cached=usage.cache_read_tokens,
-                written=usage.output_tokens,
-                first_s=first_s,
-            )
+        # Some servers report no usage; an estimate keeps them comparable with themselves.
+        place.context_tokens = usage.input_tokens or request.context_tokens
+        request.finished(
+            context=place.context_tokens,
+            cached=usage.cache_read_tokens,
+            written=usage.output_tokens or _written(response),
+            first_s=first_s,
+        )
 
     @override
     async def request(
@@ -134,14 +149,11 @@ class EndpointGatedModel(WrapperModel):
     ) -> ModelResponse:
         async with self.gate.request(self.endpoint) as place:
             with self._followed(place, messages) as request:
-                # Not instrumented here: the agent's own span already covers this request.
-                response = await model_request(
-                    self.wrapped,
-                    messages,
-                    model_settings=model_settings,
-                    model_request_parameters=model_request_parameters,
-                    instrument=False,
-                )
+                deadline = super()._start_request_deadline(model_settings, stream=False)
+                with deadline.enforce() if deadline is not None else nullcontext():
+                    response = await self.wrapped.request(
+                        messages, model_settings, model_request_parameters
+                    )
                 self._finished(request, place, response, None)
                 return response
 
@@ -158,14 +170,20 @@ class EndpointGatedModel(WrapperModel):
             with self._followed(place, messages) as request:
                 request.probe = lambda: 0
                 started = time.perf_counter()
-                async with model_request_stream(
-                    self.wrapped,
-                    messages,
-                    model_settings=model_settings,
-                    model_request_parameters=model_request_parameters,
-                    instrument=False,
-                ) as stream:
-                    request.probe = lambda: _written(stream.get())
+                deadline = super()._start_request_deadline(model_settings, stream=True)
+                async with AsyncExitStack() as stack:
+                    with deadline.enforce() if deadline is not None else nullcontext():
+                        stream = await stack.enter_async_context(
+                            self.wrapped.request_stream(
+                                messages, model_settings, model_request_parameters, run_context
+                            )
+                        )
+                    if deadline is not None:
+                        _Bounded.bound(stream, deadline)
+                    # An event with no text in it (hidden reasoning) is still a sign of life.
+                    request.probe = lambda: (
+                        _written(stream.get()) + (stream.time_to_first_chunk(started) is not None)
+                    )
                     yield stream
                     response = stream.get()
                     if response.state == "complete":

@@ -57,7 +57,7 @@ A Run owns:
 **How much runs at once is learned, not configured** (`runs/governor/`). There is no setting for it.
 
 - **Measure.** Each finished request is compared with what it would have taken alone, from the token counts the server reports.
-- **Decide.** A server on this computer or its network starts at one request and earns each level in a trial. A hosted one starts open and is cut when it refuses, times out or drops requests. A reported slot count is only an upper bound.
+- **Decide.** A server on this computer or its network starts at one request and earns each level in a trial. A hosted one starts open and is cut when it refuses, times out or drops requests. A reported slot count is only an upper bound. The level bounds requests and not only runs, since one run can make several at once.
 - **Watch the host.** Short of memory or CPU, unattended runs start one at a time, whichever model they use. Short of memory, the servers on this computer take turns and idle conversation VMs are deleted early.
 
 The governor's only inputs are requests on a server and readings of this computer. A person being away is never evidence: a parked approval holds no place, no lane slot and no open request, and a request that was stopped, or open while the computer slept, is dropped without being judged. Levels live in memory and are learned again after a restart. `tests/test_governor.py` runs it against simulated servers; change a constant there first.

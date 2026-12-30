@@ -27,8 +27,10 @@ import itertools
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from contextvars import Context, ContextVar, copy_context
+from dataclasses import dataclass
 
-from .endpoint_line import Endpoint, Line, Place, WaitListener
+from .endpoint_line import Line
+from .endpoint_place import Endpoint, Place, WaitListener
 from .governor import Governor
 from .lanes import Lane, lane_for
 
@@ -43,7 +45,20 @@ __all__ = [
 
 _RANK: dict[Lane, int] = {"interactive": 0, "routine": 0, "linked": 1, "background": 2}
 
-_PLACE: ContextVar[Place | None] = ContextVar("endpoint_place", default=None)
+
+@dataclass(frozen=True)
+class _Lease:
+    line: Line
+    place: Place
+
+
+_LEASE: ContextVar[_Lease | None] = ContextVar("endpoint_lease", default=None)
+
+
+def _live_lease() -> _Lease | None:
+    """The current run's lease, unless it is over."""
+    lease = _LEASE.get()
+    return lease if lease is not None and not lease.place.closed else None
 
 
 def outside_lease() -> Context:
@@ -51,23 +66,22 @@ def outside_lease() -> Context:
     rank of the lease held here. For a task that may outlive that lease: passing through
     it would leave a request on the endpoint after the lease is handed to the next run."""
     context = copy_context()
-    place = context.get(_PLACE)
-    if place is not None:
-        _ = context.run(_PLACE.set, place.outside())
+    lease = context.get(_LEASE)
+    if lease is not None:
+        _ = context.run(_LEASE.set, _Lease(lease.line, lease.place.outside()))
     return context
 
 
 def lacks_place() -> bool:
     """Whether the current run gave its place up and must take it back to go on."""
-    place = _PLACE.get()
-    return place is not None and not place.closed and not place.held
+    lease = _live_lease()
+    return lease is not None and not lease.place.held
 
 
 async def take_place_back() -> None:
     """Wait for the current run's place if it gave it up."""
-    place = _PLACE.get()
-    if place is not None and not place.closed:
-        await place.line.take_back(place)
+    if lease := _live_lease():
+        await lease.line.take_back(lease.place)
 
 
 class EndpointGate:
@@ -78,7 +92,7 @@ class EndpointGate:
         self._governor: Governor = governor or Governor()
         self._governor.attach(self)
         self._lines: dict[str, Line] = {}
-        self._leases: dict[str, Place] = {}
+        self._leases: dict[str, _Lease] = {}
         self._seq: itertools.count[int] = itertools.count()
 
     @property
@@ -97,18 +111,21 @@ class EndpointGate:
 
     def waits(self, run_id: str) -> bool:
         """Whether a run is in line for its place."""
-        place = self._leases.get(run_id)
-        return place is not None and place.granted is not None
+        lease = self._leases.get(run_id)
+        return lease is not None and lease.place.granted is not None
 
     def make_room(self, run_id: str) -> bool:
         """Have unattended work step aside for a waiting run, once its current request ends.
         False when the run isn't waiting or nothing can step aside."""
-        return self.waits(run_id) and self._leases[run_id].line.make_room()
+        if not self.waits(run_id):
+            return False
+        lease = self._leases[run_id]
+        return lease.line.make_room(lease.place)
 
     def promote(self, run_id: str) -> None:
         """Treat a run as the operator's own from here on."""
-        if place := self._leases.get(run_id):
-            place.line.promote(place, _RANK["interactive"])
+        if lease := self._leases.get(run_id):
+            lease.line.promote(lease.place, _RANK["interactive"])
 
     @asynccontextmanager
     async def lease(
@@ -134,26 +151,27 @@ class EndpointGate:
             yield
             return
         lane: Lane = "interactive" if attended else lane_for(kind)
+        line = self._line(endpoint)
         place = Place(
-            line=self._line(endpoint),
             endpoint=endpoint,
             rank=_RANK[lane],
             seq=next(self._seq),
             yields=lane != "interactive",
             listener=listener,
         )
+        lease = _Lease(line, place)
         if run_id:
-            self._leases[run_id] = place
+            self._leases[run_id] = lease
         try:
-            await place.line.take(place)
+            await line.take(place)
             place.told = None
-            token = _PLACE.set(place)
+            token = _LEASE.set(lease)
             try:
                 yield
             finally:
                 place.closed = True
-                _PLACE.reset(token)
-                place.line.drop(place)
+                _LEASE.reset(token)
+                line.drop(place)
         finally:
             _ = self._leases.pop(run_id, None)
 
@@ -161,29 +179,29 @@ class EndpointGate:
     async def request(self, endpoint: Endpoint) -> AsyncGenerator[Place]:
         """Hold one place on ``endpoint`` for one model request, and yield it. The block may
         be exited on another task than the one that entered it, as a streamed response is."""
-        own = _PLACE.get()
-        leased = own if own is not None and not own.closed else None
-        if leased is not None and leased.line is self._line(endpoint):
-            await leased.line.open(leased)
+        line = self._line(endpoint)
+        own = _live_lease()
+        if own is not None and own.line is line:
+            await line.open(own.place)
             try:
-                yield leased
+                yield own.place
             finally:
-                leased.line.close(leased)
+                line.close(own.place)
             return
+        started_by = _LEASE.get()
         place = Place(
-            line=self._line(endpoint),
             endpoint=endpoint,
-            rank=own.rank if own is not None else _RANK["background"],
+            rank=started_by.place.rank if started_by is not None else _RANK["background"],
             seq=next(self._seq),
             one_off=True,
         )
-        if leased is not None and not place.line.fits(place):
-            leased.line.step_aside(leased)
-        await place.line.take(place)
+        if own is not None and not line.fits(place):
+            own.line.step_aside(own.place)
+        await line.take(place)
         try:
             yield place
         finally:
-            place.line.drop(place)
+            line.drop(place)
 
     def _line(self, endpoint: Endpoint) -> Line:
         return self._lines.setdefault(endpoint.key, Line(self._governor.level))
