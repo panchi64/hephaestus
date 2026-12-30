@@ -55,11 +55,24 @@ class Reply:
         return "tool_calls" if self.tool_calls else "stop"
 
 
-def _usage(reply: Reply) -> dict[str, int]:
+@dataclass(frozen=True, slots=True)
+class Prompt:
+    """The prompt's size, as the usage reports it."""
+
+    tokens: int = 16
+    cached: int = 0
+
+
+def _usage(reply: Reply, prompt: Prompt) -> dict[str, object]:
     """Plausible rather than accurate. Nothing under test measures tokens against a real
     tokenizer, but a zero would make the context estimator's arithmetic degenerate."""
     completion = max(1, len(reply.text) // 4 + sum(len(c.arguments) // 4 for c in reply.tool_calls))
-    return {"prompt_tokens": 16, "completion_tokens": completion, "total_tokens": 16 + completion}
+    return {
+        "prompt_tokens": prompt.tokens,
+        "completion_tokens": completion,
+        "total_tokens": prompt.tokens + completion,
+        "prompt_tokens_details": {"cached_tokens": prompt.cached},
+    }
 
 
 def _unique_ids(reply: Reply) -> list[str]:
@@ -90,7 +103,12 @@ def _tool_calls_body(reply: Reply) -> list[dict[str, object]]:
     ]
 
 
-def completion(model: str, reply: Reply, *, request_id: str) -> dict[str, object]:
+_SMALL_PROMPT = Prompt()
+
+
+def completion(
+    model: str, reply: Reply, *, request_id: str, prompt: Prompt = _SMALL_PROMPT
+) -> dict[str, object]:
     """The non-streaming response body."""
     message: dict[str, object] = {"role": "assistant", "content": reply.text or None}
     if reply.tool_calls:
@@ -101,7 +119,7 @@ def completion(model: str, reply: Reply, *, request_id: str) -> dict[str, object
         "created": int(time.time()),
         "model": model,
         "choices": [{"index": 0, "message": message, "finish_reason": reply.finish_reason}],
-        "usage": _usage(reply),
+        "usage": _usage(reply, prompt),
     }
 
 
@@ -120,7 +138,14 @@ def _split(text: str, size: int) -> list[str]:
     return [text[at : at + size] for at in range(0, len(text), size)] or [""]
 
 
-def stream(model: str, reply: Reply, *, request_id: str, include_usage: bool) -> Iterator[str]:
+def stream(
+    model: str,
+    reply: Reply,
+    *,
+    request_id: str,
+    include_usage: bool,
+    prompt: Prompt = _SMALL_PROMPT,
+) -> Iterator[str]:
     """The streaming response, as ready-to-write SSE frames.
 
     ``include_usage`` follows the client's ``stream_options``. When asked for, the usage
@@ -175,7 +200,7 @@ def stream(model: str, reply: Reply, *, request_id: str, include_usage: bool) ->
             "created": int(time.time()),
             "model": model,
             "choices": [],
-            "usage": _usage(reply),
+            "usage": _usage(reply, prompt),
         }
         yield f"data: {json.dumps(body)}\n\n"
     yield "data: [DONE]\n\n"

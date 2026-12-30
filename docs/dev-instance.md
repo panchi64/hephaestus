@@ -102,6 +102,18 @@ curl http://127.0.0.1:{{stub_port}}/_stub/requests   # what the agent actually s
 curl -X POST http://127.0.0.1:{{stub_port}}/_stub/reset
 ```
 
+To see how the platform copes with a slow or easily overloaded server, give the stub a
+speed. This one writes 40 tokens a second, serves one request well, and does a tenth of
+that work once it has two:
+
+```bash
+curl -X POST http://127.0.0.1:{{stub_port}}/_stub/load -H 'content-type: application/json' \
+  -d '{"tokens_per_s": 40, "good_at": 1, "beyond": 0.1}'
+curl http://127.0.0.1:{{stub_port}}/_stub/load       # requests open now, and the most at once
+```
+
+The backend's log names each change of the level it learns (`model server …: level 1 -> 2`).
+
 Two rules worth knowing before you script one:
 
 - Scenarios match on the **last user message**, not on a call index — an agent turn is a
