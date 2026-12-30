@@ -156,6 +156,7 @@ class EndpointGatedModel(WrapperModel):
     ) -> AsyncGenerator[StreamedResponse]:
         async with self.gate.request(self.endpoint) as place:
             with self._followed(place, messages) as request:
+                request.probe = lambda: 0
                 started = time.perf_counter()
                 async with model_request_stream(
                     self.wrapped,

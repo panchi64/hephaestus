@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from runs import Endpoint
-from runs.governor import TICK_S, Governor
+from runs.governor import TICK_S, Governor, OpenRequest
 from tests._model_server_sim import FakeClock, ServerSpec, Simulation
 
 SEEDS = 20
@@ -118,6 +118,13 @@ def test_a_request_ends_only_once():
     assert governor.level(HOSTED) is None
 
 
+def _stream(governor: Governor, *, context_tokens: int) -> OpenRequest:
+    """A streamed request that has said nothing yet."""
+    request = governor.sent(HOSTED, context_tokens=context_tokens, before_tokens=0)
+    request.probe = lambda: 0
+    return request
+
+
 async def _learn_speeds(governor: Governor, clock: FakeClock, endpoint: Endpoint) -> None:
     for _ in range(5):
         request = governor.sent(endpoint, context_tokens=2000, before_tokens=0)
@@ -132,7 +139,7 @@ async def test_a_first_output_far_later_than_the_prompt_explains_is_overload():
     governor, clock = _governor()
     await _learn_speeds(governor, clock, HOSTED)
     for _ in range(2):
-        _ = governor.sent(HOSTED, context_tokens=2000, before_tokens=0)
+        _ = _stream(governor, context_tokens=2000)
     for _ in range(14):
         clock.now += TICK_S
         await governor.tick()
@@ -147,8 +154,19 @@ async def test_a_long_prompt_is_given_the_time_it_needs():
     governor, clock = _governor()
     await _learn_speeds(governor, clock, HOSTED)
     for _ in range(2):
-        _ = governor.sent(HOSTED, context_tokens=60_000, before_tokens=0)
+        _ = _stream(governor, context_tokens=60_000)
     for _ in range(100):
+        clock.now += TICK_S
+        await governor.tick()
+    assert governor.level(HOSTED) is None
+
+
+async def test_a_response_that_is_not_streamed_may_take_its_time():
+    governor, clock = _governor()
+    await _learn_speeds(governor, clock, HOSTED)
+    for _ in range(2):
+        _ = governor.sent(HOSTED, context_tokens=2000, before_tokens=0)
+    for _ in range(200):
         clock.now += TICK_S
         await governor.tick()
     assert governor.level(HOSTED) is None
@@ -156,10 +174,9 @@ async def test_a_long_prompt_is_given_the_time_it_needs():
 
 async def test_a_stream_gone_silent_is_overload_unless_a_prompt_is_being_read():
     governor, clock = _governor()
-    streaming = [governor.sent(HOSTED, context_tokens=1, before_tokens=0) for _ in range(2)]
-    for request in streaming:
-        request.output()
-    reading = governor.sent(HOSTED, context_tokens=1, before_tokens=0)
+    for _ in range(2):
+        _stream(governor, context_tokens=1).output()
+    reading = _stream(governor, context_tokens=1)
     for _ in range(25):
         clock.now += TICK_S
         await governor.tick()

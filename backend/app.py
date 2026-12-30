@@ -19,6 +19,7 @@ import httpx2
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+import core.host_load
 import core.volume
 from core.api_scopes import CORE_CLAIMS, ScopeTable
 from core.auth import AuthManager, AuthMiddleware
@@ -195,7 +196,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state = AppState()
     state = app_state(app)
     state.settings = settings  # the lifespan reads this (tests inject it)
-    state.governor = Governor()
+    state.governor = Governor(host=core.host_load.read_host)
     state.feature_manifests = discover_manifests()
     enabled_manifests = [
         m for m in state.feature_manifests if m.enabled is None or m.enabled(settings)

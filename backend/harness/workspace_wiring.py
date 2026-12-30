@@ -138,6 +138,7 @@ async def wire_workspace(
         "governor", interval_s=TICK_S, work=state.governor.tick, log_level=logging.WARNING
     )
     await lifecycle.start("governor", start=watch.start, stop=watch.stop)
+    container.add(state.governor)
 
     state.db_engine = engine
     state.traces = TraceStore(engine, owner_id=OPERATOR_ID)

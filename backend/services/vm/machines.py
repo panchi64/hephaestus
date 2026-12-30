@@ -188,21 +188,25 @@ class ConversationMachines:
             if slot is not None:
                 await self._end(key, slot)
 
-    async def sweep(self) -> None:
+    async def sweep(self, *, idle_for_s: float | None = None) -> None:
+        """Delete the machines unused for ``idle_for_s``, or for the usual time. One being
+        kept for a preview stays."""
+        limit = self._idle_ttl_s if idle_for_s is None else idle_for_s
         for key in list(self._slots):
             # Decided under the key's lock: a command acquiring the machine holds it until
             # the slot is marked busy.
             async with self._locks.holding(key):
                 slot = self._slots.get(key)
-                if slot is None or slot.busy or not self._expired(slot):
+                if slot is None or slot.busy or not self._expired(slot, limit):
                     continue
                 logger.info("vm: reaping idle machine for %s", key)
                 del self._slots[key]
                 await self._end(key, slot)
 
-    def _expired(self, slot: _Slot) -> bool:
+    @staticmethod
+    def _expired(slot: _Slot, idle_for_s: float) -> bool:
         now = time.monotonic()
-        return now - slot.last_used >= self._idle_ttl_s and now >= slot.kept_until
+        return now - slot.last_used >= idle_for_s and now >= slot.kept_until
 
     async def _acquire(self, key: str, spec: MachineSpec, rules: EgressRules | None) -> _Slot:
         async with self._locks.holding(key):

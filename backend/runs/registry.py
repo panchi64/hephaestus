@@ -174,8 +174,10 @@ class RunRegistry:
         self._runs: dict[str, Run] = {}
         # (owner_id, conversation_id) -> its held runs, in `_runs` order.
         self._threads: dict[tuple[str, str], dict[str, Run]] = {}
-        self._lanes: LaneGate = LaneGate(lanes)
         self._endpoints: EndpointGate = endpoints or EndpointGate()
+        governor = self._endpoints.governor
+        self._lanes: LaneGate = LaneGate(lanes, strained=lambda: governor.strain is not None)
+        governor.on_strain_change(self._lanes.serve)
         self._inactivity: float | None = inactivity_timeout_s
         self._max_retained: int = max_retained
         # (owner_id, conversation_id) pairs held via `claim`: in-flight requests that may

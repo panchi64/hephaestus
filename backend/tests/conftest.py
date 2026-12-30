@@ -23,6 +23,7 @@ from pydantic_ai.models.test import TestModel as _TestModel
 
 import core.crypto
 import core.db
+import core.host_load
 import core.volume
 
 from . import _schema, _volume
@@ -41,6 +42,8 @@ _ = os.environ.setdefault("HEPHAESTUS_BUILTIN_ROUTINES", "false")
 core.db.init_db = _schema.init_db
 # Booted test apps mount a plain directory instead of an encrypted volume; see `_volume`.
 core.volume.select_volume = _volume.select_directory_volume
+# A machine busy with this suite would otherwise hold back the runs the tests start.
+core.host_load.read_host = core.host_load.HostReading
 
 # Every booted test app pays two Argon2id derivations, and the tests check the scheme's
 # shape, not its cost, so the work factors drop to Argon2's floor. v1 and v2 stay distinct

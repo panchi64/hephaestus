@@ -36,7 +36,7 @@ out attended work.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Literal
@@ -158,10 +158,17 @@ class _Waiter:
 class LaneGate:
     """The slots themselves. A run starts once its lane and the ceiling both have room, so a
     run held up by its own lane never sits on a slot of the ceiling. Two kinds that share a
-    lane share its slots; within what fits, the first to arrive goes first."""
+    lane share its slots; within what fits, the first to arrive goes first.
 
-    def __init__(self, limits: LaneLimits | None = None) -> None:
+    While ``strained`` answers yes, unattended runs start one at a time: each can bring a
+    virtual machine of its own, whichever model it uses. A parked run holds no slot, so one
+    waiting for an answer never holds the next one up."""
+
+    def __init__(
+        self, limits: LaneLimits | None = None, *, strained: Callable[[], bool] = lambda: False
+    ) -> None:
         self._limits: LaneLimits = limits or LaneLimits()
+        self._strained: Callable[[], bool] = strained
         self._used: dict[Lane, int] = dict.fromkeys(LANES, 0)
         self._waiting: list[_Waiter] = []
 
@@ -180,7 +187,7 @@ class LaneGate:
         what :meth:`promote` knows a waiting run by."""
         waiter = _Waiter(run_id, lane_for(kind), asyncio.get_running_loop().create_future())
         self._waiting.append(waiter)
-        self._serve()
+        self.serve()
         try:
             await waiter.granted
         except asyncio.CancelledError:
@@ -201,20 +208,24 @@ class LaneGate:
         if waiter is None:
             return False
         waiter.lane = "interactive"
-        self._serve()
+        self.serve()
         return True
 
     def _release(self, lane: Lane) -> None:
         self._used[lane] -= 1
-        self._serve()
+        self.serve()
 
     def _has_room(self, lane: Lane) -> bool:
         if self._used[lane] >= self._limits.for_lane(lane):
             return False
+        unattended = self.in_use - self._used["interactive"]
+        if lane != "interactive" and unattended and self._strained():
+            return False
         shared = sum(count for each, count in self._used.items() if each != "routine")
         return lane == "routine" or shared < self._limits.ceiling
 
-    def _serve(self) -> None:
+    def serve(self) -> None:
+        """Start every waiting run there is room for."""
         for waiter in list(self._waiting):
             # A cancelled waiter leaves by itself, once its task next runs.
             if not waiter.granted.done() and self._has_room(waiter.lane):
