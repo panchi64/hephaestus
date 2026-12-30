@@ -67,18 +67,14 @@ export interface FloatingPanelProps {
   block?: boolean;
   panelClass?: string;
   bare?: boolean;
-  /** Right-click on the backdrop. Left unset it does nothing, which is what the
-   *  dropdowns want; a context menu passes a handler that closes, so the operator's
-   *  next right-click reaches the row underneath instead of the backdrop. */
+  /** Right-click on the backdrop. A context menu closes on it, so that the next one reaches
+   *  the row underneath; unset, it does nothing. */
   onBackdropContextMenu?: (e: MouseEvent) => void;
-  /** Place the panel and nothing else: no backdrop, and not on the overlay stack. The
-   *  caller owns dismissal. For a panel over a field still being typed into (the
-   *  composer's `/` and `@` menus), where a backdrop would take the field's clicks and
-   *  blur it, and where the field handles its own Escape. */
+  /** No backdrop and no place on the overlay stack, so the caller owns dismissal: for a panel
+   *  over a field still being typed into, which a backdrop would blur. */
   passive?: boolean;
-  /** Hold the panel to the anchor's width rather than letting its content set it —
-   *  see `Placement.maxWidth`. For a panel that reads as an extension of a full-width
-   *  field, not as a dropdown hanging off a narrow control. */
+  /** Hold the panel to the anchor's width rather than its content's (`Placement.maxWidth`),
+   *  for one that reads as an extension of a full-width field. */
   fit?: boolean;
   /** Which side of the anchor to open on when both would do. Default `"below"`. */
   prefer?: "above" | "below";
@@ -96,9 +92,10 @@ export function FloatingPanel(props: FloatingPanelProps): JSX.Element {
   let panelRef: HTMLDivElement | undefined;
   const [placement, setPlacement] = createSignal<Placement | null>(null);
 
-  const measure = (): void => {
+  /** Places the panel, and answers whether that moved or resized it. */
+  const measure = (): boolean => {
     const anchor = props.anchor();
-    if (!anchor) return;
+    if (!anchor) return false;
     // The natural height, so the inline `max-height` comes off first: measured through it,
     // the last pass's clamp would be dropped and reapplied on every other scroll.
     let panel: { width: number; height: number } | null = null;
@@ -118,11 +115,9 @@ export function FloatingPanel(props: FloatingPanelProps): JSX.Element {
       fit: props.fit,
       prefer: props.prefer,
     });
-    // An unchanged placement is not re-published. The panel's own size is watched
-    // below, and applying a clamp *changes* that size — so a pass that concludes
-    // nothing moved must end there rather than write an identical object and wake the
-    // observer that called it.
-    setPlacement((prev) => (samePlacement(prev, next) ? prev : next));
+    if (samePlacement(untrack(placement), next)) return false;
+    setPlacement(next);
+    return true;
   };
 
   createEffect(
@@ -228,15 +223,29 @@ function PopoverPanel(props: {
   placement: Placement | null;
   panelClass?: string;
   bare?: boolean;
-  onMeasure: () => void;
+  /** Places the panel, and answers whether that moved or resized it. */
+  onMeasure: () => boolean;
   children: JSX.Element;
 }): JSX.Element {
   let el: HTMLDivElement | undefined;
   onSettled(() => {
     props.onMeasure();
-    const ro = new ResizeObserver(() => props.onMeasure());
-    if (el) ro.observe(el);
-    return () => ro.disconnect();
+    let frame = 0;
+    const watch = () => {
+      if (el) ro.observe(el);
+    };
+    const ro = new ResizeObserver(() => {
+      if (!props.onMeasure()) return;
+      // A clamp resizes the panel being watched, and a second resize in one frame is a window
+      // error ("ResizeObserver loop…"), so the watch resumes on the next.
+      ro.disconnect();
+      frame = requestAnimationFrame(watch);
+    });
+    watch();
+    return () => {
+      cancelAnimationFrame(frame);
+      ro.disconnect();
+    };
   });
   return (
     <div
@@ -249,9 +258,8 @@ function PopoverPanel(props: {
         // A bare panel also drops the rise: it brings its own arrival, and two
         // entrance animations on nested elements read as a bounce.
         !props.bare && PANEL_SURFACE,
-        // Scrolling is added only when we actually clamp; Select already scrolls
-        // itself and Combobox scrolls an inner element, and nesting a second
-        // overflow-auto around either gives the panel two scrollbars.
+        // Only when clamped: Select and Combobox scroll their own content, and a second
+        // scroller around it would show two scrollbars.
         props.placement?.clampHeight != null &&
           "overflow-y-auto scrollbar-thin",
         props.panelClass,
