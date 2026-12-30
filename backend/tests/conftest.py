@@ -11,7 +11,9 @@ collected, so patching here reaches every caller, including the ones inside ``ap
 
 from __future__ import annotations
 
+import ipaddress
 import os
+import socket
 import tempfile
 from collections.abc import Iterator
 from dataclasses import replace
@@ -53,13 +55,32 @@ core.crypto.KDF_V1 = core.crypto.KdfParams(time_cost=1, memory_cost=8, paralleli
 core.crypto.KDF_V2 = core.crypto.KdfParams(time_cost=1, memory_cost=16, parallelism=1)
 core.crypto.PASSWORD_HASHER = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
 
-# Every agent carries `run_code` (`agent/code_mode.py`), and `TestModel`'s default of
-# calling *every* tool it is offered would call it too — with the placeholder string it
-# fills every string argument with, which is not a program, so each such turn would spend
-# its retries on a `NameError` and die. The tests that use that default are about the
-# catalog, not about scripts; the ones that are about scripts name `run_code` and write
-# real code (`test_run_code.py`). So "call everything" leaves `run_code` out, and an
-# explicit `call_tools=[...]` list is untouched.
+# Tests name hosts that don't exist (`http://x/v1`), and a resolver that asks the local
+# network about a one-word name takes seconds to say so.
+_getaddrinfo = socket.getaddrinfo
+
+
+def _resolve_only_this_machine(
+    host: bytes | str | None,
+    port: bytes | str | int | None,
+    family: int = 0,
+    type: int = 0,
+    proto: int = 0,
+    flags: int = 0,
+):
+    name = host.decode() if isinstance(host, bytes) else host
+    if name and name != "localhost":
+        try:
+            _ = ipaddress.ip_address(name.partition("%")[0])
+        except ValueError:
+            raise socket.gaierror(socket.EAI_NONAME, f"tests resolve no names: {name}") from None
+    return _getaddrinfo(host, port, family, type, proto, flags)
+
+
+socket.getaddrinfo = _resolve_only_this_machine
+
+# `TestModel` calls every tool by default, and the placeholder it would pass `run_code` is
+# not a program, so the turn would die. An explicit `call_tools=[...]` list is untouched.
 _customize = _TestModel.customize_request_parameters
 
 

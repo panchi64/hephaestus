@@ -86,10 +86,12 @@ async def test_a_backup_that_packs_very_small_is_restored(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     monkeypatch.setattr(envelope, "_RATIO_FLOOR_BYTES", 1)
+    # Low enough for any zlib: zlib-ng's fast level packs zeros to about 1:100, not 1:1000.
+    monkeypatch.setattr(envelope, "_MAX_RATIO", 10)
     async with host(tmp_path, "source") as source, host(tmp_path, "target") as target:
         source.add(stored_file(source, b"\0" * 2_000_000))
         file, _ = await source.backup.export(OWNER, SECRET)
-        assert file.unpacked > file.size * 100
+        assert file.unpacked > file.size * 10
         assert file.opens_here
         report = await target.restore(b"".join(file.chunks()))
         assert report.imported["uploads"] == 1

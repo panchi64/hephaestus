@@ -188,6 +188,8 @@ async def test_only_a_pinned_memory_asks_and_an_edit_that_pins_one_is_caught(tmp
     assert await write_reason(home, memory, "tone.md", "write_file", {"content": _PINNED})
     pin = {"old_text": "pinned: false", "new_text": "pinned: true"}
     assert await write_reason(home, memory, "tone.md", "edit_file", pin)
+    # The same file on a case-insensitive disk, a second one elsewhere.
+    _ = (memory / "TONE.MD").write_text(_UNPINNED)
     assert await write_reason(home, memory, "TONE.MD", "edit_file", pin)
     index = {"content": "- tone.md\n"}
     assert await write_reason(home, memory, "MEMORY.md", "write_file", index) is None
