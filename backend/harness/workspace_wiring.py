@@ -156,7 +156,7 @@ async def wire_workspace(
     state.models = registry
     # Shared by long-term memory and cross-chat search; degrades to keyword recall when no
     # embedding endpoint is set.
-    embedder = RegistryEmbedder(registry)
+    embedder = RegistryEmbedder(registry, state.runs.endpoints)
     # In-memory working tree plus write-behind persistence. Embeds each persisted turn
     # (best-effort) for cross-chat search, so it is built after the registry for the embedder.
     state.conversations = ConversationStore(engine, vault, embedder)

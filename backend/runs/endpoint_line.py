@@ -124,7 +124,7 @@ class Line:
         self._held: list[Place] = []
         self._waiting: list[Place] = []
         # The slot count last reported for each model.
-        self._slots: dict[str, int | None] = {}
+        self._slots: dict[str, int] = {}
         self._timer: asyncio.TimerHandle | None = None
 
     @property
@@ -147,7 +147,8 @@ class Line:
 
     async def take(self, place: Place) -> None:
         """Wait in line for ``place``."""
-        self._slots[place.endpoint.model] = place.endpoint.slots
+        if place.endpoint.slots is not None:
+            self._slots[place.endpoint.model] = place.endpoint.slots
         if self.fits(place):
             self._hold(place)
             return

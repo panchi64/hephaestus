@@ -706,7 +706,8 @@ class ModelRegistry:
         ]
         if not endpoints:
             raise DegradedCapabilityError("no vision-capable model endpoint configured")
-        return llm.build_chain([self._to_spec(endpoint, "vision") for endpoint in endpoints])
+        specs = [self._to_spec(endpoint, "vision") for endpoint in endpoints]
+        return llm.build_chain(specs, self._gate)
 
     async def main_context_window(self, owner_id: str) -> int | None:
         """The default ``main`` chain head's context window — the ceiling the composer's

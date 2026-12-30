@@ -78,15 +78,19 @@ def build_chain(specs: Sequence[EndpointSpec], gate: EndpointGate | None = None)
 
     One endpoint resolves to a plain model; two or more are wrapped in
     ``FallbackModel`` (tried in order on connection/HTTP failure, pre-answer only). An
-    empty chain is a degraded capability. With a ``gate``, the primary's requests wait in
-    its endpoint's line (`services/gated_model.py`).
+    empty chain is a degraded capability. With a ``gate``, each endpoint's requests wait in
+    its own line (`services/gated_model.py`), so a hosted model going down doesn't send
+    every run to the local fallback at once.
     """
     if not specs:
         raise DegradedCapabilityError("no endpoints in the model chain")
-    models = [build_model(spec) for spec in specs]
-    primary = specs[0].gate_endpoint()
-    if gate is not None and primary is not None:
-        models[0] = EndpointGatedModel(models[0], gate, primary)
+    models: list[Model] = []
+    for spec in specs:
+        model = build_model(spec)
+        endpoint = spec.gate_endpoint()
+        if gate is not None and endpoint is not None:
+            model = EndpointGatedModel(model, gate, endpoint)
+        models.append(model)
     if len(models) == 1:
         return models[0]
     return FallbackModel(*models)

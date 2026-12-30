@@ -1,8 +1,8 @@
 """A model whose requests wait for their endpoint (`runs/endpoint_gate.py`) and are reported
 to the governor (`runs/governor/`).
 
-Only a chain's primary is wrapped: a fallback endpoint is reached on failure, not load, and
-waiting on it from inside a run that holds another endpoint could close a cycle.
+Every link of a chain is wrapped. A run that falls back to a second server gives up its
+place on the first while it waits, so two runs can't wait on each other.
 
 **A request's timeouts start once it is admitted.** The library starts them when the request
 is made, which would count the wait in line; so this model reports none of its own, and the
