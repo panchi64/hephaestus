@@ -61,9 +61,9 @@ def child_branch_for(conversation_id: str, delegation_id: str) -> str:
     return f"{branch_for(conversation_id)}-{delegation_id}"
 
 
-#: Flags every host `git diff` carries: neither an external diff nor a textconv driver
-#: runs, whatever config or `.gitattributes` names.
-_DIFF_PINS = ("--no-ext-diff", "--no-textconv")
+#: Flags every host `git diff` carries, whatever config or `.gitattributes` says: no external
+#: diff or textconv driver runs, and paths keep the `a/` and `b/` that `git apply` strips.
+_DIFF_PINS = ("--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/")
 #: More than a `gitdir` or `commondir` pointer file ever holds.
 _POINTER_MAX_BYTES = 4096
 

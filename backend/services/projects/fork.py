@@ -98,8 +98,13 @@ async def add_checkout_child(*, root: Path, child: Path, branch: str) -> None:
     await asyncio.to_thread(forget_missing_worktree, root, child)
     child.mkdir(parents=True, exist_ok=True)
     _ = await run_git_ok(root, "worktree", "add", "-b", branch, str(child), "HEAD", writes=(child,))
-    listed = await run_git_ok(root, "ls-files", "-z", "-m", "-o", "--exclude-standard")
-    await asyncio.to_thread(_carry, root, child, [p for p in listed.split("\0") if p])
+    # Against `HEAD`, not the index, which would leave out whatever is staged.
+    changed = await run_git_ok(
+        root, "diff", "--name-only", "--no-renames", "--relative", "-z", "HEAD"
+    )
+    untracked = await run_git_ok(root, "ls-files", "-z", "-o", "--exclude-standard")
+    paths = [p for p in (changed + untracked).split("\0") if p]
+    await asyncio.to_thread(_carry, root, child, paths)
     _ = await commit_worktree(
         child, root=root, message="Starting point: the checkout's uncommitted work"
     )

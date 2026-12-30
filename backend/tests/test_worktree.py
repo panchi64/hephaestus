@@ -381,6 +381,44 @@ class TestChildWorktree:
         # And those files are its starting point, not its work.
         assert (await self._changes(manager, root, child.base_ref)).files == []
 
+    async def test_a_child_cut_from_the_checkout_starts_on_what_is_staged(self, tmp_path: Path):
+        root = await _repo(tmp_path)
+        _ = (root / "gone.txt").write_text("committed\n")
+        await _run(root, "git", "add", "-A")
+        await _run(root, "git", "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-m", "2")
+        _ = (root / "hello.txt").write_text("staged edit\n")
+        _ = (root / "new.txt").write_text("staged file\n")
+        (root / "gone.txt").unlink()
+        await _run(root, "git", "add", "-A")
+        manager = _manager(tmp_path)
+
+        child = await manager.cut_child(
+            project_id="p", root=root, conversation_id="c1", delegation_id="d1", source=None
+        )
+
+        assert (child.path / "hello.txt").read_text() == "staged edit\n"
+        assert (child.path / "new.txt").read_text() == "staged file\n"
+        assert not (child.path / "gone.txt").exists()
+        _ = (child.path / "hello.txt").write_text("the sub-agent's edit\n")
+        assert (await self._apply(manager, root, child.base_ref)).merged
+        assert (root / "hello.txt").read_text() == "the sub-agent's edit\n"
+
+    async def test_applying_ignores_the_repositorys_own_diff_prefixes(self, tmp_path: Path):
+        root = await _repo(tmp_path)
+        await _run(root, "git", "config", "diff.noprefix", "true")
+        (root / "sub").mkdir()
+        _ = (root / "sub" / "a.txt").write_text("before\n")
+        manager = _manager(tmp_path)
+        child = await manager.cut_child(
+            project_id="p", root=root, conversation_id="c1", delegation_id="d1", source=None
+        )
+        _ = (child.path / "sub" / "a.txt").write_text("after\n")
+
+        report = await self._apply(manager, root, child.base_ref)
+
+        assert report.merged
+        assert (root / "sub" / "a.txt").read_text() == "after\n"
+
     async def test_applying_lands_only_the_childs_work_and_writes_no_git_state(
         self, tmp_path: Path
     ):
