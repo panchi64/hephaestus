@@ -480,17 +480,27 @@ async def test_reply_threads_and_prefixes_the_subject(mail: _Mail):
     assert sent.in_reply_to == view.message_id
 
 
-async def test_reply_all_carries_the_cc_list(mail: _Mail):
+async def test_reply_all_copies_everyone_else_on_the_original_once(mail: _Mail):
     service, account, transport, _engine, _vault = mail
+    to = ("Operator@example.com", "bob@example.org")
+    cc = ("team@example.com", "Bob@example.org", "ada@example.org")
     transport.messages["INBOX"] = [
         MailBody(
-            header=replace(sample_header("1"), cc=(MailAddress(address="team@example.com"),)),
+            header=replace(
+                sample_header("1"),
+                to=tuple(MailAddress(address=a) for a in to),
+                cc=tuple(MailAddress(address=a) for a in cc),
+            ),
             text="hello",
         )
     ]
     [view] = await service.list_messages("operator", account_id=account.id, refresh=True)
     _ = await service.reply("operator", view.id, "Agreed.", reply_all=True)
-    assert [a.address for a in transport.sent[0].cc] == ["team@example.com"]
+    _ = await service.reply("operator", view.id, "Agreed.", cc=["carol@example.com"])
+    everyone, one = transport.sent
+    assert [a.address for a in everyone.to] == ["ada@example.org"]
+    assert [a.address for a in everyone.cc] == ["bob@example.org", "team@example.com"]
+    assert [a.address for a in one.cc] == ["carol@example.com"]
 
 
 async def test_a_probe_records_operator_facing_health(mail: _Mail):

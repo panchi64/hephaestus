@@ -130,13 +130,15 @@ async def _save_draft(
         return draft.id
     detail = await service.cache.get(owner_id, in_reply_to)
     original = detail.message
-    recipients = [original.from_address]
+    recipients, copied = await service.reply_recipients(
+        owner_id, detail, reply_all=reply_all, cc=cc
+    )
     draft = await service.drafts.create(
         owner_id,
         original.account_id,
         in_reply_to_id=in_reply_to,
         to=recipients,
-        cc=[a for a in detail.cc if reply_all and a not in recipients],
+        cc=copied,
         subject=original.subject,
         body=body,
     )
@@ -212,8 +214,7 @@ def mail_toolset() -> FunctionToolset[RunDeps]:
             raise failed("the mailboxes could not be listed", cause=str(exc)) from exc
         if not messages:
             return {"accounts": accounts, "count": 0, "messages": []}
-        # One preamble for the batch, one fence per message sharing its nonce — the shape
-        # `search` already uses, so a listing doesn't repeat the warning on every row.
+        # One preamble for the batch, whose nonce every message's fence shares.
         nonce = secrets.token_hex(8)
         return {
             "accounts": accounts,
@@ -276,6 +277,7 @@ def mail_toolset() -> FunctionToolset[RunDeps]:
                 message; a reply goes from the account that received the original.
             to: The recipients of a new message.
             subject: The subject of a new message.
+            cc: Who else to copy, on a new message or a reply.
             in_reply_to: The `id` of the email being answered, from `mail_list`.
             reply_all: With `in_reply_to`, include everyone on the original, not just its
                 sender. Leave it off unless the operator wants the others included.
@@ -288,6 +290,13 @@ def mail_toolset() -> FunctionToolset[RunDeps]:
                 render_tool_error(
                     "a new message needs `account_id`, `to` and `subject`",
                     hints=["to answer an email, pass its `id` as `in_reply_to`"],
+                )
+            )
+        if in_reply_to is not None and to:
+            raise ModelRetry(
+                render_tool_error(
+                    "a reply goes to the original's sender, so it takes no `to`",
+                    hints=["copy others with `cc`, or everyone on the original with `reply_all`"],
                 )
             )
         owner_id = ctx.deps.owner_id
@@ -304,7 +313,9 @@ def mail_toolset() -> FunctionToolset[RunDeps]:
                 )
                 return {"draft_id": saved}
             if in_reply_to is not None:
-                sent_id = await service.reply(owner_id, in_reply_to, body, reply_all=reply_all)
+                sent_id = await service.reply(
+                    owner_id, in_reply_to, body, reply_all=reply_all, cc=cc
+                )
             else:
                 assert account_id is not None and to and subject is not None
                 sent_id = await service.send(

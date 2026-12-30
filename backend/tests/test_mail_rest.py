@@ -269,6 +269,33 @@ async def test_graph_folder_roles_do_not_depend_on_the_mailboxs_language():
     assert folders["f4"].role == "other"
 
 
+async def test_graph_lists_nested_folders_and_every_page():
+    pages: dict[tuple[str, str | None], dict[str, JsonValue]] = {
+        ("mailFolders", None): {
+            "value": [{"id": "f1", "displayName": "Inbox", "childFolderCount": 1}],
+            "@odata.nextLink": "https://elsewhere.example/v1.0/me/mailFolders?$top=100&$skip=100",
+        },
+        ("mailFolders", "100"): {"value": [{"id": "f2", "displayName": "Receipts"}]},
+        ("mailFolders/f1/childFolders", None): {
+            "value": [{"id": "f3", "displayName": "Projects", "childFolderCount": 1}]
+        },
+        ("mailFolders/f3/childFolders", None): {"value": [{"id": "f4", "displayName": "Engine"}]},
+    }
+    hosts: set[str] = set()
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        hosts.add(request.url.host)
+        path = request.url.path.split("/me/")[1]
+        page = pages.get((path, request.url.params.get("$skip")))
+        return httpx2.Response(200 if page else 404, json=page or {})
+
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(answer))
+    folders = await GraphTransport(_spec("graph"), client=client).list_folders()
+
+    assert [f.name for f in folders] == ["Inbox", "Receipts", "Projects", "Engine"]
+    assert hosts == {"graph.microsoft.com"}
+
+
 async def test_graph_headers_map_structured_fields():
     headers = await GraphTransport(
         _spec("graph"), client=_client(_Recorder(GRAPH_ROUTES))

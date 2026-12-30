@@ -11,6 +11,7 @@ import base64
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from typing import override
+from urllib.parse import parse_qsl, urlsplit
 
 import httpx2
 
@@ -90,7 +91,16 @@ class GraphTransport(MailTransport):
 
     @override
     async def list_folders(self) -> list[MailFolder]:
-        payload = await self._api.request("GET", "mailFolders", params={"$top": "100"})
+        found: list[dict[str, object]] = []
+        level = await self._folders_at("mailFolders")
+        while level:
+            found += level
+            parents = [folder for folder in level if as_int(folder.get("childFolderCount"))]
+            nested = await gather_bounded(
+                [self._folders_at(f"mailFolders/{each['id']}/childFolders") for each in parents],
+                _CONCURRENCY,
+            )
+            level = [folder for folders in nested for folder in folders]
         roles = await self._folder_roles()
         return [
             MailFolder(
@@ -100,8 +110,21 @@ class GraphTransport(MailTransport):
                 total=as_int(folder.get("totalItemCount")),
                 unread=as_int(folder.get("unreadItemCount")),
             )
-            for folder in dict_list(payload.get("value"))
+            for folder in found
         ]
+
+    async def _folders_at(self, path: str) -> list[dict[str, object]]:
+        """The folders directly under one place in the mailbox, across every page."""
+        params = {"$top": "100"}
+        found: list[dict[str, object]] = []
+        while True:
+            payload = await self._api.request("GET", path, params=params)
+            found += dict_list(payload.get("value"))
+            following = as_str(payload.get("@odata.nextLink"))
+            if following is None:
+                return found
+            # Only its query is taken: the access token must not go to a host the reply names.
+            params = dict(parse_qsl(urlsplit(following).query))
 
     @override
     def labels(self) -> LabelStore:

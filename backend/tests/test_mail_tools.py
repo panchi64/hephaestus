@@ -86,7 +86,7 @@ async def _call(
     deps: RunDeps,
     *,
     approved: bool = False,
-    **args: str | bool,
+    **args: str | bool | list[str],
 ) -> dict[str, JsonValue]:
     ctx = _ctx(deps)
     ctx.tool_call_approved = approved
@@ -153,12 +153,8 @@ async def test_a_paused_account_is_out_of_the_agents_reach(wired: _Wired):
 
 
 async def test_no_mail_description_promises_an_approval_outcome(wired: _Wired):
-    """Whether a call pauses is the thread's permission level to decide, so a description
-    that says a tool "needs no approval" or is "shown to the operator first" is wrong at
-    three of the four levels. Descriptions say what the tool does and what its explanation
-    is for; the level says what happens next. The untrusted-content rule is likewise not
-    repeated here — every body is already fenced, and the rule stands in the agent's own
-    instructions."""
+    """Whether a call pauses is the thread's permission level to decide, and the
+    untrusted-content rule belongs to the agent's own instructions."""
     service, _account, _transport = wired
     tools = await mail_toolset().get_tools(_ctx(_deps(service)))
     texts = [
@@ -333,3 +329,43 @@ async def test_a_reply_from_the_tool_threads_the_original(wired: _Wired):
     assert sent.in_reply_to == view.message_id
     assert [a.address for a in sent.to] == ["ada@example.org"]
     assert sent.to != (MailAddress(address="attacker@evil.example"),)
+
+
+@pytest.mark.parametrize("draft", [False, True])
+async def test_a_reply_copies_whoever_the_call_names(wired: _Wired, draft: bool):
+    service, account, transport = wired
+    [view] = await service.list_messages("operator", account_id=account.id)
+    _ = await _call(
+        mail_toolset(),
+        "send",
+        _deps(service),
+        approved=True,
+        in_reply_to=view.id,
+        cc=["carol@example.com"],
+        body="Understood.",
+        explanation="Replies to Ada, copying Carol.",
+        draft=draft,
+    )
+    if draft:
+        [saved] = await service.drafts.list_drafts("operator")
+        copied = list(saved.cc)
+    else:
+        copied = [a.address for a in transport.sent[0].cc]
+    assert copied == ["carol@example.com"]
+
+
+async def test_a_reply_refuses_recipients_it_would_not_send_to(wired: _Wired):
+    service, account, transport = wired
+    [view] = await service.list_messages("operator", account_id=account.id)
+    with pytest.raises(ModelRetry, match="takes no `to`"):
+        _ = await _call(
+            mail_toolset(),
+            "send",
+            _deps(service),
+            approved=True,
+            in_reply_to=view.id,
+            to=["bob@example.org"],
+            body="Understood.",
+            explanation="Replies to Bob.",
+        )
+    assert transport.sent == []

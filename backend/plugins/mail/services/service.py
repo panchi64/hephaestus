@@ -80,8 +80,6 @@ class MailService:
         await self.sync.stop()
         await self.connections.close()
 
-    # --- accounts --------------------------------------------------------------
-
     async def list_accounts(self, owner_id: str) -> list[AccountView]:
         return [self.accounts.view(row) for row in await self.accounts.rows(owner_id)]
 
@@ -172,8 +170,6 @@ class MailService:
         await self.accounts.record_health(account_id, "ok", None)
         return await self.get_account(owner_id, account_id)
 
-    # --- reading ---------------------------------------------------------------
-
     async def transport(self, owner_id: str, account_id: str) -> MailTransport:
         return await self.connections.open(await self.accounts.row(owner_id, account_id))
 
@@ -261,8 +257,6 @@ class MailService:
         row = await self.cache.row_for(owner_id, message_id)
         return row, await self.transport(owner_id, row.account_id)
 
-    # --- sending ---------------------------------------------------------------
-
     async def send(
         self,
         owner_id: str,
@@ -291,15 +285,45 @@ class MailService:
         )
         return await transport.send(message)
 
+    async def reply_recipients(
+        self,
+        owner_id: str,
+        original: MessageDetail,
+        *,
+        reply_all: bool = False,
+        cc: list[str] | None = None,
+    ) -> tuple[list[str], list[str]]:
+        """Who a reply goes to and who it copies: the sender, and with ``reply_all`` everyone
+        else on the original but the account itself. ``cc`` is copied either way."""
+        message = original.message
+        copied: list[str] = []
+        if reply_all:
+            account = await self.get_account(owner_id, message.account_id)
+            own = account.address.casefold()
+            copied = [a for a in (*message.to, *original.cc) if a.casefold() != own]
+        # Keyed without case, so an address written two ways is copied once.
+        unique: dict[str, str] = {}
+        for address in (*copied, *(cc or ())):
+            _ = unique.setdefault(address.casefold(), address)
+        _ = unique.pop(message.from_address.casefold(), None)
+        return [message.from_address], list(unique.values())
+
     async def reply(
-        self, owner_id: str, message_id: str, body: str, *, reply_all: bool = False
+        self,
+        owner_id: str,
+        message_id: str,
+        body: str,
+        *,
+        reply_all: bool = False,
+        cc: list[str] | None = None,
     ) -> str:
         """Reply to a cached message, threading it and quoting nothing the operator
         didn't write."""
         detail = await self.cache.get(owner_id, message_id)
         message = detail.message
-        recipients = [message.from_address]
-        cc = [address for address in detail.cc if reply_all and address not in recipients]
+        recipients, copied = await self.reply_recipients(
+            owner_id, detail, reply_all=reply_all, cc=cc
+        )
         subject = message.subject
         if not subject.lower().startswith("re:"):
             subject = f"Re: {subject}".strip()
@@ -307,7 +331,7 @@ class MailService:
             owner_id,
             message.account_id,
             to=recipients,
-            cc=cc,
+            cc=copied,
             subject=subject,
             body=body,
             in_reply_to=message.message_id,
