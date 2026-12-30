@@ -42,7 +42,8 @@ _PINS: tuple[tuple[str, str], ...] = (
 
 #: Prefix for every `git` this backend runs on the host, a layer under the git fence: no
 #: repository-named hook directory, fsmonitor, pager or signing program may run as part of
-#: it. Passed as `-c` arguments, which beat the repository's own config.
+#: it. Passed as `-c` arguments, which beat the repository's own config. An automatic `gc`
+#: must not prune worktrees either: the fence hides the other ones, so they look deleted.
 GIT_ARG_PINS: tuple[str, ...] = (
     "-c",
     "core.hooksPath=/dev/null",
@@ -54,6 +55,8 @@ GIT_ARG_PINS: tuple[str, ...] = (
     "commit.gpgSign=false",
     "-c",
     "tag.gpgSign=false",
+    "-c",
+    "gc.worktreePruneExpire=never",
 )
 
 

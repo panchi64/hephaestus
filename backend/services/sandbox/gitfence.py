@@ -267,13 +267,24 @@ def bwrap_argv(fence: Fence, scope: Scope, argv: Sequence[str]) -> list[str]:
         for p in scope.denied
         if p.is_dir() and not any(safe_path(p).is_relative_to(h) for h in hidden)
     ]
-    for path in denied:
-        if not any(path != other and path.is_relative_to(other) for other in denied):
-            args += ["--tmpfs", str(path)]
-    for path in (*scope.readable, *fence.support):
-        args += ["--ro-bind-try", str(safe_path(path)), str(safe_path(path))]
-    for path in scope.writable:
-        args += ["--bind", str(safe_path(path)), str(safe_path(path))]
+    outermost = [
+        str(path)
+        for path in denied
+        if not any(path != other and path.is_relative_to(other) for other in denied)
+    ]
+    for path in outermost:
+        args += ["--tmpfs", path]
+    readable = [safe_path(p) for p in (*scope.readable, *fence.support)]
+    writable = [safe_path(p) for p in scope.writable]
+    for path in readable:
+        args += ["--ro-bind-try", str(path), str(path)]
+    for path in writable:
+        args += ["--bind", str(path), str(path)]
+    # A write to a hidden folder must fail, not vanish with the sandbox. After the binds,
+    # whose mount points are made in these folders; one a bind covers is no longer hidden.
+    for path in (*hidden, *outermost):
+        if not any(safe_path(Path(path)).is_relative_to(p) for p in (*readable, *writable)):
+            args += ["--remount-ro", path]
     args += ["--chdir", str(safe_path(scope.cwd)), "--", fence.git, *argv]
     return args
 

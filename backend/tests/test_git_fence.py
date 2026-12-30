@@ -22,7 +22,14 @@ from services.projects.repo import (
 )
 from services.projects.store import probe_repo
 from services.sandbox import gitfence
-from services.sandbox.gitfence import Fence, GitFenceError, Scope, bwrap_argv, seatbelt_argv
+from services.sandbox.gitfence import (
+    Fence,
+    GitFenceError,
+    Scope,
+    bwrap_argv,
+    run_fenced,
+    seatbelt_argv,
+)
 
 _FENCED = pytest.mark.skipif(
     isinstance(gitfence.detect(), str), reason="no git sandbox on this machine"
@@ -46,11 +53,12 @@ def _repo(path: Path) -> Path:
 
 @pytest.fixture
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
-    """An operator's home of this test's own, holding a key; the fence is found again for
-    it, so the global config it reads is this home's."""
+    """An operator's home of this test's own, holding a key and a git identity; the fence is
+    found again for it, so the global config it reads is this home's."""
     folder = tmp_path.resolve() / "home"
     (folder / ".ssh").mkdir(parents=True)
     _ = (folder / ".ssh" / "id_ed25519").write_text("SECRET-KEY\n")
+    _ = (folder / ".gitconfig").write_text("[user]\n\tname = Op\n\temail = op@example.com\n")
     monkeypatch.setenv("HOME", str(folder))
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     gitfence.detect.cache_clear()
@@ -107,7 +115,7 @@ async def test_a_planted_filter_reaches_nothing_outside_the_repository(tmp_path:
     sleeper = int((repo / "sleeper").read_text())
     with pytest.raises(ProcessLookupError):
         os.kill(sleeper, 0)
-    assert sorted(p.name for p in home.iterdir()) == [".ssh"]
+    assert sorted(p.name for p in home.iterdir()) == [".gitconfig", ".ssh"]
 
 
 @_FENCED
@@ -382,7 +390,8 @@ async def test_a_linked_worktree_commits_merges_and_goes(tmp_path: Path, home: P
 
 @_FENCED
 async def test_the_operators_lfs_filter_still_runs(tmp_path: Path, home: Path):
-    _ = (home / ".gitconfig").write_text('[filter "lfs"]\n\tclean = tr a-z A-Z\n')
+    with (home / ".gitconfig").open("a") as config:
+        _ = config.write('[filter "lfs"]\n\tclean = tr a-z A-Z\n')
     gitfence.detect.cache_clear()
     repo = _repo(tmp_path.resolve() / "project")
     _ = (repo / ".gitattributes").write_text("*.dat filter=lfs\n")
@@ -432,23 +441,51 @@ def test_the_seatbelt_profile_names_paths_only_as_parameters(tmp_path: Path):
     assert argv[-2:] == ["/opt/git", "status"]
 
 
-def test_the_bwrap_arguments_hide_the_home_and_bind_back_the_repository(tmp_path: Path):
+def _named(argv: list[str], flag: str) -> list[str]:
+    return [argv[i + 1] for i, arg in enumerate(argv) if arg == flag]
+
+
+def test_the_bwrap_arguments_hide_the_home_and_bind_back_the_repository(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     home = tmp_path / "home"
     (home / "data").mkdir(parents=True)
     (tmp_path / "data").mkdir()
     fence = Fence("bwrap", "/usr/bin/bwrap", "/usr/lib/git-core/git", (), None)
     argv = bwrap_argv(fence, _scope(tmp_path), ["status"])
+    assert _named(argv, "--tmpfs")[:3] == ["/tmp", "/var/tmp", "/run"]
+
+    # On Linux pytest's folder is under `/tmp`, which would already hide the home.
+    monkeypatch.setattr(gitfence, "_BWRAP_HIDDEN", ("/run",))
+    argv = bwrap_argv(fence, _scope(tmp_path), ["status"])
     repo = str((home / _HOSTILE).resolve())
 
     assert argv[:4] == ["/usr/bin/bwrap", "--unshare-all", "--die-with-parent", "--new-session"]
     assert argv[4:7] == ["--ro-bind", "/", "/"]
-    hidden = [argv[i + 1] for i, a in enumerate(argv) if a == "--tmpfs"]
-    assert hidden[:3] == ["/tmp", "/var/tmp", "/run"]
-    assert hidden[-2:] == [str(home.resolve()), str(tmp_path / "data")]
+    hidden = _named(argv, "--tmpfs")
+    assert hidden == ["/run", str(home.resolve()), str((tmp_path / "data").resolve())]
+    assert _named(argv, "--remount-ro") == hidden
     bind = argv.index(repo) - 1
-    assert argv[bind] == "--bind" and argv.index("--tmpfs") < bind
+    assert argv[bind] == "--bind" and argv.index("--tmpfs") < bind < argv.index("--remount-ro")
     assert argv[argv.index("--chdir") + 1] == repo
     assert argv[-3:] == ["--", "/usr/lib/git-core/git", "status"]
+
+
+@_FENCED
+@pytest.mark.parametrize("hidden", [".", "data"])
+async def test_a_repository_that_is_or_holds_a_hidden_folder_still_works(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hidden: str
+):
+    # On Linux pytest's folder is under `/tmp`, which would already hide the repository.
+    monkeypatch.setattr(gitfence, "_BWRAP_HIDDEN", ("/run",))
+    repo = _repo(tmp_path.resolve() / "project")
+    (repo / "data").mkdir()
+    _ = (repo / "new.txt").write_text("new\n")
+    scope = Scope(cwd=repo, writable=(repo,), readable=(), denied=(repo / hidden,))
+
+    code, _out, err = await run_fenced(("add", "-A"), scope, dict(os.environ))
+
+    assert code == 0, err
 
 
 @pytest.mark.parametrize("path", [Path("relative/repo"), Path("/a\0b")])

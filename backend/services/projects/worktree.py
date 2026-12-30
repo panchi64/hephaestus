@@ -63,6 +63,7 @@ from .repo import (
     branch_for,
     child_branch_for,
     commit_worktree,
+    forget_missing_worktree,
     run_git,
     run_git_ok,
     stage_all,
@@ -205,8 +206,8 @@ class WorktreeManager:
                 )
                 _ = await run_git_ok(path, "checkout", branch, root=root)
             else:
-                # A leftover directory with no .git is not a worktree: prune and re-add.
-                _ = await run_git(root, "worktree", "prune")
+                # `worktree add` refuses a path that is still registered.
+                await asyncio.to_thread(forget_missing_worktree, root, path)
                 path.mkdir(parents=True, exist_ok=True)
                 _ = await run_git_ok(root, "worktree", "add", str(path), branch, writes=(path,))
 

@@ -12,6 +12,7 @@ import contextlib
 import logging
 import os
 import re
+import shutil
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -95,6 +96,19 @@ def admin_dir(common: Path, tree: Path) -> Path | None:
         if (entry / points_at).resolve() == want:
             return entry
     return None
+
+
+def forget_missing_worktree(root: Path, tree: Path) -> None:
+    """Drop ``root``'s registration of a linked worktree at ``tree`` whose checkout is gone.
+
+    `git worktree prune` can't do this: the fence hides every other worktree's folder on
+    Linux, so git would unregister the live ones too.
+    """
+    if (tree / ".git").exists():
+        return
+    entry = linked_git_dir(root, tree)
+    if entry is not None:
+        shutil.rmtree(entry, ignore_errors=True)
 
 
 def common_dir(root: Path) -> Path | None:
@@ -303,14 +317,12 @@ async def run_git(
         return 1, "", f"host git did not run: {exc}"
     except OSError as exc:
         return 1, "", f"{tree} is not reachable: {exc}"
-    if _subcommand(args) == "worktree":
+    at = _subcommand_at(args)
+    if args[at : at + 1] == ("worktree",):
         await asyncio.to_thread(_drop_emptied, writes)
+        if args[at + 1 : at + 2] == ("remove",) and await asyncio.to_thread(_gone, tree, writes):
+            code = 0
     return code, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
-
-
-def _subcommand(args: tuple[str, ...]) -> str | None:
-    i = _subcommand_at(args)
-    return args[i] if i < len(args) else None
 
 
 def _inside(path: Path, base: Path) -> bool:
@@ -384,6 +396,14 @@ def _drop_emptied(writes: Sequence[Path]) -> None:
         if path.is_dir() and not path.is_symlink() and not any(path.iterdir()):
             with contextlib.suppress(OSError):
                 path.rmdir()
+
+
+def _gone(root: Path, trees: Sequence[Path]) -> bool:
+    """Whether every one of ``trees`` is off the disk and out of ``root``'s registrations.
+    A `worktree remove` that did both still fails when it couldn't remove a mount point."""
+    return bool(trees) and all(
+        not tree.exists() and linked_git_dir(root, tree) is None for tree in trees
+    )
 
 
 async def run_git_ok(

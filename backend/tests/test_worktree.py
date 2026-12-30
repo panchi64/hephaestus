@@ -1,17 +1,11 @@
-"""Worktrees, against real git.
-
-Mocking git here would test nothing worth testing — the whole point of this layer is
-that a real `git worktree add` behaves, that a branch can be checked out twice in a way
-git accepts, and that the operator's own tree is genuinely untouched. So these drive the
-real binary in a temporary repository.
-
-The load-bearing assertion is the last one: after the agent has edited and committed in
-its worktree, the operator's checkout still reads exactly what it did before.
-"""
+"""Worktrees, against real git in a temporary repository."""
 
 from __future__ import annotations
 
 import asyncio
+import os
+import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -71,8 +65,6 @@ class TestEnsureRepo:
     async def test_refuses_to_init_without_confirmation(self, tmp_path: Path):
         plain = tmp_path / "plain"
         plain.mkdir()
-        # Creating a repository in someone's directory is a real side effect; it must
-        # never happen as a side effect of starting a chat.
         with pytest.raises(InvalidInputError):
             _ = await _manager(tmp_path).ensure_repo(plain, confirmed=False)
 
@@ -143,6 +135,40 @@ class TestAcquire:
         )
         assert state.branch == branch_for("c2")
 
+    async def test_a_deleted_checkout_is_made_again_and_its_neighbours_stay(self, tmp_path: Path):
+        root = await _repo(tmp_path)
+        manager = _manager(tmp_path)
+        first = await manager.acquire(
+            project_id="p", root=root, base_ref="main", conversation_id="c1"
+        )
+        child = await manager.cut_child(
+            project_id="p", root=root, conversation_id="c1", delegation_id="d1", source=first
+        )
+        shutil.rmtree(first.path)
+
+        again = await manager.acquire(
+            project_id="p", root=root, base_ref="main", conversation_id="c1"
+        )
+
+        assert (again.path / "hello.txt").read_text() == "original\n"
+        assert admin_dir(root / ".git", child.path) is not None
+
+    async def test_a_gc_keeps_a_worktree_nobody_used_for_months(self, tmp_path: Path):
+        root = await _repo(tmp_path)
+        state = await _manager(tmp_path).acquire(
+            project_id="p", root=root, base_ref="main", conversation_id="c1"
+        )
+        entry = admin_dir(root / ".git", state.path)
+        assert entry is not None
+        last_year = time.time() - 365 * 24 * 3600
+        for file in entry.iterdir():
+            os.utime(file, (last_year, last_year))
+
+        code, _, err = await run_git(root, "gc")
+
+        assert code == 0, err
+        assert admin_dir(root / ".git", state.path) == entry
+
     async def test_a_non_repo_is_refused(self, tmp_path: Path):
         plain = tmp_path / "plain"
         plain.mkdir()
@@ -154,14 +180,8 @@ class TestAcquire:
 
 class TestDiffAndMerge:
     async def _edited(self, tmp_path: Path) -> tuple[Path, WorktreeManager, WorktreeState]:
-        """A conversation that has done work — **without committing it**.
-
-        That is the whole point. The agent has file and shell tools and no `git commit`,
-        so this is exactly the state every real code session is in when the operator
-        opens the diff. An earlier version of these tests committed by hand here, and
-        every assertion below passed while `diff`/`merge`/the delete gate were inert
-        against real usage: a ref-to-ref diff sees only commits.
-        """
+        """A conversation that has done work without committing it, as real ones do. A
+        commit here would hide a diff that sees only commits."""
         root = await _repo(tmp_path)
         manager = _manager(tmp_path)
         state = await manager.acquire(
@@ -174,7 +194,6 @@ class TestDiffAndMerge:
     async def test_the_operators_tree_is_untouched_until_they_merge(self, tmp_path: Path):
         root, manager, _state = await self._edited(tmp_path)
 
-        # THE assertion this whole design exists for.
         assert (root / "hello.txt").read_text() == "original\n"
 
         _ = await manager.merge(root, base_ref="main", conversation_id="c1", project_id="p")
@@ -213,8 +232,6 @@ class TestDiffAndMerge:
     async def test_merging_hands_the_project_back(self, tmp_path: Path):
         root, manager, _state = await self._edited(tmp_path)
         _ = await manager.merge(root, base_ref="main", conversation_id="c1", project_id="p")
-        # Otherwise a project stays locked to its first code thread forever, and the
-        # busy message tells the operator to do the thing they just did.
         assert manager.holder("p") is None
         state = await manager.acquire(
             project_id="p", root=root, base_ref="main", conversation_id="c2"
@@ -224,11 +241,9 @@ class TestDiffAndMerge:
     async def test_discard_removes_the_branch_and_its_working_files(self, tmp_path: Path):
         root, manager, state = await self._edited(tmp_path)
         await manager.discard(root, project_id="p", conversation_id="c1")
-        # And the operator's tree still never saw it.
         assert (root / "hello.txt").read_text() == "original\n"
         assert manager.holder("p") is None
-        # The discarded thread's files are gone from the checkout too — left behind,
-        # they would be carried onto whichever branch is taken up next.
+        # Left behind, it would be carried onto whichever branch is taken up next.
         assert not (state.path / "added.txt").exists()
 
     async def test_a_second_conversation_does_not_inherit_the_first_ones_edits(
@@ -293,21 +308,13 @@ class TestChildWorktree:
     async def test_a_child_opens_on_the_parents_uncommitted_edits(self, tmp_path: Path):
         root, manager, parent, child = await self._forked(tmp_path)
 
-        # THE assertion: the child was handed the files the parent's transcript
-        # describes, not whatever happened to be committed.
         assert (child.path / "hello.txt").read_text() == "the parent was in the middle of this\n"
         assert child.path != parent.path
         assert child.branch == child_branch_for("c1", "d1")
-        # Warm: reinstalling the parent's dependencies before the first command is the
-        # cost that stops anyone from delegating.
         assert (child.path / "node_modules" / "dep.js").read_text() == "minutes of installing"
-        # But not the virtualenv: it is bound to the path it was built at, so a cloned
-        # one runs the parent's interpreter and installs into the parent's environment.
+        # A virtualenv is bound to the path it was built at.
         assert not (child.path / ".venv").exists()
-        # A child is the same conversation working in two places — it must not read as a
-        # second thread taking the project.
         assert manager.holder("p") == "c1"
-        # Its own work starts at the cut: nothing yet.
         assert (await self._changes(manager, root, child.base_ref)).files == []
 
     async def test_reopening_reads_the_same_child_off_the_disk(self, tmp_path: Path):
@@ -329,7 +336,6 @@ class TestChildWorktree:
         assert not child.path.exists()  # the checkout is retired with the branch
         code, _, _ = await run_git(root, "rev-parse", "--verify", child.branch)
         assert code != 0
-        # And a merge back is not a merge: the operator's own tree never saw any of it.
         assert (root / "hello.txt").read_text() == "original\n"
 
     async def test_a_conflict_aborts_and_keeps_the_child_to_look_at(self, tmp_path: Path):
@@ -356,8 +362,6 @@ class TestChildWorktree:
     async def test_a_deletion_comes_back_named_rather_than_folded_into_the_changes(
         self, tmp_path: Path
     ):
-        # "Your file changed" and "your file is gone" are not the same sentence, and the
-        # caller must never have to infer the second one.
         root, manager, _parent, child = await self._forked(tmp_path)
         (child.path / "hello.txt").unlink()
 
@@ -430,6 +434,25 @@ class TestChildWorktree:
         assert manager.holder("p") == "c1"
         with pytest.raises(WorktreeError):
             _ = manager.reopen_child(project_id="p", conversation_id="c1", delegation_id="d1")
+
+    async def test_discarding_a_child_that_lost_its_git_file_takes_its_files_too(
+        self, tmp_path: Path
+    ):
+        root, manager, _parent, child = await self._forked(tmp_path)
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        _ = (outside / "kept.txt").write_text("the operator's\n")
+        (child.path / "link").symlink_to(outside)
+        (child.path / ".git").unlink()
+
+        await manager.discard_child(
+            project_id="p", root=root, conversation_id="c1", delegation_id="d1"
+        )
+
+        assert not child.path.exists()
+        assert (outside / "kept.txt").exists()
+        code, _, _ = await run_git(root, "rev-parse", "--verify", child.branch)
+        assert code != 0
 
     async def test_discarding_the_conversation_takes_its_delegated_checkouts_with_it(
         self, tmp_path: Path
