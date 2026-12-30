@@ -12,7 +12,7 @@ from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 from pydantic_ai.settings import ThinkingEffort
 
 from core.exceptions import DegradedCapabilityError, NotFoundError, gone
@@ -39,7 +39,6 @@ class EndpointCreate(BaseModel):
     thinking: bool = False
     effort: ThinkingEffort | None = None
     enabled: bool = True
-    max_concurrent_runs: int | None = Field(default=None, ge=1)
 
 
 class EndpointUpdate(BaseModel):
@@ -54,7 +53,6 @@ class EndpointUpdate(BaseModel):
     thinking: bool | None = None
     effort: ThinkingEffort | Literal[""] | None = None  # "" clears it
     enabled: bool | None = None
-    max_concurrent_runs: int | None = Field(default=None, ge=0)  # 0 clears it
 
 
 class EndpointView(BaseModel):
@@ -73,8 +71,6 @@ class EndpointView(BaseModel):
     vision: bool
     thinking: bool
     effort: str | None
-    # None ⇒ the server's reported slot count, or unlimited.
-    max_concurrent_runs: int | None
     # Disable-without-delete + last connection-test health. ``last_*`` carry the
     # backend's verdict verbatim so the catalog list shows at-a-glance status without
     # a probe per row; they are null until the endpoint has been tested.
@@ -98,7 +94,6 @@ def _view(endpoint: ModelEndpoint) -> EndpointView:
         vision=endpoint.vision,
         thinking=endpoint.thinking,
         effort=endpoint.effort,
-        max_concurrent_runs=endpoint.max_concurrent_runs,
         enabled=endpoint.enabled,
         last_status=endpoint.last_status,
         last_error_category=endpoint.last_error_category,
@@ -162,7 +157,6 @@ async def create_endpoint(body: EndpointCreate, request: Request) -> EndpointVie
             thinking=body.thinking,
             effort=body.effort,
             enabled=body.enabled,
-            max_concurrent_runs=body.max_concurrent_runs,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None

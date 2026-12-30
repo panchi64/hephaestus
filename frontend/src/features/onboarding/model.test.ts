@@ -37,7 +37,6 @@ function endpoint(over: Partial<ModelEndpoint> = {}): ModelEndpoint {
     model: null,
     hasApiKey: false,
     contextWindow: null,
-    maxConcurrentRuns: null,
     nativeTools: true,
     vision: false,
     thinking: false,

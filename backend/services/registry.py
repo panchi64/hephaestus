@@ -155,7 +155,6 @@ class ModelRegistry:
         thinking: bool = False,
         effort: str | None = None,
         enabled: bool = True,
-        max_concurrent_runs: int | None = None,
     ) -> ModelEndpoint:
         self._validate_provider(provider, has_key=bool(api_key))
         endpoint = ModelEndpoint(
@@ -171,7 +170,6 @@ class ModelRegistry:
             thinking=thinking,
             effort=effort,
             enabled=enabled,
-            max_concurrent_runs=max_concurrent_runs,
         )
 
         def work(session: Session) -> ModelEndpoint:
@@ -190,8 +188,7 @@ class ModelRegistry:
     ) -> ModelEndpoint:
         """Apply field changes. ``api_key`` (plaintext, or "" to clear) is sealed
         before storage; ``model`` accepts "" to clear the default back to null;
-        ``max_concurrent_runs`` accepts 0 to clear it; every other key maps straight
-        onto the column."""
+        every other key maps straight onto the column."""
         current = await self.get_endpoint(owner_id, endpoint_id)  # ownership check
         # The provider/key pairing is validated against the *effective* state after
         # the change — switching to a key-requiring provider without a stored key, or
@@ -214,8 +211,6 @@ class ModelRegistry:
                     endpoint.model = str(value) if value else None
                 elif key == "effort":
                     endpoint.effort = str(value) if value else None
-                elif key == "max_concurrent_runs" and value == 0:
-                    endpoint.max_concurrent_runs = None
                 elif value is not None:
                     setattr(endpoint, key, value)
             endpoint.updated_at = datetime.now(UTC)
@@ -891,7 +886,6 @@ class ModelRegistry:
             effort=reasoning.parse_effort(endpoint.effort),
             endpoint_id=endpoint.id,
             name=endpoint.name,
-            max_concurrent_runs=endpoint.max_concurrent_runs,
         )
 
     def _validate_provider(self, provider: str, *, has_key: bool) -> None:

@@ -101,32 +101,25 @@ async def test_a_gated_registry_gates_the_vision_models_too():
     assert isinstance(await reg.resolve_vision(OWNER), EndpointGatedModel)
 
 
-async def test_a_gated_registry_wraps_every_link_and_names_the_primarys_slots():
+async def test_a_gated_registry_wraps_every_link_and_names_the_primarys_server():
     engine = make_engine("sqlite:///:memory:")
     init_db(engine)
     vault = Vault(Path(tempfile.mkdtemp()) / "keyfile.json")
     await vault.setup("pw")
     reg = ModelRegistry(engine, vault, gate=EndpointGate())
-    primary = await reg.create_endpoint(
-        OWNER, name="a", base_url="http://a/v1", model="m1", max_concurrent_runs=2
-    )
+    primary = await reg.create_endpoint(OWNER, name="a", base_url="http://a/v1", model="m1")
     backup = await reg.create_endpoint(OWNER, name="b", base_url="http://b/v1", model="m2")
     await reg.set_role(OWNER, "main", [primary.id, backup.id])
 
     resolved = await reg.resolve_detailed("main", owner_id=OWNER)
     assert resolved.endpoint == Endpoint(
-        id=primary.id, name="a", slots=2, model="m1", server="http://a:80", personal=True
+        id=primary.id, name="a", model="m1", server="http://a:80", personal=True
     )
     assert isinstance(resolved.model, FallbackModel)
     head, tail = resolved.model.models
     assert isinstance(head, EndpointGatedModel)
     assert isinstance(tail, EndpointGatedModel)
     assert tail.endpoint.id == backup.id
-
-    _ = await reg.update_endpoint(OWNER, primary.id, max_concurrent_runs=0)
-    cleared = await reg.resolve_detailed("main", owner_id=OWNER)
-    assert cleared.endpoint is not None
-    assert cleared.endpoint.slots is None
 
 
 async def test_unbound_utility_is_degraded():

@@ -34,8 +34,7 @@ class EndpointSpec:
     # The stored endpoint this spec was resolved from; None for a spec built by hand.
     endpoint_id: str | None = None
     name: str = ""
-    # The operator's cap on concurrent runs, else the slot count the server reports.
-    max_concurrent_runs: int | None = None
+    # How many requests the server says it serves at once; None when it doesn't say.
     parallel_slots: int | None = None
 
     def gate_endpoint(self) -> Endpoint | None:
@@ -46,7 +45,7 @@ class EndpointSpec:
         return Endpoint(
             id=self.endpoint_id,
             name=self.name,
-            slots=self.max_concurrent_runs or self.parallel_slots,
+            slots=self.parallel_slots,
             model=self.model,
             # Hosted rows stay apart even at one address: each key has its own allowance.
             server=server.origin if server.personal else "",
