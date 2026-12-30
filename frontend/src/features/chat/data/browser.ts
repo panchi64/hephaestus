@@ -7,11 +7,10 @@
  * across the app, which is not this module's business.
  */
 
-import { API_BASE } from "~/lib/config";
 import { api } from "~/lib/api";
-import { getToken } from "~/lib/api/token";
 import { handleAuthFailure, toApiError } from "~/lib/api/client";
 import { createFrameSplitter, parseFrame } from "~/lib/stream/frame";
+import { openStream } from "~/lib/stream/openStream";
 import { isPrivateLocked } from "~/features/private/api";
 import { createInputQueue, type BrowserInput } from "./browserInput";
 
@@ -107,9 +106,8 @@ export type BrowserViewEnd = "closed" | "none" | "locked" | "dropped";
  *  a dead connection. */
 const READ_TIMEOUT_MS = 30_000;
 
-/** Watch the thread's browser until it ends or `signal` aborts. Uses `fetch` and a body
- *  reader rather than `EventSource`, which cannot carry the bearer header. Frames are not
- *  replayed, so there is no resume position to remember. */
+/** Watch the thread's browser until it ends or `signal` aborts. Frames are not replayed, so
+ *  there is no resume position to remember. */
 export async function streamBrowserView(
   conversationId: string,
   options: {
@@ -117,14 +115,8 @@ export async function streamBrowserView(
     signal?: AbortSignal;
   },
 ): Promise<BrowserViewEnd> {
-  const token = getToken();
   try {
-    const res = await fetch(`${API_BASE}${sessionPath(conversationId)}/view`, {
-      headers: {
-        Accept: "text/event-stream",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      credentials: "omit",
+    const res = await openStream(`${sessionPath(conversationId)}/view`, {
       signal: options.signal,
     });
     if (res.status === 401 || res.status === 423) {

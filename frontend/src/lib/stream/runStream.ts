@@ -1,22 +1,16 @@
 /**
- * Consume a run's Server-Sent Events stream.
- *
- * Uses `fetch` + a body reader rather than the native `EventSource`, because we
- * need a bearer header and a `Last-Event-ID` *request* header — neither of which
- * `EventSource` supports. Frames are parsed from the `text/event-stream` body;
- * the last seen `seq` drives reconnect-with-replay if the transport drops before
- * a terminal event. Resolves when the run ends or the caller aborts. Throws a
+ * Consume a run's event stream, reconnecting from the last seq seen when it drops before a
+ * terminal event. Resolves when the run ends or the caller aborts. Throws a
  * `StreamDetachedError` once reconnects are exhausted, and the `ApiError` of a 403.
  *
  * A hidden page holds no connection, because the backend holds a run's notices while its
  * stream is open; the reader lets go on hide and reconnects from the last seq on show.
  */
-import { API_BASE } from "~/lib/config";
-import { getToken } from "~/lib/api/token";
 import { handleAuthFailure, isApiError, toApiError } from "~/lib/api/client";
 import { setBackendReachable } from "~/lib/stores/connectivity";
 import { isTerminal, type RunEvent } from "./events";
 import { createFrameSplitter, parseFrame } from "./frame";
+import { openStream } from "./openStream";
 
 export interface RunStreamOptions {
   onEvent: (event: RunEvent) => void;
@@ -108,15 +102,9 @@ export async function streamRun(
     signal?.addEventListener("abort", forwardAbort);
     let endedCleanly = false;
     try {
-      const headers: Record<string, string> = { Accept: "text/event-stream" };
-      const token = getToken();
-      if (token) headers["Authorization"] = `Bearer ${token}`;
-      if (lastSeq != null) headers["Last-Event-ID"] = String(lastSeq);
-
       const connectTimer = setTimeout(() => attempt.abort(), READ_TIMEOUT_MS);
-      const res = await fetch(`${API_BASE}/runs/${runId}/events`, {
-        headers,
-        credentials: "omit",
+      const res = await openStream(`/runs/${runId}/events`, {
+        lastEventId: lastSeq,
         signal: attempt.signal,
       }).finally(() => clearTimeout(connectTimer));
       if (res.status === 401 || res.status === 423) {

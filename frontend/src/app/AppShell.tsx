@@ -34,6 +34,7 @@ import {
 import { isConnectedRoute } from "./nav";
 import { SettingsDialog, useSettingsRoute } from "./settings-dialog";
 import { StationBar } from "./StationBar";
+import { useStreamWarning } from "./useStreamWarning";
 
 /** The authenticated app chrome: the rail, the routed content region and the station bar
  *  under both. */
@@ -51,6 +52,7 @@ export function AppShell(props: { children: JSX.Element }): JSX.Element {
     { combo: "shift+?", run: () => settings.show("keyboard") },
   ]);
   useAmbientSignals();
+  useStreamWarning();
   useRelockTimer(() => session.isAuthenticated);
 
   // The feed lives as long as the session, so no state survives a lock.

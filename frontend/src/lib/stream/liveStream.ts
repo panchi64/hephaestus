@@ -3,11 +3,10 @@
  * feed. Unlike `./runStream.ts` it never gives up: no per-run UI waits on it, so it keeps
  * reconnecting rather than surface a "detached" state.
  */
-import { API_BASE } from "~/lib/config";
-import { getToken } from "~/lib/api/token";
 import { handleAuthFailure } from "~/lib/api/client";
 import { setBackendReachable } from "~/lib/stores/connectivity";
 import { createFrameSplitter, parseFrame, type Frame } from "./frame";
+import { openStream } from "./openStream";
 
 export type LiveStreamState = "connecting" | "open" | "reconnecting";
 
@@ -15,15 +14,9 @@ export interface LiveStreamOptions<T> {
   path: string;
   onFrame: (frame: Frame<T>) => void;
   onStateChange?: (state: LiveStreamState) => void;
-  /** Whether the backend answered, said before the state change it leads to. */
-  onReachable?: (reachable: boolean) => void;
-  /** Fired whenever the connection says anything, keepalives included. */
-  onAlive?: () => void;
   signal?: AbortSignal;
-  /** A `retry` event on it cuts a backoff short. */
-  retry?: EventTarget;
-  /** Read at each connection, e.g. for a `Last-Event-ID` that moves with the events. */
-  headers?: () => Record<string, string>;
+  /** The event to resume after, read at each connection. */
+  lastEventId?: () => number | null;
 }
 
 const RECONNECT_BASE_DELAY_MS = 500;
@@ -35,13 +28,9 @@ const READ_TIMEOUT_MS = 30_000;
  *  Not a frame received, since a server that closes every connection at once can send one. */
 const HEALTHY_AFTER_MS = 5_000;
 
-/** Resolves after `ms`, on abort or `retry`, or as soon as the page is online or visible
- *  again, so a laptop that slept through a backend restart doesn't wait out its last backoff. */
-function delay(
-  ms: number,
-  signal?: AbortSignal,
-  retry?: EventTarget,
-): Promise<void> {
+/** Resolves after `ms`, on abort, or as soon as the page is online or visible again, so a
+ *  laptop that slept through a backend restart doesn't wait out its last backoff. */
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     let done = false;
     const finish = () => {
@@ -51,7 +40,6 @@ function delay(
       window.removeEventListener("online", finish);
       document.removeEventListener("visibilitychange", onVisible);
       signal?.removeEventListener("abort", finish);
-      retry?.removeEventListener("retry", finish);
       resolve();
     };
     const onVisible = () => {
@@ -61,7 +49,6 @@ function delay(
     window.addEventListener("online", finish);
     document.addEventListener("visibilitychange", onVisible);
     signal?.addEventListener("abort", finish);
-    retry?.addEventListener("retry", finish);
   });
 }
 
@@ -72,13 +59,9 @@ function delay(
 export async function streamLive<T>(
   options: LiveStreamOptions<T>,
 ): Promise<void> {
-  const { path, onFrame, onStateChange, signal, headers } = options;
+  const { path, onFrame, onStateChange, signal } = options;
   let failures = 0;
   let hasConnectedOnce = false;
-  const reached = (reachable: boolean): void => {
-    setBackendReachable(reachable);
-    options.onReachable?.(reachable);
-  };
   const backOff = (): Promise<void> => {
     onStateChange?.("reconnecting");
     const ms = Math.min(
@@ -86,7 +69,7 @@ export async function streamLive<T>(
       RECONNECT_MAX_DELAY_MS,
     );
     failures += 1;
-    return delay(ms, signal, options.retry);
+    return delay(ms, signal);
   };
 
   while (!signal?.aborted) {
@@ -94,14 +77,8 @@ export async function streamLive<T>(
     let healthy: ReturnType<typeof setTimeout> | undefined;
     let dropped = false;
     try {
-      const token = getToken();
-      const res = await fetch(`${API_BASE}${path}`, {
-        headers: {
-          Accept: "text/event-stream",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          ...headers?.(),
-        },
-        credentials: "omit",
+      const res = await openStream(path, {
+        lastEventId: options.lastEventId?.(),
         signal,
       });
       if (res.status === 401 || res.status === 423) {
@@ -109,7 +86,7 @@ export async function streamLive<T>(
         return;
       }
       if (!res.ok || !res.body) throw new Error(`stream HTTP ${res.status}`);
-      reached(true);
+      setBackendReachable(true);
       hasConnectedOnce = true;
       onStateChange?.("open");
       healthy = setTimeout(() => {
@@ -136,7 +113,6 @@ export async function streamLive<T>(
           dropped = true;
           break;
         }
-        if (!signal?.aborted) options.onAlive?.();
         for (const text of framesOf(result.value)) {
           // A chunk can already be read when the signal fires.
           if (signal?.aborted) return;
@@ -146,7 +122,7 @@ export async function streamLive<T>(
       }
     } catch {
       if (signal?.aborted) return;
-      reached(false);
+      setBackendReachable(false);
       dropped = true;
     } finally {
       clearTimeout(healthy);

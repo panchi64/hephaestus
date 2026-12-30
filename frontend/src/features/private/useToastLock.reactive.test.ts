@@ -30,12 +30,13 @@ test("a lock takes away every toast but those that can't be about a private thre
     duration: 0,
     action: { ...action, outlivesLock: false },
   });
+  toast.warn("Close some windows", { duration: 0, outlivesLock: true });
   flush();
-  expect(toastMessages()).toHaveLength(3);
+  expect(toastMessages()).toHaveLength(4);
 
   markLocked();
   flush();
-  expect(toastMessages()).toEqual(["Archived Roof"]);
+  expect(toastMessages()).toEqual(["Archived Roof", "Close some windows"]);
 
   // Signing out leaves nothing over the sign-in screen.
   setSignedIn(false);

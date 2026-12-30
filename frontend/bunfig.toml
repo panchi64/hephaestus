@@ -1,5 +1,5 @@
 [test]
-preload = ["./test/solidJsx.ts"]
+preload = ["./test/solidJsx.ts", "./test/noSockets.ts"]
 
 # The dev server's bundle (`tooling/dev.ts`). `tooling/build.ts` passes the same plugins
 # to `Bun.build` itself.

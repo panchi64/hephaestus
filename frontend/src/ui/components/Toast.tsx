@@ -22,6 +22,9 @@ export interface ToastOptions {
   action?: ToastAction;
   /** ms before auto-dismiss. 0 keeps it until dismissed manually. */
   duration?: number;
+  /** The toast stays when the Private area locks. True only if its message can't be about a
+   *  private thread. An `action` decides this itself, and this is then ignored. */
+  outlivesLock?: boolean;
 }
 
 interface ToastItem {
@@ -29,6 +32,7 @@ interface ToastItem {
   message: string;
   tone: ToastTone;
   action?: ToastAction;
+  outlivesLock: boolean;
 }
 
 const [items, setItems] = createSignal<ToastItem[]>([]);
@@ -43,7 +47,13 @@ function push(message: string, opts: ToastOptions = {}): number {
   const duration = opts.duration ?? 4000;
   setItems((list) => [
     ...list,
-    { id, message, tone: opts.tone ?? "nominal", action: opts.action },
+    {
+      id,
+      message,
+      tone: opts.tone ?? "nominal",
+      action: opts.action,
+      outlivesLock: (opts.action ?? opts).outlivesLock ?? false,
+    },
   ]);
   if (duration > 0) setTimeout(() => dismiss(id), duration);
   return id;
@@ -64,7 +74,7 @@ export const toast = {
   },
   /** Takes away every toast that could name something a lock hides. */
   clearForLock: (): void => {
-    setItems((list) => list.filter((t) => t.action?.outlivesLock));
+    setItems((list) => list.filter((t) => t.outlivesLock));
   },
 };
 

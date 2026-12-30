@@ -51,6 +51,7 @@ from routes import (
     overview,
     runs,
     runtime,
+    stream_socket,
     tokens,
     tools,
     traces,
@@ -309,6 +310,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth.router)
     app.include_router(onboarding.router)
     app.include_router(runs.router)
+    app.include_router(stream_socket.router)
     app.include_router(chat.router)
     app.include_router(conversations.router)
     app.include_router(overview.router)

@@ -15,11 +15,15 @@ import socket
 import subprocess
 import sys
 import time
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import cast
 
 import httpx2
 import pytest
+from websockets.exceptions import ConnectionClosed
+from websockets.sync.client import connect
 
 BACKEND = Path(__file__).resolve().parent.parent
 
@@ -69,7 +73,8 @@ def _wait_up(port: int, proc: subprocess.Popen[bytes], timeout_s: float = 60.0) 
     raise AssertionError("server did not come up")
 
 
-def test_sigint_stops_a_server_with_an_open_notification_stream(tmp_path: Path):
+@contextmanager
+def _server(tmp_path: Path) -> Generator[tuple[int, subprocess.Popen[bytes]]]:
     port = _free_port()
     # cwd is the throwaway dir so a developer's backend/.env is never read.
     proc = subprocess.Popen(
@@ -81,6 +86,28 @@ def test_sigint_stops_a_server_with_an_open_notification_stream(tmp_path: Path):
     )
     try:
         _wait_up(port, proc)
+        yield port, proc
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            _ = proc.wait()
+
+
+def test_sigint_stops_a_server_with_a_stream_open_on_a_socket(tmp_path: Path):
+    with _server(tmp_path) as (port, proc), connect(f"ws://127.0.0.1:{port}/stream") as socket:
+        socket.send('{"path": "/notifications/stream"}')
+        assert socket.recv(timeout=5) == '{"status": 200}'
+        proc.send_signal(signal.SIGINT)
+        started = time.monotonic()
+        with pytest.raises(ConnectionClosed):
+            while True:
+                _ = socket.recv(timeout=8)
+        assert proc.wait(timeout=8.0) == 0
+        assert time.monotonic() - started < 8.0
+
+
+def test_sigint_stops_a_server_with_an_open_notification_stream(tmp_path: Path):
+    with _server(tmp_path) as (port, proc):
         with httpx2.Client(timeout=httpx2.Timeout(10.0, read=None)) as client:
             with client.stream("GET", f"http://127.0.0.1:{port}/notifications/stream") as resp:
                 assert resp.status_code == 200
@@ -91,7 +118,3 @@ def test_sigint_stops_a_server_with_an_open_notification_stream(tmp_path: Path):
                     pass
                 assert proc.wait(timeout=8.0) == 0
                 assert time.monotonic() - started < 8.0
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-            _ = proc.wait()
