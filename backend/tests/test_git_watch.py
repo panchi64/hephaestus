@@ -4,6 +4,7 @@ checkout's own repository and its submodules are left alone."""
 from __future__ import annotations
 
 import asyncio
+import os
 import shutil
 import subprocess
 from collections.abc import Callable
@@ -34,7 +35,8 @@ ROOT = Path("/host/app")
         ("vendor/lib/.git/hooks/pre-commit", "vendor/lib/.git"),
         ("a/.git/b/.git/config", "a/.git"),
         ("vendor/lib/.GIT/config", "vendor/lib/.GIT"),
-        (".Git/config", None),
+        (".Git/config", ".Git"),
+        (".g\u200cit/pkg/.git/config", ".g\u200cit"),
         ("src/refs/types.ts", None),
         (".git/config", None),
         (".git/hooks/pre-commit", None),
@@ -45,6 +47,37 @@ ROOT = Path("/host/app")
 def test_a_change_names_the_nested_repository_it_falls_in(changed: str, nested: str | None):
     expected = ROOT / nested if nested is not None else None
     assert nested_git(ROOT, ROOT / changed) == expected
+
+
+def test_another_spelling_the_disk_opens_as_the_roots_own_git_is_the_roots_own(tmp_path: Path):
+    _ = (tmp_path / ".git").write_text("gitdir: x\n")
+    if not (tmp_path / ".GIT").exists():
+        # Stands in for a case-insensitive disk: one inode under both names.
+        os.link(tmp_path / ".git", tmp_path / ".GIT")
+    assert nested_git(tmp_path, tmp_path / ".GIT") is None
+
+
+@pytest.mark.parametrize("name", [".GIT", ".g\u200cit"])
+async def test_a_repository_hidden_beside_the_roots_own_is_moved_out(tmp_path: Path, name: str):
+    root = tmp_path / "app"
+    root.mkdir()
+    _git(root, "init", "-q")
+    if (root / name).exists():
+        pytest.skip("this disk opens the root's own .git under that name")
+    guard = NestedRepoGuard(tmp_path / "quarantine", debounce_ms=50)
+    guard.watch("c", [root])
+    try:
+        async with asyncio.timeout(5):
+            await guard.ready("c")
+        (root / name / "pkg").mkdir(parents=True)
+        _git(root / name / "pkg", "init", "-q")
+        async with asyncio.timeout(10):
+            while (root / name / "pkg" / ".git").exists():
+                await asyncio.sleep(0.05)
+        assert (root / ".git" / "HEAD").is_file()
+    finally:
+        await guard.stop()
+        OWN_GITS.forget(root)
 
 
 def test_a_path_outside_the_root_is_not_nested():

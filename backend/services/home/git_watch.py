@@ -111,6 +111,24 @@ def is_bare_repo(path: Path) -> bool:
     return (common / "objects").exists() and (common / "refs").exists()
 
 
+def _identity(path: Path) -> tuple[int, int] | None:
+    try:
+        info = path.lstat()
+    except OSError:
+        return None
+    return info.st_dev, info.st_ino
+
+
+def _is_own_git(root: Path, name: str) -> bool:
+    """Whether ``name`` at ``root`` is the root's own `.git`, which the nested rules leave
+    alone. Another spelling is only where the disk opens the same folder for it: elsewhere
+    `.GIT` is a folder of its own, and could hide a repository."""
+    if name == ".git":
+        return True
+    here = _identity(root / name) if is_git_dir_name(name) else None
+    return here is not None and here == _identity(root / ".git")
+
+
 def names_bare_part(rel: str) -> bool:
     return any(folded(part) in _BARE_ENTRIES for part in rel.split("/"))
 
@@ -136,7 +154,7 @@ def nested_git(root: Path, changed: Path) -> Path | None:
         parts = changed.relative_to(root).parts
     except ValueError:
         return None
-    if not parts or is_git_dir_name(parts[0]):
+    if not parts or _is_own_git(root, parts[0]):
         return None
     for i, part in enumerate(parts):
         if is_git_dir_name(part):
@@ -162,7 +180,7 @@ def nested_below(root: Path, added: Path) -> list[Path]:
         parts = added.relative_to(root).parts
     except ValueError:
         return []
-    if not parts or is_git_dir_name(parts[0]) or added.is_symlink() or not added.is_dir():
+    if not parts or _is_own_git(root, parts[0]) or added.is_symlink() or not added.is_dir():
         return []
     return repositories_in(added, root=root)
 
@@ -242,14 +260,6 @@ def admin_dirs(spec: MachineSpec) -> list[Path]:
         and bind.source == bind.target
         and Path(bind.source).parent.name == "worktrees"
     ]
-
-
-def _identity(path: Path) -> tuple[int, int] | None:
-    try:
-        info = path.lstat()
-    except OSError:
-        return None
-    return info.st_dev, info.st_ino
 
 
 def _added_binds(spec: MachineSpec) -> list[Bind]:
@@ -559,7 +569,8 @@ class NestedRepoGuard:
         newly_kept = nested not in kept
         # Before the move, so the watch doesn't take out what is being moved back.
         kept.add(nested)
-        before = OWN_GITS.recorded(nested.parent) if is_git_dir_name(nested.name) else None
+        at_root = _is_own_git(nested.parent, nested.name)
+        before = OWN_GITS.recorded(nested.parent) if at_root else None
         own_kept = before is not None and OWN_GITS.keep(nested.parent)
         records = self._moved.get((key, nested), [])
         while records and not records[-1].kept_at.exists():
@@ -581,7 +592,8 @@ class NestedRepoGuard:
         return moved
 
     def is_kept(self, key: str, nested: Path) -> bool:
-        recorded = OWN_GITS.recorded(nested.parent) if is_git_dir_name(nested.name) else None
+        at_root = _is_own_git(nested.parent, nested.name)
+        recorded = OWN_GITS.recorded(nested.parent) if at_root else None
         if recorded is not None and recorded.kind == "kept":
             return True
         return any(
