@@ -74,9 +74,21 @@ from tools.describe import category_names
 logger = logging.getLogger(__name__)
 
 
+def _show_level_changes() -> None:
+    """Print the governor's decisions: they are rare, and the only account of why work
+    waited. Info lines are otherwise dropped, since the root logger has no handler."""
+    decisions = logging.getLogger("runs.governor")
+    if not decisions.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(levelname)s:     %(message)s"))
+        decisions.addHandler(handler)
+        decisions.setLevel(logging.INFO)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Process-lifetime startup and shutdown."""
+    _show_level_changes()
     settings = app_state(app).settings
     # A unit registers at its construction point and shutdown unwinds in reverse order;
     # something that must stop earlier than that implies simply registers later.

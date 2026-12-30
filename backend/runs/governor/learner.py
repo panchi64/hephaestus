@@ -349,6 +349,8 @@ class Learner:
         self._trial = None
         if kept is None:
             self._hold_growth()
+        if kept == self._level:
+            logger.info("model server %s: keeps level %s (%s)", self._name, kept, why)
         self._move(trial.before if kept is None else kept, why)
 
     def _regain(self) -> None:
