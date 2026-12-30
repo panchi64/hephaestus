@@ -31,7 +31,8 @@ export interface TabsProps {
 }
 
 /** Horizontal tab strip. The selected tab lifts to `surface-raised` and is the only one
- *  at medium weight. One tab stop: the arrows, Home and End move the selection. */
+ *  at medium weight. One tab stop: the arrows, Home and End move the selection.
+ *  A rule under the strip goes on it with no bottom padding, so the edge meets it. */
 export function Tabs(props: TabsProps): JSX.Element {
   const trailing = children(() => props.trailing);
   let list: HTMLDivElement | undefined;
@@ -65,7 +66,7 @@ export function Tabs(props: TabsProps): JSX.Element {
     <div
       class={cx(
         "flex items-stretch",
-        props.fill && "border-b border-line py-1.5",
+        props.fill && "border-b border-line pt-1.5",
         props.fill && (props.gutter === "md" ? "px-3" : "px-2"),
         props.class,
       )}

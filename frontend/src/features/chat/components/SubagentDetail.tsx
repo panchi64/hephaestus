@@ -1,6 +1,6 @@
-import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
+import { createMemo, createSignal, onCleanup, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Button, Composer, cx, MetClock, Tabs, Text, type TabItem } from "~/ui";
+import { Button, Composer, cx, Tabs, Text, type TabItem } from "~/ui";
 import { AllowHostContext, type AllowHost } from "../allowHostContext";
 import {
   isLive,
@@ -12,13 +12,14 @@ import {
 import { allowDomain } from "../data/egress";
 import { provideComposer, returnDraft } from "../returnedDrafts";
 import { createStickToBottom } from "../stickToBottom";
-import { asksOperator, fullness, stateSpec } from "../subagentRoster";
+import { asksOperator } from "../subagentRoster";
 import { useSubagentTranscript } from "../subagentTranscript";
 import { agentDraftKey } from "../threadDrafts";
 import { taskSummary, tasksAt } from "../taskItems";
 import { withdrawQueued } from "../withdrawQueued";
 import { AgentAsk } from "./AgentAskDock";
 import { InboxRows } from "./InboxRows";
+import { SubagentActions, SubagentHeader } from "./SubagentHeader";
 import { SubagentChanges, SubagentReports } from "./SubagentSections";
 import { SubagentTranscript } from "./SubagentTranscript";
 import { TaskRows } from "./TaskRows";
@@ -28,7 +29,7 @@ type Section = "transcript" | "brief" | "tasks" | "report" | "changes";
 /** Its ask and the message box stay at the foot whichever section is open. */
 export function SubagentDetail(props: {
   agent: Subagent;
-  /** Every sub-agent of the thread, for going from one to the next. */
+  /** The sub-agents to offer for going from one to the next. */
   roster: Subagent[];
   /** What the agent that launched one of them is called. */
   parentOf: (agent: Subagent) => string;
@@ -57,7 +58,6 @@ export function SubagentDetail(props: {
     const initialKey = draftKey();
     return (text) => returnDraft(initialKey, text);
   };
-  const state = () => stateSpec(agent(), parent());
   const [section, setSection] = createSignal<Section>("transcript");
 
   const sections = createMemo<TabItem[]>(() => {
@@ -81,13 +81,8 @@ export function SubagentDetail(props: {
       ? section()
       : "transcript";
 
-  const facts = () =>
-    [
-      agent().agentClass,
-      agent().name,
-      modelText(agent()),
-      fullness(agent()) !== null && `context ${fullness(agent())}%`,
-    ]
+  const launchedAs = () =>
+    [agent().agentClass, agent().name, modelText(agent())]
       .filter(Boolean)
       .join(" · ");
 
@@ -102,102 +97,34 @@ export function SubagentDetail(props: {
 
   return (
     <div class="flex h-full min-h-0 flex-col">
-      <nav
-        aria-label="Sub-agents"
-        class="scrollbar-thin flex shrink-0 items-center gap-1 overflow-x-auto px-2 pt-1"
-      >
-        <Button
-          variant="ghost"
-          size="sm"
-          leading="chevron-left"
-          onClick={() => props.onSelect(null)}
-        >
-          All
-        </Button>
-        <For each={props.roster} keyed={(each) => each.id}>
-          {(each) => (
-            <button
-              type="button"
-              title={subagentName(each())}
-              aria-label={`${subagentName(each())}, ${stateSpec(each(), props.parentOf(each())).word}`}
-              aria-current={each().id === agent().id ? "true" : undefined}
-              onClick={() => props.onSelect(each().id)}
-              class={cx(
-                "flex shrink-0 items-center gap-1.5 px-2 py-1",
-                each().id === agent().id
-                  ? "heph-selected-edge-b bg-raised"
-                  : "hover:bg-raised",
-              )}
-            >
-              <span
-                aria-hidden="true"
-                class={cx("size-2 shrink-0", stateSpec(each()).glyph)}
-              />
-              <Text
-                variant="micro"
-                tone={each().id === agent().id ? "bright" : "dim"}
-              >
-                {subagentShortName(each())}
-              </Text>
-            </button>
-          )}
-        </For>
-      </nav>
-
-      <header class="flex shrink-0 flex-col gap-0.5 px-3 pt-2 pb-1">
-        <div class="flex items-center gap-2">
-          <Text variant="body" tone="bright" class="min-w-0 truncate">
-            {subagentName(agent())}
-          </Text>
-          <span class="ml-auto flex shrink-0 items-center gap-1">
-            <Show when={isLive(agent())}>
-              <Button
-                variant="ghost"
-                size="sm"
-                leading="stop"
-                onClick={() => props.onStop()}
-              >
-                Stop
-              </Button>
-            </Show>
-            <Button
-              variant="ghost"
-              size="sm"
-              leading="chat"
-              onClick={() => props.onOpenThread()}
-            >
-              {agent().opened ? "Go to thread" : "Open as thread"}
-            </Button>
-          </span>
-        </div>
-        <div class="flex items-baseline gap-2">
-          <Text variant="micro" tone={state().tone}>
-            {state().word}
-          </Text>
-          <MetClock
-            startedAt={agent().startedAt}
-            endedAt={agent().endedAt}
-            variant="micro"
-            tone="dim"
-            prefix={false}
-          />
-        </div>
-        <Text variant="micro" tone="dim" class="truncate" title={facts()}>
-          {facts()}
-        </Text>
-      </header>
+      <SubagentHeader
+        agent={agent()}
+        roster={props.roster}
+        parentOf={props.parentOf}
+        onSelect={props.onSelect}
+      />
 
       <Tabs
         dense
         aria-label={`About ${subagentName(agent())}`}
-        class="shrink-0 border-b border-line px-2 pb-1"
+        class="shrink-0 border-b border-line px-2"
         items={sections()}
         value={shown()}
         onChange={(value) => setSection(value as Section)}
+        trailing={
+          <SubagentActions
+            agent={agent()}
+            onStop={props.onStop}
+            onOpenThread={props.onOpenThread}
+          />
+        }
       />
 
       <Show when={shown() === "brief"}>
         <Scroll>
+          <Text variant="micro" tone="dim" class="block pb-2 break-words">
+            {launchedAs()}
+          </Text>
           <Text variant="body" class="block break-words whitespace-pre-wrap">
             {agent().task}
           </Text>

@@ -86,7 +86,7 @@ export function ViewportHost(props: { viewport: ChatViewport }): JSX.Element {
                     vp().closeBelow();
                     vp().focusPanel();
                   }}
-                  meta={SURFACE_META[id] && (() => SURFACE_META[id]?.(vp()))}
+                  meta={SURFACE_META[id]?.(vp())}
                 >
                   {SURFACE_RENDERERS[id](vp())}
                 </PaneFrame>

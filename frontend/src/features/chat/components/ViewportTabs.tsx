@@ -97,7 +97,7 @@ export function ViewportTabs(props: { viewport: ChatViewport }): JSX.Element {
     <div
       ref={strip}
       data-strip=""
-      class="flex h-[calc(var(--strip-h)-6px)] shrink-0 flex-col justify-center border-b border-line-strong"
+      class="flex h-[calc(var(--strip-h)-6px)] shrink-0 flex-col border-b border-line-strong"
     >
       <ContextMenu
         api={menu}
@@ -109,7 +109,7 @@ export function ViewportTabs(props: { viewport: ChatViewport }): JSX.Element {
       <Tabs
         dense
         aria-label="Side panel views"
-        class="px-2"
+        class="min-h-0 flex-1 px-2"
         items={items()}
         value={selected() ?? ""}
         onChange={(value) => {

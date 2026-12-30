@@ -59,24 +59,14 @@ export function stateSpec(
   return { word: stateWord(who, parent), ...LOOK[agentState(who)] };
 }
 
-/** Waiting on the operator first, then working, then whatever went wrong. Not
- *  chronological: ordering by start time puts the one blocked row wherever it falls. */
-const RANK: Record<AgentState, number> = {
-  approval: 0,
-  question: 0,
-  parent: 1,
-  running: 2,
-  queued: 3,
-  failed: 4,
-  stopped: 5,
-  cancelled: 6,
-  done: 7,
-};
+/** First launched first. Never by status: a row that moved when its agent changed state
+ *  would leave from under the cursor. */
+export const byLaunch = (a: Subagent, b: Subagent): number =>
+  a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id);
 
-export function byUrgency(a: Subagent, b: Subagent): number {
-  const rank = RANK[agentState(a)] - RANK[agentState(b)];
-  return rank !== 0 ? rank : b.startedAt.localeCompare(a.startedAt);
-}
+/** Whether it was cut off, by the operator, its parent or a limit, before it reported. */
+export const wasStopped = (who: Pick<Subagent, "status">): boolean =>
+  who.status === "cancelled" || who.status === "stopped";
 
 /** Those the chat asks for, longest running first. `shownId` is the agent whose own view
  *  is on screen: that view draws its ask, and one ask is answered in one place. */
@@ -86,7 +76,7 @@ export function chatAsks(
 ): Subagent[] {
   return cards
     .filter((card) => asksOperator(card) && card.id !== shownId)
-    .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+    .sort(byLaunch);
 }
 
 export interface Placed {
@@ -146,6 +136,7 @@ export interface RosterCounts {
   working: number;
   queued: number;
   failed: number;
+  stopped: number;
   done: number;
 }
 
@@ -156,6 +147,7 @@ export function rosterCounts(subagents: Subagent[]): RosterCounts {
     working: 0,
     queued: 0,
     failed: 0,
+    stopped: 0,
     done: 0,
   };
   for (const s of subagents) {
@@ -164,6 +156,7 @@ export function rosterCounts(subagents: Subagent[]): RosterCounts {
     else if (s.status === "running") counts.working++;
     else if (s.status === "queued") counts.queued++;
     else if (s.status === "failed") counts.failed++;
+    else if (wasStopped(s)) counts.stopped++;
     else counts.done++;
   }
   return counts;
@@ -190,7 +183,8 @@ export function activityLabel(counts: RosterCounts): string {
 }
 
 /** `1 needs you · 1 waiting · 2 running · 1 queued · 1 failed`, zero terms dropped. With
- *  nothing live or failed it is the total that finished; with no sub-agents, empty. */
+ *  nothing live or failed it is how they ended, `2 done · 1 stopped`; with no sub-agents,
+ *  empty. */
 export function countLabel(counts: RosterCounts): string {
   const terms = [
     counts.asking > 0 && askingLabel(counts.asking),
@@ -200,5 +194,10 @@ export function countLabel(counts: RosterCounts): string {
     counts.failed > 0 && `${counts.failed} failed`,
   ].filter(Boolean);
   if (terms.length > 0) return terms.join(" · ");
-  return counts.done > 0 ? `${counts.done} done` : "";
+  return [
+    counts.done > 0 && `${counts.done} done`,
+    counts.stopped > 0 && `${counts.stopped} stopped`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }

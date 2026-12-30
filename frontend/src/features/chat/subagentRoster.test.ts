@@ -6,7 +6,7 @@ import {
   activityLabel,
   arrange,
   asksOperator,
-  byUrgency,
+  byLaunch,
   chatAsks,
   countLabel,
   fullness,
@@ -14,6 +14,7 @@ import {
   nowLine,
   rosterCounts,
   stateSpec,
+  wasStopped,
 } from "./subagentRoster";
 
 describe("who a blocked sub-agent waits on", () => {
@@ -37,11 +38,6 @@ describe("who a blocked sub-agent waits on", () => {
     expect(stateSpec(parent, "Talos").word).toBe("Waiting for Talos");
     expect(stateSpec(agent("r")).word).toBe("Running");
     expect(stateSpec(agent("d", { status: "done" })).word).toBe("Done");
-  });
-
-  test("what the operator can unblock comes first", () => {
-    const sorted = [agent("r"), parent, approval].sort(byUrgency);
-    expect(sorted.map((s) => s.id)).toEqual(["a", "p", "r"]);
   });
 });
 
@@ -176,23 +172,34 @@ describe("arrange", () => {
   });
 });
 
-test("byUrgency: blocked, running, queued, failed, cancelled, newest first within a state", () => {
-  const sorted = [
-    agent("cancelled", { status: "cancelled" }),
-    agent("queued", { status: "queued" }),
-    agent("old", { startedAt: "2026-10-16T09:00:00Z" }),
-    agent("failed", { status: "failed" }),
-    agent("new", { startedAt: "2026-10-16T11:00:00Z" }),
-    agent("blocked", { status: "blocked" }),
-  ].sort(byUrgency);
-  expect(sorted.map((s) => s.id)).toEqual([
-    "blocked",
-    "new",
-    "old",
-    "queued",
-    "failed",
-    "cancelled",
-  ]);
+describe("byLaunch", () => {
+  const order = (...agents: Parameters<typeof rosterCounts>[0]) =>
+    agents.sort(byLaunch).map((s) => s.id);
+  const first = { startedAt: "2026-10-16T09:00:00Z" };
+  const second = { startedAt: "2026-10-16T10:00:00Z" };
+  const third = { startedAt: "2026-10-16T11:00:00Z" };
+
+  test("keeps launch order whatever state each one is in", () => {
+    expect(
+      order(
+        agent("c", { ...third, status: "blocked" }),
+        agent("b", { ...second, status: "queued" }),
+        agent("a", { ...first, status: "running" }),
+      ),
+    ).toEqual(["a", "b", "c"]);
+    expect(
+      order(
+        agent("c", { ...third, status: "running" }),
+        agent("b", { ...second, status: "failed" }),
+        agent("a", { ...first, status: "done" }),
+      ),
+    ).toEqual(["a", "b", "c"]);
+  });
+
+  test("two launched at the same instant keep one order between reads", () => {
+    expect(order(agent("a"), agent("b"))).toEqual(["a", "b"]);
+    expect(order(agent("b"), agent("a"))).toEqual(["a", "b"]);
+  });
 });
 
 describe("fullness", () => {
@@ -232,7 +239,7 @@ describe("countLabel", () => {
     );
   });
 
-  test("falls back to the finished total, and to nothing for no sub-agents", () => {
+  test("falls back to how they ended, and to nothing for no sub-agents", () => {
     expect(
       countLabel(
         rosterCounts([
@@ -240,13 +247,20 @@ describe("countLabel", () => {
           agent("c", { status: "cancelled" }),
         ]),
       ),
-    ).toBe("2 done");
+    ).toBe("1 done · 1 stopped");
     expect(countLabel(rosterCounts([]))).toBe("");
   });
 });
 
 describe("a stopped sub-agent", () => {
-  test("is finished, not waiting on the operator, and sorts after the failures", () => {
+  test("is one cut off by the operator or by a limit, not one that ended itself", () => {
+    const were = (["cancelled", "stopped", "failed", "done"] as const).filter(
+      (status) => wasStopped({ status }),
+    );
+    expect(were).toEqual(["cancelled", "stopped"]);
+  });
+
+  test("is finished, not waiting on the operator", () => {
     const stopped = agent("s", { status: "stopped" });
     expect(isLive(stopped)).toBe(false);
     expect(rosterCounts([stopped])).toEqual({
@@ -255,9 +269,8 @@ describe("a stopped sub-agent", () => {
       working: 0,
       queued: 0,
       failed: 0,
-      done: 1,
+      stopped: 1,
+      done: 0,
     });
-    const sorted = [stopped, agent("f", { status: "failed" })].sort(byUrgency);
-    expect(sorted.map((s) => s.id)).toEqual(["f", "s"]);
   });
 });

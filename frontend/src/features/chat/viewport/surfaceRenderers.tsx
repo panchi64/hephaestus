@@ -154,11 +154,12 @@ export const SURFACE_COUNT: Record<
   browser: () => null,
 };
 
-/** What a view's bar says beside its controls, for the views whose tab can't hold it. */
+/** What a view's bar says beside its controls, for the views whose tab can't hold it.
+ *  Undefined while it has nothing to say, which lets the bar go. */
 export const SURFACE_META: Partial<
-  Record<SurfaceId, (viewport: ChatViewport) => JSX.Element>
+  Record<SurfaceId, (viewport: ChatViewport) => (() => JSX.Element) | undefined>
 > = {
-  plan: (vp) => {
+  plan: (vp) => () => {
     const status = createMemo(() => {
       const plan = vp.plan();
       return plan ? planStatusOf(plan.status) : null;
@@ -169,13 +170,17 @@ export const SURFACE_META: Partial<
       </Show>
     );
   },
-  agents: (vp) => (
-    <Text variant="micro" tone="dim">
-      {countLabel(rosterCounts(vp.subagents()))}
-    </Text>
-  ),
+  // The counts are the list's: over one agent's view they would head the wrong thing.
+  agents: (vp) =>
+    vp.subagents().some((agent) => agent.id === vp.selectedAgent())
+      ? undefined
+      : () => (
+          <Text variant="micro" tone="dim">
+            {countLabel(rosterCounts(vp.subagents()))}
+          </Text>
+        ),
   // Both figures: five pages off one site are different evidence from five sites agreeing.
-  sources: (vp) => (
+  sources: (vp) => () => (
     <Text variant="micro" tone="dim" class="tabular-nums">
       {`${plural(vp.sources().items.length, "source")} · ${plural(vp.sources().originCount, "origin")}`}
     </Text>

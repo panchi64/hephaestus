@@ -630,6 +630,8 @@ Single line, square, label left (`label`, or `name` for what a person or a model
 
 A list row that carries several machine figures per entry: one sub-agent per row, inside one ruled frame.
 
+**Rows stay in launch order**, a child under its parent, whatever state each is in. Stopped ones, whether cancelled or cut off by a limit, leave the list for a closed `Stopped (n)` disclosure under it.
+
 - **Name and state:** the state square, `BRAX · auth-helper-finder`, then the state as a word, which moves below the name where the panel is narrow. A child of another sub-agent takes a dim `└` and 12px of indent per level, inside the row, so every row's rules still reach both sides of the frame.
 - **Task**: sans `body`, one line, with what the agent is on now under it in `micro` dim (`alert` for a failure).
 - **Readout** (56px): the run clock (§10.16), context % in `micro`, and a 2px gauge filled to that percentage, stacked.
@@ -652,7 +654,7 @@ Row states:
 
 **The state words** are the shared ones (§13), except where the operator is asked for something: `Needs your approval`, `Has a question for you`, and `Waiting for <name>` for one that waits on the agent that launched it.
 
-**The agent's view** (`SubagentDetail`) takes the roster's place in the tab: a row of callsigns to move between agents, the header, then its transcript, brief, tasks, report and changes, each a tab present only when it has content. The message box stays at the foot whichever is open, and says under it that the parent hears only what the agent reports.
+**The agent's view** (`SubagentDetail`) takes the roster's place in the tab: a header (`SubagentHeader`), then its transcript, brief, tasks, report and changes, each a tab present only when it has content. The header is one line: the way back to the list, the name, then the state word, the clock and the context used, which wrap below the name only where they don't fit beside it. Stop and Open as thread are glyphs at the end of the tab strip. The name opens a menu of the other agents, without the stopped ones. The class and model head the brief, and the roster's counts are left to the list. The message box stays at the foot whichever is open, and says under it that the parent hears only what the agent reports.
 
 Changes are announced to a screen reader when an agent finishes, fails or needs the operator, never on a re-read (`AgentAnnouncer`).
 

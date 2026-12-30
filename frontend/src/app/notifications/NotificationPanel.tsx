@@ -149,7 +149,7 @@ export function NotificationPanel(props: { close: () => void }): JSX.Element {
   return (
     <div class="flex max-h-96 flex-col">
       <Tabs
-        class="shrink-0 px-2 py-1.5"
+        class="shrink-0 border-b border-line px-2 pt-1.5"
         items={[
           {
             value: "unread",

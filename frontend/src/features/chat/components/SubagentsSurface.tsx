@@ -1,4 +1,4 @@
-import { For, Show, createMemo, untrack } from "solid-js";
+import { For, Show, createMemo } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Button, Disclosure, EmptyState } from "~/ui";
 import { threadToast } from "../whileShown";
@@ -14,7 +14,7 @@ import {
 } from "../data";
 import { couldnt } from "../couldnt";
 import { stopThreadAgents } from "../data/subagents";
-import { arrange, byUrgency, type Placed } from "../subagentRoster";
+import { arrange, byLaunch, wasStopped, type Placed } from "../subagentRoster";
 import type { ChatViewport } from "../useChatViewport";
 import { SubagentCard } from "./SubagentCard";
 import { SubagentDetail } from "./SubagentDetail";
@@ -23,9 +23,9 @@ import { SurfaceBody } from "./surfaceChrome";
 /**
  * The sub-agents a thread has launched, and the view of the one that is open.
  *
- * Only clean finishes fold away: a failure hidden under Finished would hide the main
- * reason to come here. The open view takes the list's place, since a live transcript
- * unfolding under its row would push the next row from under the cursor.
+ * Rows keep launch order, and only the stopped ones fold away: a finish or a failure is
+ * what the operator comes here to read. The open view takes the list's place, since a live
+ * transcript unfolding under its row would push the next row from under the cursor.
  */
 export function SubagentsSurface(props: {
   viewport: ChatViewport;
@@ -35,9 +35,7 @@ export function SubagentsSurface(props: {
   const parentName = (agent: Subagent): string =>
     directory?.parentName(agent) ?? vp().speaker();
 
-  const roster = createMemo(() =>
-    arrange([...vp().subagents()].sort(byUrgency)),
-  );
+  const launched = createMemo(() => [...vp().subagents()].sort(byLaunch));
   // Resolved against the live list: a held card would keep the figures it was opened with.
   const open = createMemo(() =>
     vp()
@@ -45,19 +43,14 @@ export function SubagentsSurface(props: {
       .find((agent) => agent.id === vp().selectedAgent()),
   );
   const showing = createMemo(() =>
-    arrange(
-      vp()
-        .subagents()
-        .filter((s) => s.status !== "done")
-        .sort(byUrgency),
-    ),
+    arrange(launched().filter((s) => !wasStopped(s))),
   );
-  const finished = createMemo(() =>
+  const stopped = createMemo(() => arrange(launched().filter(wasStopped)));
+  // The open one stays in its own menu if it is stopped while being read.
+  const reachable = createMemo(() =>
     arrange(
-      vp()
-        .subagents()
-        .filter((s) => s.status === "done"),
-    ),
+      launched().filter((s) => !wasStopped(s) || s.id === vp().selectedAgent()),
+    ).map((row) => row.subagent),
   );
   const live = () => vp().subagents().filter(isLive).length;
 
@@ -146,12 +139,9 @@ export function SubagentsSurface(props: {
               </div>
             </Show>
             <Show when={showing().length > 0}>{rows(showing)}</Show>
-            <Show when={finished().length > 0}>
-              <Disclosure
-                label={`Finished (${finished().length})`}
-                defaultOpen={untrack(showing).length === 0}
-              >
-                <div class="pt-1">{rows(finished)}</div>
+            <Show when={stopped().length > 0}>
+              <Disclosure label={`Stopped (${stopped().length})`}>
+                {rows(stopped)}
               </Disclosure>
             </Show>
           </Show>
@@ -173,7 +163,7 @@ export function SubagentsSurface(props: {
               {(shown) => (
                 <SubagentDetail
                   agent={shown()}
-                  roster={roster().map((row) => row.subagent)}
+                  roster={reachable()}
                   parentOf={parentName}
                   onScreen={vp().isOpen("agents")}
                   fontStep={vp().state().fontStep}
