@@ -1,11 +1,16 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.14"
 resolution-markers = [
-    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version < '3.15' and platform_python_implementation != 'PyPy'",
+    "(python_full_version >= '3.15' and platform_machine != 'x86_64' and platform_python_implementation != 'PyPy') or (python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform != 'linux')",
+    "python_full_version >= '3.15' and platform_machine == 'x86_64' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
+    "(python_full_version < '3.15' and platform_machine != 'x86_64' and platform_python_implementation != 'PyPy') or (python_full_version < '3.15' and platform_python_implementation != 'PyPy' and sys_platform != 'linux')",
+    "python_full_version < '3.15' and platform_machine == 'x86_64' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy'",
     "python_full_version < '3.15' and platform_python_implementation == 'PyPy'",
+]
+required-markers = [
+    "platform_machine == 'x86_64' and sys_platform == 'linux'",
 ]
 
 [[package]]
@@ -764,7 +769,7 @@ wheels = [
 
 [[package]]
 name = "fastapi"
-version = "0.170.4"
+version = "0.170.6"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "annotated-doc" },
@@ -775,9 +780,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "typing-inspection" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/cf/7c/c719560473f2e90e456420b3e971311dcc69e1aad701a8296cceb5fc5542/fastapi-0.170.4.tar.gz", hash = "sha256:76f7a726ad6cfebdf7bee17c546533c9af961db5b24beef91238f221bfdfe5ee", size = 583348, upload-time = "2026-12-29T23:07:20.044Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/8c/26/7bcf60315d9705340d4313565f3ca730a41fa5aef322602f92137eeb46e3/fastapi-0.170.6.tar.gz", hash = "sha256:4e13cb03347e26fa480586cc5c88c7f5af56ac2bf0191246c589750b8d01309a", size = 585293, upload-time = "2026-12-30T12:48:08.084Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5d/7b/53e361edeed77887a3b663599aada4aaad51d0243483f444a007e617c728/fastapi-0.170.4-py3-none-any.whl", hash = "sha256:6d5cb79937df7b60aebc79b1907a8f17e7785dbd1f54e5607db0ba10238b6a9f", size = 170749, upload-time = "2026-12-29T23:07:18.38Z" },
+    { url = "https://files.pythonhosted.org/packages/08/b7/c393be663dee74b96fe7b3b4f94a0a033ff699477e8cdc12588747459e09/fastapi-0.170.6-py3-none-any.whl", hash = "sha256:ed75e50994ae9d19e11f4fddca64efd312dd84affd20a36f3ee7a2d764ff6089", size = 171085, upload-time = "2026-12-30T12:48:06.479Z" },
 ]
 
 [[package]]
@@ -2039,7 +2044,8 @@ wheels = [
 
 [package.optional-dependencies]
 smol = [
-    { name = "smolmachines", marker = "(platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin') or (platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or (platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux')" },
+    { name = "smolmachines", version = "1.45.16", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "smolmachines", version = "1.46.0", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin') or (platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux')" },
 ]
 
 [[package]]
@@ -2688,8 +2694,24 @@ wheels = [
 
 [[package]]
 name = "smolmachines"
+version = "1.45.16"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.15' and platform_machine == 'x86_64' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
+    "python_full_version < '3.15' and platform_machine == 'x86_64' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c1/a7/207d4a9323ecc3af5a4f8d749b8de8a5eaf79eac13c5a0bdc17c6ec63f93/smolmachines-1.45.16-cp39-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:166f7d501f3a6794248ebd5c1cf7828d679a18fcb5370c0e9e46ccc4c614839f", size = 55175923, upload-time = "2026-12-27T09:40:48.94Z" },
+]
+
+[[package]]
+name = "smolmachines"
 version = "1.46.0"
 source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "(python_full_version >= '3.15' and platform_machine != 'x86_64' and platform_python_implementation != 'PyPy') or (python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform != 'linux')",
+    "(python_full_version < '3.15' and platform_machine != 'x86_64' and platform_python_implementation != 'PyPy') or (python_full_version < '3.15' and platform_python_implementation != 'PyPy' and sys_platform != 'linux')",
+]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/88/49/04c5139f49928e2a9dc0712a2274594864fd9a2bbc3b16ae77ff027452e8/smolmachines-1.46.0-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:baa9f9a301a2c8cc6dea46436c15ca6a289a9e04377b3071a9de5a9ca204845d", size = 52306673, upload-time = "2026-12-28T10:44:15.194Z" },
     { url = "https://files.pythonhosted.org/packages/0e/cf/0ba33c030fd0f33a0927fc032c2ec05a1e75e5bd072f0fcb01cb7c3105fa/smolmachines-1.46.0-cp39-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:1ae5810db4cd728598dff241d94ad47594dbbda46c7173610de816612fa777f4", size = 52691703, upload-time = "2026-12-28T10:44:18.472Z" },
@@ -2810,29 +2832,29 @@ wheels = [
 
 [[package]]
 name = "sqlmodel"
-version = "0.0.59"
+version = "0.0.64"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic" },
     { name = "sqlalchemy" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/94/04/e9a9efb41d2a62361a7297a646cf51557900073eb7e0c39c7a309ffbcbb9/sqlmodel-0.0.59.tar.gz", hash = "sha256:210ee82a6eea8bd918312f3b3cb583dc5ebbecdfb430229de6f1cc6ef6830f44", size = 103193, upload-time = "2026-12-29T23:27:19.233Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a3/92/0582c78d71acc7e74a8119a63eebccb376655d69644c7116ac06b90c6bee/sqlmodel-0.0.64.tar.gz", hash = "sha256:f60b792b803f058151e4e3c83119214c790f6c3845dea299d0d7b58207953d9c", size = 104032, upload-time = "2026-12-30T15:45:27.492Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/49/de/9198464fc6917c00c4cf6adefe30e557b273174b52797af57ca442b4fb2b/sqlmodel-0.0.59-py3-none-any.whl", hash = "sha256:b5d3eaddf1bf2137544e060c041b171953ef93e1a2381eb012d627975dd5731d", size = 34064, upload-time = "2026-12-29T23:27:17.995Z" },
+    { url = "https://files.pythonhosted.org/packages/4b/af/79477e41d2b2312c0cf5dca3dcf77123ba7040486b6920159fd2be5715ef/sqlmodel-0.0.64-py3-none-any.whl", hash = "sha256:0f6c24dafd2a3e8db7fecd9884f8ddadf55dce0775a20ff17213f65ca81213bf", size = 34207, upload-time = "2026-12-30T15:45:26.182Z" },
 ]
 
 [[package]]
 name = "sse-starlette"
-version = "5.0.0"
+version = "5.0.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
     { name = "starlette" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/78/4b/365ff3ce41d855993c3d8df8e1f1961810464cc68716a322408f39777b92/sse_starlette-5.0.0.tar.gz", hash = "sha256:de880ef8eb8e4385ef5eac4f45a6a017096635e50a18853d4b14cbf8de205695", size = 74139, upload-time = "2026-12-27T15:59:39.523Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/36/52/46ebdd901cbd91ff03a000a10ab632d2b97a57aff59c712e981f23f24ee8/sse_starlette-5.0.1.tar.gz", hash = "sha256:78e5b6f2924cc1a2879421048b418fad44e67ed3a099f27154a2ba3628976990", size = 74255, upload-time = "2026-12-30T10:39:13.082Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/19/85/a2172fa76f52ed61a6d81b7a9e4762f4d0de4fc1bbcb01d3950d0dacea99/sse_starlette-5.0.0-py3-none-any.whl", hash = "sha256:b661fdea3bca44a2f5e3c0bfdcdab74437ae2562351e65dd14322acbe27608fd", size = 26965, upload-time = "2026-12-27T15:59:38.154Z" },
+    { url = "https://files.pythonhosted.org/packages/a4/e8/b412574d156627f6f5af0a42a2c4018a0559b6986f80157c6cca1e0299e7/sse_starlette-5.0.1-py3-none-any.whl", hash = "sha256:1304e33a72c74c4f226f8dd14a4954906689d0e634c56d9a047f53b0096e3dd3", size = 26890, upload-time = "2026-12-30T10:39:11.682Z" },
 ]
 
 [[package]]
