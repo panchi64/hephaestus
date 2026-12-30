@@ -29,7 +29,18 @@ from core.diagnostics import render_tool_error
 from core.keyed_locks import KeyedLocks
 
 from .git_watch import completes_bare_repo, is_bare_repo, is_git_dir_name, names_bare_part
-from .paths import GROUPS, HOME, SESSION, SINGLE, HomePath, HomePathError, Place, absolute, parse
+from .paths import (
+    GROUPS,
+    HOME,
+    SESSION,
+    SINGLE,
+    HomePath,
+    HomePathError,
+    Place,
+    absolute,
+    folded,
+    parse,
+)
 from .within import (
     exists_within,
     list_within,
@@ -136,7 +147,7 @@ class HomeBackend:
                 + "operator's approval"
             )
         # Case-insensitive: the operator's disk is, so `.History` is the same folder.
-        if target.place == SESSION and target.rel.split("/", 1)[0].lower() == HISTORY:
+        if target.place == SESSION and folded(target.rel.split("/", 1)[0]) == HISTORY:
             raise WorkspaceReadOnlyError(
                 f"{SESSION.path}/{HISTORY} is the platform's record of this conversation"
             )

@@ -191,6 +191,21 @@ async def test_the_homes_own_folders_cannot_be_removed_or_written(tmp_path: Path
         _ = await backend.read_bytes(HOME)
 
 
+@pytest.mark.parametrize("spelled", ["refs", "Refs", "ref\u017f", "REF\u017f"])
+async def test_a_part_spelled_as_a_mac_would_read_it_still_counts(
+    tmp_path: Path, spelled: str
+) -> None:
+    backend, scratch, api, _web = _home(tmp_path)
+    (api / "x" / "objects").mkdir(parents=True)
+    _ = (api / "x" / "HEAD").write_text("ref: refs/heads/main\n")
+    with pytest.raises(WorkspaceReadOnlyError, match="bare git repository"):
+        await backend.make_dir(f"{API.path}/x/{spelled}")
+    assert not (api / "x" / spelled).exists()
+    with pytest.raises(WorkspaceReadOnlyError, match="record of this conversation"):
+        await backend.write_bytes("~/session/.hi\u017ftory/transcript.md", b"x")
+    assert list(scratch.iterdir()) == []
+
+
 @pytest.mark.parametrize("folder", ["", "x/"])
 async def test_parts_of_a_bare_repository_made_at_once_never_make_one(
     tmp_path: Path, folder: str

@@ -39,7 +39,7 @@ from services.vm.mounts import lock_commands
 from services.vm.spec import Bind, MachineSpec
 from services.workspace import DELEGATION_SEP
 
-from .paths import HOME
+from .paths import HOME, folded
 from .within import (
     list_within,
     move_in,
@@ -89,7 +89,7 @@ class Quarantined:
 def is_git_dir_name(name: str) -> bool:
     """Whether git would find ``name`` as a `.git`: the operator's Mac matches names
     case-insensitively, so `.GIT` is one too."""
-    return name.lower() == ".git"
+    return folded(name) == ".git"
 
 
 def is_bare_repo(path: Path) -> bool:
@@ -112,7 +112,7 @@ def is_bare_repo(path: Path) -> bool:
 
 
 def names_bare_part(rel: str) -> bool:
-    return any(part.lower() in _BARE_ENTRIES for part in rel.split("/"))
+    return any(folded(part) in _BARE_ENTRIES for part in rel.split("/"))
 
 
 def completes_bare_repo(root: Path, rel: str) -> bool:
@@ -120,9 +120,9 @@ def completes_bare_repo(root: Path, rel: str) -> bool:
     as loosely as :func:`is_bare_repo` does."""
     folder = root
     for part in rel.split("/"):
-        if part.lower() in _BARE_ENTRIES:
+        if folded(part) in _BARE_ENTRIES:
             there = {name for name in _BARE_ENTRIES if os.path.lexists(folder / _BARE_NAMES[name])}
-            there.add(part.lower())
+            there.add(folded(part))
             if "head" in there and ("commondir" in there or {"objects", "refs"} <= there):
                 return True
         folder = folder / part
@@ -141,7 +141,7 @@ def nested_git(root: Path, changed: Path) -> Path | None:
     for i, part in enumerate(parts):
         if is_git_dir_name(part):
             return root.joinpath(*parts[: i + 1])
-        if i > 0 and part.lower() in _BARE_ENTRIES and is_bare_repo(root.joinpath(*parts[:i])):
+        if i > 0 and folded(part) in _BARE_ENTRIES and is_bare_repo(root.joinpath(*parts[:i])):
             return root.joinpath(*parts[:i])
     return None
 
@@ -150,7 +150,7 @@ def watched_change(change: Change, path: str) -> bool:
     """Whether a change could be part of a nested repository; everything else is skipped.
     Every addition counts, because a folder renamed in arrives as one event for its top."""
     return change == Change.added or any(
-        is_git_dir_name(part) or part.lower() in _BARE_ENTRIES for part in Path(path).parts
+        is_git_dir_name(part) or folded(part) in _BARE_ENTRIES for part in Path(path).parts
     )
 
 

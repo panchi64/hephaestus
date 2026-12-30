@@ -23,12 +23,20 @@ from __future__ import annotations
 
 import posixpath
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Literal
 
 from core.exceptions import InvalidInputError
 
 HOME = "/home/agent"
+
+
+def folded(name: str) -> str:
+    """``name`` as a case-insensitive disk, such as a Mac's, compares it. Not ``lower()``,
+    which keeps apart names such a disk doesn't: ``refſ`` opens ``refs`` there."""
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFD", name).casefold())
+
 
 type PlaceKind = Literal[
     "session",
