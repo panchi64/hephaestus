@@ -11,12 +11,18 @@ interface Base {
   ts: string;
 }
 
-/** The run is waiting for its model endpoint to have room; re-sent whenever its place
- *  in line moves. `position` counts from 1. `run.started` ends the wait. */
+/** The run is waiting for its model endpoint to have room; re-sent whenever any of this
+ *  changes. `position` counts from 1. `run.started` ends the wait, or `run.dequeued` for a
+ *  run that had already started and stepped aside. */
 export interface RunQueued extends Base {
   type: "run.queued";
   position: number;
   endpoint: string;
+  /** Unattended work holds a place it can be asked to give up. */
+  can_pause: boolean;
+}
+export interface RunDequeued extends Base {
+  type: "run.dequeued";
 }
 export interface RunStarted extends Base {
   type: "run.started";
@@ -587,6 +593,7 @@ export const CONTEXT_OVERFLOW_AFTER_FOLD_DETAIL =
 
 export type RunEvent =
   | RunQueued
+  | RunDequeued
   | RunStarted
   | RunMetrics
   | RunEnded

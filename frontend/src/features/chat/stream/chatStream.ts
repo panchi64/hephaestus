@@ -595,6 +595,20 @@ export function createChatStream(
     if (!settled && onThread()) await resume.reseatAfterRun();
   }
 
+  /** Pause the unattended work the waiting turn is behind. Resolves false when it couldn't. */
+  async function makeRoom(): Promise<boolean> {
+    const runId = foldState.activeRunId;
+    if (runId === null) return false;
+    const say = threadToast(activeConversationId);
+    try {
+      await api.post(`/runs/${runId}/make-room`);
+      return true;
+    } catch (err) {
+      say.error(couldnt("pause it", err));
+      return false;
+    }
+  }
+
   const branching = createBranchingOps({
     messages,
     setMessages,
@@ -660,6 +674,7 @@ export function createChatStream(
     plan,
     runClock,
     runQueue,
+    makeRoom,
     /** The run currently streaming into this store, or null. Not reactive. */
     activeRunId: () => foldState.activeRunId,
     /** The same run, read reactively off the transcript (see `liveRunIdOf`). */

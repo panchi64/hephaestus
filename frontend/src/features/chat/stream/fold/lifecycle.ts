@@ -107,7 +107,14 @@ export function foldLifecycle(ev: RunEvent, c: FoldContext): boolean {
       deps.setRunQueue?.(null);
       return true;
     case "run.queued":
-      deps.setRunQueue?.({ endpoint: ev.endpoint, position: ev.position });
+      deps.setRunQueue?.({
+        endpoint: ev.endpoint,
+        position: ev.position,
+        canPause: ev.can_pause,
+      });
+      return true;
+    case "run.dequeued":
+      deps.setRunQueue?.(null);
       return true;
     case "run.started":
       deps.state.runKind = ev.kind;

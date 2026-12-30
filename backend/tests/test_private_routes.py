@@ -46,6 +46,7 @@ _GATED_IN_HANDLER = {
     "GET /runs/{run_id}/events": "requires the area open, and ends when it locks",
     "WS /stream": "the stream it carries is requested from its own route, listed here",
     "POST /runs/{run_id}/cancel": "requires the area open for the run's thread",
+    "POST /runs/{run_id}/make-room": "requires the area open for the run's thread",
     "POST /runs/{run_id}/approve": "requires the area open for the run's thread",
     "GET /runs/{run_id}/trace": "requires the area open for the spans' thread",
     "GET /traces/background": "links to private threads stripped while locked",
