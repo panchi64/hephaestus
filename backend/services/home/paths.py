@@ -34,8 +34,10 @@ HOME = "/home/agent"
 
 def folded(name: str) -> str:
     """``name`` as a case-insensitive disk, such as a Mac's, compares it. Not ``lower()``,
-    which keeps apart names such a disk doesn't: ``refſ`` opens ``refs`` there."""
-    return unicodedata.normalize("NFC", unicodedata.normalize("NFD", name).casefold())
+    which keeps apart names such a disk doesn't: ``refſ`` opens ``refs`` there. An HFS+ disk
+    also ignores invisible formatting characters, as git's own check of `.git` allows for."""
+    seen = "".join(c for c in name if unicodedata.category(c) != "Cf")
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFD", seen).casefold())
 
 
 type PlaceKind = Literal[

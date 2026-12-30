@@ -191,7 +191,9 @@ async def test_the_homes_own_folders_cannot_be_removed_or_written(tmp_path: Path
         _ = await backend.read_bytes(HOME)
 
 
-@pytest.mark.parametrize("spelled", ["refs", "Refs", "ref\u017f", "REF\u017f"])
+@pytest.mark.parametrize(
+    "spelled", ["refs", "Refs", "ref\u017f", "REF\u017f", "re\u200cfs", "\ufeffrefs", "refs\u2060"]
+)
 async def test_a_part_spelled_as_a_mac_would_read_it_still_counts(
     tmp_path: Path, spelled: str
 ) -> None:
@@ -201,8 +203,11 @@ async def test_a_part_spelled_as_a_mac_would_read_it_still_counts(
     with pytest.raises(WorkspaceReadOnlyError, match="bare git repository"):
         await backend.make_dir(f"{API.path}/x/{spelled}")
     assert not (api / "x" / spelled).exists()
-    with pytest.raises(WorkspaceReadOnlyError, match="record of this conversation"):
-        await backend.write_bytes("~/session/.hi\u017ftory/transcript.md", b"x")
+    for history in (".hi\u017ftory", ".hi\u200cstory"):
+        with pytest.raises(WorkspaceReadOnlyError, match="record of this conversation"):
+            await backend.write_bytes(f"~/session/{history}/transcript.md", b"x")
+    with pytest.raises(WorkspaceReadOnlyError, match="git's own state"):
+        await backend.write_bytes(f"{API.path}/.g\u200cit/config", b"x")
     assert list(scratch.iterdir()) == []
 
 
