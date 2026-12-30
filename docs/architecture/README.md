@@ -52,7 +52,15 @@ A Run owns:
 - a background **asyncio task** tracked in a `RunRegistry`, decoupled from any client connection: closing the browser does not stop the work (`AE-7.1`),
 - **bounds**: a request ceiling when the run's agent sets one (`AE-1.5`), optional tool-call ceiling (`AE-1.6`), an inactivity watchdog (`XC-PERF-2`), and cancellation that takes effect at the next step boundary (`DR-3.3`, `CHAT-5`). The watchdog applies to every run. No run has an elapsed-time limit: a turn that is merely slow, or a sub-agent working through a long task, is one we want to let finish.
 - **a lane**: concurrency is bounded per lane rather than by one shared pool — `interactive` (the operator's own turn), `background` (a scheduled task), `linked` (a thread the agent opened for itself) — picked from the run's `kind`, so unattended work can never leave a turn somebody is waiting on queued at the gate,
-- **an endpoint lease**: past its lane, a run waits in line for its model endpoint's capacity and holds it for the whole turn (`runs/endpoint_gate.py`), announcing its place with `run.queued`.
+- **an endpoint lease**: past its lane, a run waits in line for its model server and holds a place there across its turn (`runs/endpoint_gate.py`), announcing its position with `run.queued`. Keeping the place protects the server's prompt cache, but the run can give it up between requests and take it back (`runs/endpoint_line.py`): when the server's level drops, when the operator asks for it, when it must wait for a second server, and when a tool call runs long while somebody waits.
+
+**How much runs at once is learned, not configured** (`runs/governor/`). There is no setting for it.
+
+- **Measure.** Each finished request is compared with what it would have taken alone, from the token counts the server reports.
+- **Decide.** A server on this computer or its network starts at one request and earns each level in a trial. A hosted one starts open and is cut when it refuses, times out or drops requests. A reported slot count is only an upper bound.
+- **Watch the host.** Short of memory or CPU, unattended runs start one at a time, whichever model they use. Short of memory, the servers on this computer take turns and idle conversation VMs are deleted early.
+
+The governor's only inputs are requests on a server and readings of this computer. A person being away is never evidence: a parked approval holds no place, no lane slot and no open request, and a request that was stopped, or open while the computer slept, is dropped without being judged. Levels live in memory and are learned again after a restart. `tests/test_governor.py` runs it against simulated servers; change a constant there first.
 
 Because every long-running feature is a Run, continuity/resume/cancel/timeout/metrics are written **once** and inherited everywhere.
 
