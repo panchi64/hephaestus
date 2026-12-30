@@ -32,6 +32,7 @@ from contextvars import Context, ContextVar, copy_context
 from dataclasses import dataclass, field, replace
 
 from .lanes import Lane, lane_for
+from .served_timeout import in_line
 
 _RANK: dict[Lane, int] = {"interactive": 0, "routine": 0, "linked": 1, "background": 2}
 
@@ -163,7 +164,8 @@ class EndpointGate:
         queue.waiters.sort()
         self._announce(queue)
         try:
-            await waiter.granted
+            with in_line():
+                await waiter.granted
         except asyncio.CancelledError:
             if waiter.granted.done() and not waiter.granted.cancelled():
                 self._release(endpoint.key)

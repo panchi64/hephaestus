@@ -14,12 +14,11 @@ bounded by a timeout so a slow or stuck model can't hold an upload's extraction 
 
 from __future__ import annotations
 
-import asyncio
-
 from pydantic_ai import Agent, BinaryContent
 
 from agent.meta import make_utility_agent
 from prompts.utility import OCR_INSTRUCTIONS
+from runs import served_timeout
 from services.providers import one_shot_settings
 from services.registry import ModelRegistry
 
@@ -36,13 +35,11 @@ class _PreparedTranscriber:
         self._timeout_s: float = timeout_s
 
     async def transcribe(self, image: bytes) -> str:
-        result = await asyncio.wait_for(
-            self._agent.run(
+        async with served_timeout(self._timeout_s):
+            result = await self._agent.run(
                 [_OCR_PROMPT, BinaryContent(data=image, media_type="image/jpeg")],
                 model_settings=one_shot_settings(),
-            ),
-            timeout=self._timeout_s,
-        )
+            )
         return str(result.output).strip()
 
 

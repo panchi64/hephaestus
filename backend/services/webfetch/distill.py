@@ -17,7 +17,6 @@ wraps it untrusted exactly like raw content.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 
@@ -26,6 +25,7 @@ from pydantic_ai.models import Model
 from pydantic_ai.settings import ModelSettings
 
 from core.text import tokens_to_chars, truncate_on_boundary
+from runs import served_timeout
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +71,7 @@ class WebDistiller:
         covered = 0
         done = 0
         try:
-            async with asyncio.timeout(self._timeout_s):
+            async with served_timeout(self._timeout_s):
                 model, settings = await self._resolve_model()
                 agent = Agent(
                     model, name="page_distill", output_type=str, instructions=self._instructions

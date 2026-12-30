@@ -2,6 +2,10 @@
 
 Only a chain's primary is wrapped: a fallback endpoint is reached on failure, not load, and
 waiting on it from inside a run that holds another endpoint could close a cycle.
+
+**A request's timeouts start once it is admitted.** The library starts them when the request
+is made, which would count the wait in line; so this model reports none of its own, and the
+wrapped model's start when it is called through `pydantic_ai.direct`.
 """
 
 from __future__ import annotations
@@ -12,6 +16,7 @@ from dataclasses import dataclass
 from typing import override
 
 from pydantic_ai import RunContext
+from pydantic_ai.direct import model_request, model_request_stream
 from pydantic_ai.messages import ModelMessage, ModelResponse
 from pydantic_ai.models import Model, ModelRequestParameters, StreamedResponse
 from pydantic_ai.models.wrapper import WrapperModel
@@ -31,6 +36,12 @@ class EndpointGatedModel(WrapperModel):
         self.endpoint = endpoint
 
     @override
+    def _start_request_deadline(
+        self, model_settings: ModelSettings | None, *, stream: bool
+    ) -> None:
+        return None
+
+    @override
     async def request(
         self,
         messages: list[ModelMessage],
@@ -38,7 +49,14 @@ class EndpointGatedModel(WrapperModel):
         model_request_parameters: ModelRequestParameters,
     ) -> ModelResponse:
         async with self.gate.request(self.endpoint):
-            return await self.wrapped.request(messages, model_settings, model_request_parameters)
+            # Not instrumented here: the agent's own span already covers this request.
+            return await model_request(
+                self.wrapped,
+                messages,
+                model_settings=model_settings,
+                model_request_parameters=model_request_parameters,
+                instrument=False,
+            )
 
     @override
     @asynccontextmanager
@@ -51,8 +69,12 @@ class EndpointGatedModel(WrapperModel):
     ) -> AsyncGenerator[StreamedResponse]:
         async with (
             self.gate.request(self.endpoint),
-            self.wrapped.request_stream(
-                messages, model_settings, model_request_parameters, run_context
+            model_request_stream(
+                self.wrapped,
+                messages,
+                model_settings=model_settings,
+                model_request_parameters=model_request_parameters,
+                instrument=False,
             ) as stream,
         ):
             yield stream

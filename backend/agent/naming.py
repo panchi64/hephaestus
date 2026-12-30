@@ -16,9 +16,8 @@ Two paths, because the two orchestrators reach completion differently:
   afterwards from the just-persisted history (:func:`maybe_title`).
 
 **The run never waits for its name.** An endpoint that serves one request at a time
-queues the title behind the answer, so a run that awaited it would end late, and a budget
-counted from the send would be spent in that queue. The namer's budget starts when the
-answer is written, and a namer still working then finishes as the run's afterwork
+queues the title behind the answer, so a run that awaited it would end late. A namer still
+working when the answer is written finishes as the run's afterwork
 (:func:`release_title`); its name is persisted, and a client that saw the run end without
 one waits up to :func:`late_title_wait_s` for it. The namer runs outside the run's
 endpoint lease, so the gate counts its request even after the lease moves on.
@@ -142,25 +141,6 @@ async def announce_title(
         _ = run.emit(ConversationTitled(conversation_id=conversation_id, title=name))
 
 
-@dataclass
-class _Budget:
-    """The title call's time limit. It runs only once the turn has stopped using the
-    endpoint, because a one-slot server serves the title after the turn's own requests;
-    until then the run's own bounds cover it."""
-
-    seconds: float
-    running: bool = False
-    scope: asyncio.Timeout | None = None
-
-    def deadline(self) -> float | None:
-        return asyncio.get_running_loop().time() + self.seconds if self.running else None
-
-    def start(self) -> None:
-        self.running = True
-        if self.scope is not None and not self.scope.expired():
-            self.scope.reschedule(self.deadline())
-
-
 @dataclass(frozen=True)
 class Namer:
     """The concurrent auto-namer: its task, plus the point past which cancelling would
@@ -170,7 +150,6 @@ class Namer:
 
     task: asyncio.Task[None]
     announcing: asyncio.Event
-    budget: _Budget
 
 
 def start_title(
@@ -191,26 +170,21 @@ def start_title(
     a long tool-using turn would leave the thread unnamed for the whole run.
 
     Returns ``None`` when titling is off or there is nothing to name from. The call is
-    bounded by ``title_timeout_s`` from :func:`release_title` on, and best-effort
+    bounded by ``title_timeout_s`` once the endpoint takes it, and best-effort
     throughout: any failure leaves the thread untitled without disturbing the turn."""
     if title is None or not prompt:
         return None
     announcing = asyncio.Event()
-    budget = _Budget(get_settings().title_timeout_s)
 
     async def _name() -> None:
         try:
-            try:
-                async with asyncio.timeout_at(budget.deadline()) as scope:
-                    budget.scope = scope
-                    name = await generate_title(
-                        title.model,
-                        shown_text(prompt),
-                        reasoning_off=title.settings,
-                        max_tokens=get_settings().title_max_tokens,
-                    )
-            finally:
-                budget.scope = None
+            name = await generate_title(
+                title.model,
+                shown_text(prompt),
+                reasoning_off=title.settings,
+                timeout_s=get_settings().title_timeout_s,
+                max_tokens=get_settings().title_max_tokens,
+            )
             # Set synchronously with the announce that follows — no await between, so an
             # abandoning caller either sees this before the persist begins (safe to
             # cancel) or waits the announce out. Torn in half instead — cancelled between
@@ -222,28 +196,20 @@ def start_title(
             await announce_title(run, name, store=store, conversation_id=conversation_id)
         except asyncio.CancelledError:
             raise  # a park/cancel abandoning the name (see `discard_title`)
-        except TimeoutError:
-            logger.warning("auto-titling timed out for %s", conversation_id)
         except Exception:  # titling is best-effort, not turn-critical
             logger.warning("auto-titling failed for %s", conversation_id, exc_info=True)
 
     return Namer(
         task=asyncio.create_task(_name(), context=outside_lease()),
         announcing=announcing,
-        budget=budget,
     )
 
 
 def release_title(run: Run, namer: Namer | None) -> None:
     """Let a namer still running when the turn's answer is written finish as ``run``'s
-    afterwork.
-
-    Its budget starts here: on an endpoint that serves one request at a time, the title
-    has been queued behind this turn's own requests until now."""
-    if namer is None or namer.task.done():
-        return
-    namer.budget.start()
-    run.outlive(namer.task)
+    afterwork."""
+    if namer is not None and not namer.task.done():
+        run.outlive(namer.task)
 
 
 async def discard_title(namer: Namer | None) -> None:

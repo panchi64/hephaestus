@@ -27,6 +27,7 @@ from services.conversations import ConversationStore
 from services.gated_model import EndpointGatedModel
 
 ANSWER_S = 0.4
+ENDPOINT = Endpoint(id="local", name="local", capacity=1)
 
 
 class OneSlotServer:
@@ -74,23 +75,25 @@ async def _first_turn(
     *,
     answer: Model,
     title: Model,
+    gate: EndpointGate | None = None,
     registry: RunRegistry | None = None,
-    endpoint: Endpoint | None = None,
 ) -> Run:
+    """A first turn whose answer and title share one gated endpoint."""
+    gate = gate or EndpointGate()
     orch = build_chat_orchestrator(
         "plan a trip",
-        model=answer,
-        title_model=title,
+        model=EndpointGatedModel(answer, gate, ENDPOINT),
+        title_model=EndpointGatedModel(title, gate, ENDPOINT),
         categories={},
         store=store,
         conversation_id=conversation_id,
     )
-    run = (registry or RunRegistry()).submit(
+    run = (registry or RunRegistry(endpoints=gate)).submit(
         kind="chat",
         owner_id="operator",
         orchestrator=orch,
         conversation_id=conversation_id,
-        endpoint=endpoint,
+        endpoint=ENDPOINT,
     )
     _ = await run.wait()
     return run
@@ -190,21 +193,19 @@ async def test_title_takes_its_own_slot_of_a_gated_endpoint(
     conv = await store.create_conversation("operator")
     server = OneSlotServer()
     gate = EndpointGate()
-    endpoint = Endpoint(id="local", name="local", capacity=1)
     run = await _first_turn(
         store,
         conv,
-        answer=EndpointGatedModel(server.answer_model(), gate, endpoint),
-        title=EndpointGatedModel(server.title_model(serve_s=0.5), gate, endpoint),
-        registry=RunRegistry(endpoints=gate),
-        endpoint=endpoint,
+        answer=server.answer_model(),
+        title=server.title_model(serve_s=0.5),
+        gate=gate,
     )
     await asyncio.sleep(0.05)
 
     assert run.afterwork
-    assert gate.snapshot(endpoint.id) == (1, 0)
+    assert gate.snapshot(ENDPOINT.key) == (1, 0)
     assert await _settled_title(run, store, conv) == "Queued Title"
-    assert gate.snapshot(endpoint.id) == (0, 0)
+    assert gate.snapshot(ENDPOINT.key) == (0, 0)
     await store.stop()
 
 
@@ -215,12 +216,14 @@ async def test_a_waiting_client_collects_the_title_that_outlived_the_run(
     store = await _fresh_store(tmp_path)
     conv = await store.create_conversation("operator")
     server = OneSlotServer()
-    registry = RunRegistry()
+    gate = EndpointGate()
+    registry = RunRegistry(endpoints=gate)
     _ = await _first_turn(
         store,
         conv,
         answer=server.answer_model(),
         title=server.title_model(serve_s=0.3),
+        gate=gate,
         registry=registry,
     )
     summary = await store.get_summary(conv, "operator")

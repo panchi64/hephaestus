@@ -23,7 +23,6 @@ reasons within that budget.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import Sequence
 from typing import cast
@@ -36,6 +35,7 @@ from core.text import strip_think_blocks
 from core.untrusted import wrap_untrusted
 from core.workspace_envelope import read_envelope, shown_text, without_context
 from prompts.utility import TITLE_INSTRUCTIONS
+from runs import served_timeout
 from services.chassis_tail import part_content
 from services.reasoning import background_settings
 
@@ -197,10 +197,8 @@ async def generate_title(
     # name rather than a question for the namer to answer.
     user = wrap_untrusted(prompt[:excerpt], source="operator messages")
     try:
-        run = agent.run(user, model_settings=settings)
-        # asyncio.TimeoutError is an Exception subclass (caught below); CancelledError
-        # is not, so a cancelled run still propagates rather than degrading to a title.
-        result = await (asyncio.wait_for(run, timeout_s) if timeout_s else run)
+        async with served_timeout(timeout_s):
+            result = await agent.run(user, model_settings=settings)
     except Exception:  # titling is best-effort, never fails a turn
         logger.warning("conversation title generation failed", exc_info=True)
         return None

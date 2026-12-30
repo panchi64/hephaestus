@@ -17,7 +17,6 @@ injected model resolver — a service must not import the engine layer.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -32,6 +31,7 @@ from pydantic_ai.settings import ModelSettings
 from core.exceptions import DegradedCapabilityError
 from models.calendar import DEFAULT_TIMEZONE, UTC_TIMEZONE
 from prompts.calendar import CALENDAR_NL_INSTRUCTIONS
+from runs import served_timeout
 from services.calendar.limits import calendar_instant
 from services.calendar.recurrence import parse_zone
 from services.calendar.schedule import validated_rrule
@@ -131,9 +131,8 @@ class CalendarNaturalLanguage:
             f"PHRASE: {text[:MAX_PHRASE_CHARS]}"
         )
         try:
-            result = await asyncio.wait_for(
-                agent.run(prompt, model_settings=settings), self._timeout_s
-            )
+            async with served_timeout(self._timeout_s):
+                result = await agent.run(prompt, model_settings=settings)
         except Exception as exc:  # timeout/model error ⇒ degrade, never guess
             logger.warning("calendar: natural-language parse failed: %s", exc)
             raise DegradedCapabilityError(f"Couldn't turn {text!r} into an event.") from exc

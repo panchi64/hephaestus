@@ -7,7 +7,6 @@ here; the caller shows the schedule before anything uses it.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Literal
@@ -16,6 +15,7 @@ from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 
 from core.exceptions import DegradedCapabilityError, InvalidInputError, RoutineValidationError
+from runs import served_timeout
 from services.calendar.nl import DEFAULT_TIMEOUT_S, MAX_PHRASE_CHARS, ResolveModel
 from services.calendar.recurrence import parse_zone
 
@@ -68,9 +68,8 @@ class ScheduleNaturalLanguage:
             f"PHRASE: {text[:MAX_PHRASE_CHARS]}"
         )
         try:
-            result = await asyncio.wait_for(
-                agent.run(prompt, model_settings=settings), self._timeout_s
-            )
+            async with served_timeout(self._timeout_s):
+                result = await agent.run(prompt, model_settings=settings)
         # A timeout or model error degrades; it never guesses.
         except Exception as exc:
             logger.warning("routines: schedule parse failed: %s", exc)

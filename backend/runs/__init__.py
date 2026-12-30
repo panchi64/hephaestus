@@ -90,6 +90,7 @@ from .parked import NO_PARKED_JOURNAL, ParkedJournal
 from .prefix import FIRST_REQUEST, PrefixDigest, PrefixLedger, PrefixVerdict
 from .registry import ConversationBusyError, RunRegistry, RunTimeout, ShuttingDownError
 from .run import Orchestrator, PreparingCall, Run, RunStatus
+from .served_timeout import served_timeout
 from .stream import RunStream
 from .timings import ResponseTiming, TimingTotals, TurnTimer, total_timings
 from .transport import parse_last_event_id, sse_response
@@ -105,6 +106,7 @@ __all__ = [
     "Endpoint",
     "EndpointGate",
     "outside_lease",
+    "served_timeout",
     "RUN_KINDS",
     "RunKind",
     "is_chat_turn",

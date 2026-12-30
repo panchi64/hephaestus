@@ -36,7 +36,6 @@ raises.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 
 from pydantic_ai import (
@@ -63,6 +62,7 @@ from core.workspace_envelope import (
     without_context,
 )
 from prompts.utility import WORK_SUMMARY_INSTRUCTIONS
+from runs import served_timeout
 from services.chassis_tail import operator_content
 from services.conversation_view import flatten_content
 from services.reasoning import background_settings
@@ -244,11 +244,8 @@ async def summarize_work(
         model, name="work_summary", output_type=str, instructions=WORK_SUMMARY_INSTRUCTIONS
     )
     try:
-        run = agent.run(transcript, model_settings=settings)
-        # asyncio.TimeoutError is an Exception subclass (caught below); CancelledError is
-        # not, so a sweep cancelled at shutdown still propagates rather than degrading to
-        # a summary.
-        result = await (asyncio.wait_for(run, timeout_s) if timeout_s else run)
+        async with served_timeout(timeout_s):
+            result = await agent.run(transcript, model_settings=settings)
     except Exception:  # the summary is best-effort, never fails a sweep
         logger.warning("work summary generation failed", exc_info=True)
         return None
