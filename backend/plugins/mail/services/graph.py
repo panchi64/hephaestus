@@ -1,17 +1,14 @@
 """Outlook / Microsoft 365 over the Graph REST API.
 
-Graph is the closest of the three REST-ish providers to a classic mailbox: real folders
-with real ids, and a message resource that already carries structured sender, recipients
-and body. So unlike Gmail (which hands back raw RFC 5322) this adapter maps Graph's JSON
-straight onto the domain models, converting an HTML body through the shared
-:mod:`plugins.mail.services.parse` reducer so every provider's ``MailBody.text`` means the same
-thing downstream.
+Graph's JSON maps straight onto the domain models. An HTML body goes through the shared
+:mod:`plugins.mail.services.parse` reducer, so every provider's ``MailBody.text`` means the
+same thing.
 """
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Collection, Mapping, Sequence
-from contextlib import suppress
 from dataclasses import replace
 from typing import override
 
@@ -39,7 +36,7 @@ from .models import (
     OutgoingMail,
     TransportCapabilities,
 )
-from .parse import html_to_text, parse_utc, snippet_of
+from .parse import build_outgoing, html_to_text, parse_utc, snippet_of
 from .rest import RestApi
 from .transport import LabelStore, MailTransport
 
@@ -63,7 +60,7 @@ _STATE_FIELDS = "id,isRead,flag,categories,parentFolderId"
 _CONCURRENCY = 4
 
 # Where an email keeps its categories but shouldn't be listed under them.
-_SET_ASIDE = ("deleteditems", "junkemail")
+_SET_ASIDE = (ROLE_TRASH, ROLE_SPAM)
 # How far a category's listing reads on to replace the emails left out of it.
 _MAX_PAGES = 5
 
@@ -75,7 +72,7 @@ class GraphTransport(MailTransport):
         self._spec: AccountSpec = spec
         self._api: RestApi = RestApi(spec, _BASE_URL, client=client)
         self._categories: GraphCategories = GraphCategories(self._api)
-        self._set_aside_ids: frozenset[str] | None = None
+        self._roles_by_id: dict[str, str] | None = None
 
     @override
     def capabilities(self) -> TransportCapabilities:
@@ -94,19 +91,17 @@ class GraphTransport(MailTransport):
     @override
     async def list_folders(self) -> list[MailFolder]:
         payload = await self._api.request("GET", "mailFolders", params={"$top": "100"})
-        folders: list[MailFolder] = []
-        for folder in dict_list(payload.get("value")):
-            name = str(folder.get("displayName") or folder["id"])
-            folders.append(
-                MailFolder(
-                    id=str(folder["id"]),
-                    name=name,
-                    role=_ROLES.get(name.replace(" ", "").lower(), ROLE_OTHER),
-                    total=as_int(folder.get("totalItemCount")),
-                    unread=as_int(folder.get("unreadItemCount")),
-                )
+        roles = await self._folder_roles()
+        return [
+            MailFolder(
+                id=str(folder["id"]),
+                name=str(folder.get("displayName") or folder["id"]),
+                role=roles.get(str(folder["id"]), ROLE_OTHER),
+                total=as_int(folder.get("totalItemCount")),
+                unread=as_int(folder.get("unreadItemCount")),
             )
-        return folders
+            for folder in dict_list(payload.get("value"))
+        ]
 
     @override
     def labels(self) -> LabelStore:
@@ -152,24 +147,21 @@ class GraphTransport(MailTransport):
 
     @override
     async def send(self, message: OutgoingMail) -> str:
-        envelope: dict[str, object] = {
-            "subject": message.subject,
-            "body": {"contentType": "Text", "content": message.body},
-            "toRecipients": [_recipient(a) for a in message.to],
-            "ccRecipients": [_recipient(a) for a in message.cc],
-            "bccRecipients": [_recipient(a) for a in message.bcc],
-        }
-        payload: dict[str, object] = {"message": envelope, "saveToSentItems": True}
         if message.in_reply_to:
-            # `sendMail` has no In-Reply-To field of its own.
-            envelope["internetMessageHeaders"] = [
-                {"name": "In-Reply-To", "value": message.in_reply_to},
-                {
-                    "name": "References",
-                    "value": " ".join([*message.references, message.in_reply_to]),
-                },
-            ]
-        _ = await self._api.request("POST", "sendMail", json=payload)
+            # Graph's JSON takes only `x-` headers, so what threads a reply goes as MIME.
+            composed = build_outgoing(MailAddress(address=self._spec.address), message)
+            mime = base64.b64encode(composed.as_bytes()).decode("ascii")
+            _ = await self._api.request("POST", "sendMail", text=mime)
+        else:
+            envelope: dict[str, object] = {
+                "subject": message.subject,
+                "body": {"contentType": "Text", "content": message.body},
+                "toRecipients": [_recipient(a) for a in message.to],
+                "ccRecipients": [_recipient(a) for a in message.cc],
+                "bccRecipients": [_recipient(a) for a in message.bcc],
+            }
+            payload: dict[str, object] = {"message": envelope, "saveToSentItems": True}
+            _ = await self._api.request("POST", "sendMail", json=payload)
         # Graph makes the Message-ID itself, and `sendMail` doesn't return it.
         return ""
 
@@ -202,8 +194,6 @@ class GraphTransport(MailTransport):
     async def close(self) -> None:
         await self._api.close()
 
-    # --- internals -------------------------------------------------------------
-
     async def _newest(self, folder: str, limit: int, fields: str) -> list[dict[str, object]]:
         """The newest messages in a folder, or in a category across all of them but the deleted
         and the junk."""
@@ -228,18 +218,30 @@ class GraphTransport(MailTransport):
                 break
         return kept[:limit]
 
+    async def _folder_roles(self) -> dict[str, str]:
+        """The well-known folders' roles by folder id. Looked up by name, since a folder's
+        display name is in the mailbox's own language."""
+        if self._roles_by_id is None:
+            ids = await gather_bounded([self._well_known_id(name) for name in _ROLES], _CONCURRENCY)
+            self._roles_by_id = {
+                folder_id: role
+                for folder_id, role in zip(ids, _ROLES.values(), strict=True)
+                if folder_id is not None
+            }
+        return self._roles_by_id
+
+    async def _well_known_id(self, name: str) -> str | None:
+        """The id of one of Graph's well-known folders, or ``None`` if the mailbox lacks it."""
+        try:
+            folder = await self._api.request("GET", f"mailFolders/{name}", params={"$select": "id"})
+        except MailGoneError:
+            return None
+        return as_str(folder.get("id"))
+
     async def _set_aside(self) -> frozenset[str]:
         """The ids of the Deleted Items and Junk folders."""
-        if self._set_aside_ids is None:
-            found: set[str] = set()
-            for name in _SET_ASIDE:
-                with suppress(MailGoneError):
-                    folder = await self._api.request(
-                        "GET", f"mailFolders/{name}", params={"$select": "id"}
-                    )
-                    found.add(str(folder.get("id")))
-            self._set_aside_ids = frozenset(found)
-        return self._set_aside_ids
+        roles = await self._folder_roles()
+        return frozenset(folder_id for folder_id, role in roles.items() if role in _SET_ASIDE)
 
     async def _state(self, folder: str, uid: str) -> MessageState | None:
         try:

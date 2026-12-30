@@ -56,18 +56,24 @@ class RestApi:
         *,
         params: Mapping[str, str] | None = None,
         json: object = None,
+        text: str | None = None,
     ) -> dict[str, object]:
+        """One call, its body either ``json`` or plain ``text``."""
         token = self._spec.access_token
         if not token:
             raise MailAuthError("this account has no access token — reconnect it")
+        headers = {"Authorization": f"Bearer {token}"}
+        if text is not None:
+            headers["Content-Type"] = "text/plain"
         client = self._http()
         try:
             response = await client.request(
                 method,
                 f"{self._base_url}/{path.lstrip('/')}",
-                headers={"Authorization": f"Bearer {token}"},
+                headers=headers,
                 params=params,
                 json=json,
+                content=text,
             )
         except httpx2.HTTPError as exc:
             raise MailUnavailableError(f"could not reach the mail provider: {exc}") from exc

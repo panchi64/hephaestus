@@ -7,6 +7,7 @@ different (Gmail's labels-as-folders, Graph's structured body)."""
 from __future__ import annotations
 
 import base64
+from email import message_from_bytes, policy
 
 import httpx2
 import pytest
@@ -31,7 +32,7 @@ from plugins.mail.services.models import (
     OutgoingMail,
 )
 
-from ._json import arr, obj, parse_json, s
+from ._json import obj, parse_json, s
 
 RAW = (
     b"From: Ada Lovelace <ada@example.org>\r\n"
@@ -76,8 +77,6 @@ class _Recorder:
 def _client(recorder: _Recorder) -> httpx2.AsyncClient:
     return httpx2.AsyncClient(transport=httpx2.MockTransport(recorder.handle))
 
-
-# --- Gmail --------------------------------------------------------------------
 
 GMAIL_ROUTES: dict[str, JsonValue] = {
     "/labels": {
@@ -219,8 +218,6 @@ async def test_gmails_rate_limit_is_not_taken_for_a_refused_sign_in(
         await GmailTransport(_spec("gmail"), client=client).probe()
 
 
-# --- Microsoft Graph -----------------------------------------------------------
-
 GRAPH_MESSAGE: dict[str, JsonValue] = {
     "id": "g1",
     "conversationId": "c1",
@@ -244,18 +241,21 @@ GRAPH_MESSAGE: dict[str, JsonValue] = {
 GRAPH_ROUTES: dict[str, JsonValue] = {
     "/mailFolders": {
         "value": [
-            {"id": "f1", "displayName": "Inbox", "totalItemCount": 5, "unreadItemCount": 1},
-            {"id": "f2", "displayName": "Sent Items"},
-            {"id": "f3", "displayName": "Deleted Items"},
-            {"id": "f4", "displayName": "Team"},
+            {"id": "f1", "displayName": "Posteingang", "totalItemCount": 5, "unreadItemCount": 1},
+            {"id": "f2", "displayName": "Gesendete Elemente"},
+            {"id": "f3", "displayName": "Gelöschte Elemente"},
+            {"id": "f4", "displayName": "Inbox"},
         ]
     },
+    "/mailFolders/inbox": {"id": "f1"},
+    "/mailFolders/sentitems": {"id": "f2"},
+    "/mailFolders/deleteditems": {"id": "f3"},
     "/mailFolders/f1/messages": {"value": [GRAPH_MESSAGE]},
     "/messages/g1": GRAPH_MESSAGE,
 }
 
 
-async def test_graph_folders_map_well_known_names():
+async def test_graph_folder_roles_do_not_depend_on_the_mailboxs_language():
     folders = {
         f.id: f
         for f in await GraphTransport(
@@ -300,23 +300,41 @@ async def test_graph_flag_patches_only_what_was_asked():
     assert body == {"isRead": False}
 
 
-async def test_graph_send_threads_with_internet_message_headers():
+async def test_graph_sends_a_new_email_as_json():
     recorder = _Recorder(GRAPH_ROUTES)
     _ = await GraphTransport(_spec("graph"), client=_client(recorder)).send(
+        OutgoingMail(to=(MailAddress(address="ada@example.org"),), subject="Hello", body="Hi.")
+    )
+    _method, path, body = recorder.calls[-1]
+    assert path.endswith("/sendMail")
+    message = obj(obj(body)["message"])
+    assert message["subject"] == "Hello"
+    assert "internetMessageHeaders" not in message
+
+
+async def test_graph_sends_a_reply_as_mime_with_its_threading_headers():
+    sent: list[httpx2.Request] = []
+
+    def accept(request: httpx2.Request) -> httpx2.Response:
+        sent.append(request)
+        return httpx2.Response(202)
+
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(accept))
+    _ = await GraphTransport(_spec("graph"), client=client).send(
         OutgoingMail(
             to=(MailAddress(address="ada@example.org"),),
+            bcc=(MailAddress(address="hidden@example.org"),),
             subject="Re: Quarterly review",
-            body="Looks right.",
+            body="Looks right — thanks.",
             in_reply_to="<g1@example.org>",
             references=("<root@example.org>",),
         )
     )
-    _method, path, body = recorder.calls[-1]
-    assert path.endswith("/sendMail")
-    assert body is not None
-    message = obj(obj(body)["message"])
-    headers = {
-        s(obj(h)["name"]): s(obj(h)["value"]) for h in arr(message["internetMessageHeaders"])
-    }
-    assert headers["In-Reply-To"] == "<g1@example.org>"
-    assert headers["References"] == "<root@example.org> <g1@example.org>"
+
+    assert sent[0].url.path.endswith("/sendMail")
+    assert sent[0].headers["Content-Type"] == "text/plain"
+    mime = message_from_bytes(base64.b64decode(sent[0].content), policy=policy.default)
+    assert mime["In-Reply-To"] == "<g1@example.org>"
+    assert mime["References"] == "<root@example.org> <g1@example.org>"
+    assert mime["Bcc"] == "hidden@example.org"
+    assert mime.get_content().strip() == "Looks right — thanks."
