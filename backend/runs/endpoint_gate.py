@@ -24,11 +24,12 @@ its first place up for the wait, so two runs can't wait on each other.
 from __future__ import annotations
 
 import itertools
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from contextvars import Context, ContextVar, copy_context
 
 from .endpoint_line import Endpoint, Line, Place, WaitListener
+from .governor import Governor
 from .lanes import Lane, lane_for
 
 __all__ = [
@@ -69,19 +70,20 @@ async def take_place_back() -> None:
         await place.line.take_back(place)
 
 
-def _no_limit(_endpoint: Endpoint) -> int | None:
-    return None
-
-
 class EndpointGate:
-    """``level`` answers how many requests an endpoint's server should serve now, None for no
-    limit. The slot count a server reports bounds it either way."""
+    """``governor`` decides how many requests a server should have now. The slot count the
+    server reports bounds it."""
 
-    def __init__(self, level: Callable[[Endpoint], int | None] = _no_limit) -> None:
-        self._level: Callable[[Endpoint], int | None] = level
+    def __init__(self, governor: Governor | None = None) -> None:
+        self._governor: Governor = governor or Governor()
+        self._governor.attach(self)
         self._lines: dict[str, Line] = {}
         self._leases: dict[str, Place] = {}
         self._seq: itertools.count[int] = itertools.count()
+
+    @property
+    def governor(self) -> Governor:
+        return self._governor
 
     def snapshot(self, key: str) -> tuple[int, int]:
         """Running and waiting counts for one line (:attr:`Endpoint.key`)."""
@@ -102,12 +104,6 @@ class EndpointGate:
         """Have unattended work step aside for a waiting run, once its current request ends.
         False when the run isn't waiting or nothing can step aside."""
         return self.waits(run_id) and self._leases[run_id].line.make_room()
-
-    def note_prompt_read(self, run_id: str, seconds: float) -> None:
-        """Record how long a run's last prompt took to read, which is what losing its place
-        would cost."""
-        if place := self._leases.get(run_id):
-            place.read_s = seconds
 
     def promote(self, run_id: str) -> None:
         """Treat a run as the operator's own from here on."""
@@ -162,15 +158,15 @@ class EndpointGate:
             _ = self._leases.pop(run_id, None)
 
     @asynccontextmanager
-    async def request(self, endpoint: Endpoint) -> AsyncGenerator[None]:
-        """Hold one place on ``endpoint`` for one model request. The block may be exited
-        on another task than the one that entered it, as a streamed response is."""
+    async def request(self, endpoint: Endpoint) -> AsyncGenerator[Place]:
+        """Hold one place on ``endpoint`` for one model request, and yield it. The block may
+        be exited on another task than the one that entered it, as a streamed response is."""
         own = _PLACE.get()
         leased = own if own is not None and not own.closed else None
         if leased is not None and leased.line is self._line(endpoint):
             await leased.line.open(leased)
             try:
-                yield
+                yield leased
             finally:
                 leased.line.close(leased)
             return
@@ -185,9 +181,9 @@ class EndpointGate:
             leased.line.step_aside(leased)
         await place.line.take(place)
         try:
-            yield
+            yield place
         finally:
             place.line.drop(place)
 
     def _line(self, endpoint: Endpoint) -> Line:
-        return self._lines.setdefault(endpoint.key, Line(self._level))
+        return self._lines.setdefault(endpoint.key, Line(self._governor.level))

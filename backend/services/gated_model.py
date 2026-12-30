@@ -1,28 +1,79 @@
-"""A model whose requests take a slot of their endpoint's line (`runs/endpoint_gate.py`).
+"""A model whose requests wait for their endpoint (`runs/endpoint_gate.py`) and are reported
+to the governor (`runs/governor/`).
 
 Only a chain's primary is wrapped: a fallback endpoint is reached on failure, not load, and
 waiting on it from inside a run that holds another endpoint could close a cycle.
 
 **A request's timeouts start once it is admitted.** The library starts them when the request
 is made, which would count the wait in line; so this model reports none of its own, and the
-wrapped model's start when it is called through `pydantic_ai.direct`.
+wrapped model's start when it is called through `pydantic_ai.direct`. A timeout then also
+arrives here as one, instead of as a cancellation.
 """
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+import time
+from collections.abc import AsyncGenerator, Generator, Sequence
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from typing import override
 
 from pydantic_ai import RunContext
 from pydantic_ai.direct import model_request, model_request_stream
-from pydantic_ai.messages import ModelMessage, ModelResponse
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    TextPart,
+    ThinkingPart,
+    ToolCallPart,
+)
 from pydantic_ai.models import Model, ModelRequestParameters, StreamedResponse
 from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.settings import ModelSettings
 
+from core.text import CHARS_PER_TOKEN
 from runs import Endpoint, EndpointGate
+from runs.endpoint_line import Place
+from runs.governor import OpenRequest
+from services.model_overload import overload_reason
+
+
+def _tokens(text_chars: int) -> int:
+    return text_chars // CHARS_PER_TOKEN
+
+
+def _written(response: ModelResponse) -> int:
+    """Roughly how many tokens ``response`` holds so far."""
+    chars = 0
+    for part in response.parts:
+        if isinstance(part, TextPart | ThinkingPart):
+            chars += len(part.content)
+        elif isinstance(part, ToolCallPart):
+            chars += len(part.args) if isinstance(part.args, str) else len(str(part.args or ""))
+    return _tokens(chars)
+
+
+def _asked(messages: Sequence[ModelMessage]) -> int:
+    """Roughly how many tokens of text ``messages`` hold, images and files left out."""
+    chars = 0
+    for message in messages:
+        if isinstance(message, ModelResponse):
+            chars += _written(message) * CHARS_PER_TOKEN
+            continue
+        chars += len(message.instructions or "")
+        for part in message.parts:
+            content: object = getattr(part, "content", "")
+            chars += len(content) if isinstance(content, str) else 0
+    return _tokens(chars)
+
+
+def _prompt_tokens(messages: Sequence[ModelMessage], before: int) -> int:
+    """An estimate of the prompt: the last one's size plus what was added since, else all."""
+    if not before:
+        return _asked(messages)
+    last = next((m for m in reversed(messages) if isinstance(m, ModelRequest)), None)
+    return before + (_asked([last]) if last is not None else 0)
 
 
 @dataclass(init=False)
@@ -41,6 +92,39 @@ class EndpointGatedModel(WrapperModel):
     ) -> None:
         return None
 
+    @contextmanager
+    def _followed(self, place: Place, messages: Sequence[ModelMessage]) -> Generator[OpenRequest]:
+        """Report the request made in the block, and how it failed if it did. One that ends
+        without being reported as finished was stopped, which says nothing."""
+        before = place.context_tokens
+        request = self.gate.governor.sent(
+            self.endpoint, context_tokens=_prompt_tokens(messages, before), before_tokens=before
+        )
+        try:
+            yield request
+        except Exception as exc:
+            if reason := overload_reason(exc):
+                request.overloaded(reason)
+            raise
+        finally:
+            request.discarded()
+
+    @staticmethod
+    def _finished(
+        request: OpenRequest, place: Place, response: ModelResponse, first_s: float | None
+    ) -> None:
+        usage = response.usage
+        if first_s is not None:
+            place.read_s = first_s
+        if usage.input_tokens:
+            place.context_tokens = usage.input_tokens
+            request.finished(
+                context=usage.input_tokens,
+                cached=usage.cache_read_tokens,
+                written=usage.output_tokens,
+                first_s=first_s,
+            )
+
     @override
     async def request(
         self,
@@ -48,15 +132,18 @@ class EndpointGatedModel(WrapperModel):
         model_settings: ModelSettings | None,
         model_request_parameters: ModelRequestParameters,
     ) -> ModelResponse:
-        async with self.gate.request(self.endpoint):
-            # Not instrumented here: the agent's own span already covers this request.
-            return await model_request(
-                self.wrapped,
-                messages,
-                model_settings=model_settings,
-                model_request_parameters=model_request_parameters,
-                instrument=False,
-            )
+        async with self.gate.request(self.endpoint) as place:
+            with self._followed(place, messages) as request:
+                # Not instrumented here: the agent's own span already covers this request.
+                response = await model_request(
+                    self.wrapped,
+                    messages,
+                    model_settings=model_settings,
+                    model_request_parameters=model_request_parameters,
+                    instrument=False,
+                )
+                self._finished(request, place, response, None)
+                return response
 
     @override
     @asynccontextmanager
@@ -67,14 +154,19 @@ class EndpointGatedModel(WrapperModel):
         model_request_parameters: ModelRequestParameters,
         run_context: RunContext[object] | None = None,
     ) -> AsyncGenerator[StreamedResponse]:
-        async with (
-            self.gate.request(self.endpoint),
-            model_request_stream(
-                self.wrapped,
-                messages,
-                model_settings=model_settings,
-                model_request_parameters=model_request_parameters,
-                instrument=False,
-            ) as stream,
-        ):
-            yield stream
+        async with self.gate.request(self.endpoint) as place:
+            with self._followed(place, messages) as request:
+                started = time.perf_counter()
+                async with model_request_stream(
+                    self.wrapped,
+                    messages,
+                    model_settings=model_settings,
+                    model_request_parameters=model_request_parameters,
+                    instrument=False,
+                ) as stream:
+                    request.probe = lambda: _written(stream.get())
+                    yield stream
+                    response = stream.get()
+                    if response.state == "complete":
+                        first_s = stream.time_to_first_chunk(started)
+                        self._finished(request, place, response, first_s)

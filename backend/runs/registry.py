@@ -216,6 +216,10 @@ class RunRegistry:
     def endpoints(self) -> EndpointGate:
         return self._endpoints
 
+    @property
+    def lanes(self) -> LaneGate:
+        return self._lanes
+
     def make_room(self, run_id: str) -> bool:
         """Have unattended work step aside for a run waiting for its endpoint. False when the
         run isn't waiting or nothing can."""

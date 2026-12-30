@@ -58,6 +58,7 @@ from routes import (
     vm,
 )
 from routes.deps import OPERATOR_ID, AppState, app_state
+from runs.governor import Governor
 from services.onboarding import mark_pending as mark_onboarding_pending
 from services.tool_policy import AvailabilityCheck, CategoryAvailability
 from services.vm import GuestImage, Platform
@@ -194,6 +195,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state = AppState()
     state = app_state(app)
     state.settings = settings  # the lifespan reads this (tests inject it)
+    state.governor = Governor()
     state.feature_manifests = discover_manifests()
     enabled_manifests = [
         m for m in state.feature_manifests if m.enabled is None or m.enabled(settings)

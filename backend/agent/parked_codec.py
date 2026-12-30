@@ -161,8 +161,6 @@ def decode_park(payload: str, *, kind: str) -> tuple[ParkedTurn, Endpoint | None
         ledger_prompt_message_id=stored.ledger_prompt_message_id,
     )
     endpoint = (
-        Endpoint(stored.endpoint.id, stored.endpoint.name)
-        if stored.endpoint is not None
-        else None
+        Endpoint(stored.endpoint.id, stored.endpoint.name) if stored.endpoint is not None else None
     )
     return parked, endpoint

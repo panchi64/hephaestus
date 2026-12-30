@@ -86,6 +86,8 @@ class Place:
     idle_since: float = 0.0
     #: How long the last prompt took to read: what losing the place costs.
     read_s: float = 0.0
+    #: The size of the last prompt, 0 before the first.
+    context_tokens: int = 0
 
     granted: asyncio.Future[None] | None = None
     waiting_since: float = 0.0

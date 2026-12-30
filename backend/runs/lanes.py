@@ -169,6 +169,11 @@ class LaneGate:
     def limits(self) -> LaneLimits:
         return self._limits
 
+    @property
+    def in_use(self) -> int:
+        """How many slots are held, in every lane."""
+        return sum(self._used.values())
+
     @asynccontextmanager
     async def slot(self, kind: str, *, run_id: str = "") -> AsyncGenerator[None]:
         """Hold a slot for a run of this kind, for the duration of the block. ``run_id`` is

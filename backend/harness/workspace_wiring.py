@@ -32,7 +32,8 @@ from models.artifact import Artifact
 from models.conversation import Conversation
 from models.corpus import CorpusSource
 from routes.deps import OPERATOR_ID, app_state
-from runs import LaneLimits, PrefixLedger, RunRegistry
+from runs import EndpointGate, LaneLimits, PrefixLedger, RunRegistry
+from runs.governor import TICK_S
 from services.api_token_store import ApiTokenStore
 from services.approval_grants import ApprovalGrantStore
 from services.conversations import ConversationStore
@@ -128,9 +129,15 @@ async def wire_workspace(
             background=settings.run_background_concurrency,
             linked=settings.run_linked_concurrency,
         ),
+        # The governor outlives the session, so what it has learned survives a lock.
+        endpoints=EndpointGate(state.governor),
         inactivity_timeout_s=settings.run_inactivity_timeout_s,
         on_terminal=run_terminal,
     )
+    watch = PeriodicTask(
+        "governor", interval_s=TICK_S, work=state.governor.tick, log_level=logging.WARNING
+    )
+    await lifecycle.start("governor", start=watch.start, stop=watch.stop)
 
     state.db_engine = engine
     state.traces = TraceStore(engine, owner_id=OPERATOR_ID)

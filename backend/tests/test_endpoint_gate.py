@@ -244,7 +244,7 @@ async def test_a_task_that_outlives_the_lease_waits_like_anyone_else():
 async def test_a_request_slot_can_be_given_back_from_another_task():
     gate = EndpointGate()
     slot = gate.request(ONE)
-    await asyncio.create_task(slot.__aenter__())
+    _ = await asyncio.create_task(slot.__aenter__())
     queued = asyncio.create_task(gate.request(ONE).__aenter__())
     await _settle()
     assert not queued.done()

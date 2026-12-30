@@ -10,6 +10,7 @@ import pytest
 
 from runs import Endpoint, EndpointGate, WaitListener, outside_lease, take_place_back
 from runs import endpoint_line as line_module
+from runs.governor import Governor
 
 ONE = Endpoint(id="ep", name="local", slots=1)
 OTHER = Endpoint(id="other", name="other", slots=1)
@@ -31,6 +32,18 @@ class Heard(WaitListener):
     @override
     def resumed(self) -> None:
         self.told.append("resumed")
+
+
+class Told(Governor):
+    """A governor whose level the test sets."""
+
+    def __init__(self, level: int) -> None:
+        super().__init__()
+        self.told: int = level
+
+    @override
+    def level(self, endpoint: Endpoint) -> int | None:
+        return self.told
 
 
 class Turn:
@@ -64,8 +77,11 @@ class Turn:
                 self.log.append(f"{self.name} asks {endpoint.id}")
                 _ = await done.wait()
 
-        self._steps.put_nowait(step)
+        self.do(step)
         return done
+
+    def do(self, step: Callable[[], Awaitable[None]]) -> None:
+        self._steps.put_nowait(step)
 
     def finish(self) -> None:
         self._steps.put_nowait(None)
@@ -268,7 +284,13 @@ async def test_a_run_with_a_slow_prompt_keeps_its_idle_place_longer():
     gate, log = EndpointGate(), list[str]()
     chat = Turn(gate, "chat", "chat", log)
     await _settle()
-    gate.note_prompt_read("chat", 30.0)
+
+    async def read_slowly() -> None:
+        async with gate.request(ONE) as place:
+            place.read_s = 30.0
+
+    chat.do(read_slowly)
+    await _settle()
     child = Turn(gate, "linked", "child", log)
     await asyncio.sleep(0.05)
     assert gate.snapshot("ep") == (1, 1)
@@ -354,8 +376,8 @@ async def test_a_run_cancelled_as_its_place_comes_back_gives_it_up():
 
 
 async def test_a_lower_level_sheds_unattended_runs_and_a_higher_one_lets_them_back():
-    level = 3
-    gate, log = EndpointGate(lambda _endpoint: level), list[str]()
+    governor = Told(3)
+    gate, log = EndpointGate(governor), list[str]()
     open_ended = Endpoint(id="ep", name="local")
     done = asyncio.Event()
 
@@ -367,7 +389,7 @@ async def test_a_lower_level_sheds_unattended_runs_and_a_higher_one_lets_them_ba
 
     tasks = [asyncio.create_task(held(kind)) for kind in ("chat", "linked", "wake")]
     await _settle()
-    level = 1
+    governor.told = 1
     gate.settle("ep")
     assert gate.snapshot("ep") == (1, 0)
     done.set()
@@ -377,17 +399,17 @@ async def test_a_lower_level_sheds_unattended_runs_and_a_higher_one_lets_them_ba
 
 
 async def test_the_operators_turns_are_never_shed():
-    level = 2
-    gate = EndpointGate(lambda _endpoint: level)
+    governor = Told(2)
+    gate = EndpointGate(governor)
     open_ended = Endpoint(id="ep", name="local")
     async with gate.lease(open_ended, "chat"), gate.lease(open_ended, "chat"):
-        level = 1
+        governor.told = 1
         gate.settle("ep")
         assert gate.snapshot("ep") == (2, 0)
 
 
 async def test_a_personal_server_serves_one_model_at_a_time():
-    gate, log = EndpointGate(), list[str]()
+    gate, log = EndpointGate(Told(3)), list[str]()
     hold = asyncio.Event()
 
     async def held(model: str) -> None:
