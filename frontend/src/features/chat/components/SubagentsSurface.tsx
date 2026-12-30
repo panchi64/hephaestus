@@ -14,7 +14,12 @@ import {
 } from "../data";
 import { couldnt } from "../couldnt";
 import { stopThreadAgents } from "../data/subagents";
-import { arrange, byLaunch, wasStopped, type Placed } from "../subagentRoster";
+import {
+  arrange,
+  inLaunchOrder,
+  wasStopped,
+  type Placed,
+} from "../subagentRoster";
 import type { ChatViewport } from "../useChatViewport";
 import { SubagentCard } from "./SubagentCard";
 import { SubagentDetail } from "./SubagentDetail";
@@ -35,21 +40,20 @@ export function SubagentsSurface(props: {
   const parentName = (agent: Subagent): string =>
     directory?.parentName(agent) ?? vp().speaker();
 
-  const launched = createMemo(() => [...vp().subagents()].sort(byLaunch));
+  const launched = createMemo(() => inLaunchOrder(vp().subagents()));
   // Resolved against the live list: a held card would keep the figures it was opened with.
   const open = createMemo(() =>
     vp()
       .subagents()
       .find((agent) => agent.id === vp().selectedAgent()),
   );
-  const showing = createMemo(() =>
-    arrange(launched().filter((s) => !wasStopped(s))),
-  );
-  const stopped = createMemo(() => arrange(launched().filter(wasStopped)));
+  const showing = createMemo(() => arrange(launched(), (s) => !wasStopped(s)));
+  const stopped = createMemo(() => arrange(launched(), wasStopped));
   // The open one stays in its own menu if it is stopped while being read.
   const reachable = createMemo(() =>
     arrange(
-      launched().filter((s) => !wasStopped(s) || s.id === vp().selectedAgent()),
+      launched(),
+      (s) => !wasStopped(s) || s.id === vp().selectedAgent(),
     ).map((row) => row.subagent),
   );
   const live = () => vp().subagents().filter(isLive).length;

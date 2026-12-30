@@ -630,7 +630,7 @@ Single line, square, label left (`label`, or `name` for what a person or a model
 
 A list row that carries several machine figures per entry: one sub-agent per row, inside one ruled frame.
 
-**Rows stay in launch order**, a child under its parent, whatever state each is in. Stopped ones, whether cancelled or cut off by a limit, leave the list for a closed `Stopped (n)` disclosure under it.
+**Rows stay in launch order**, a child under its parent, whatever state each is in. Stopped ones, whether cancelled or cut off by a limit, leave the list for a closed `Stopped (n)` disclosure under it; their children keep their place, a level further out.
 
 - **Name and state:** the state square, `BRAX · auth-helper-finder`, then the state as a word, which moves below the name where the panel is narrow. A child of another sub-agent takes a dim `└` and 12px of indent per level, inside the row, so every row's rules still reach both sides of the frame.
 - **Task**: sans `body`, one line, with what the agent is on now under it in `micro` dim (`alert` for a failure).

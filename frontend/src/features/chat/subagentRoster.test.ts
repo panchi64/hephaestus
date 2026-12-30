@@ -6,11 +6,11 @@ import {
   activityLabel,
   arrange,
   asksOperator,
-  byLaunch,
   chatAsks,
   countLabel,
   fullness,
   gaugeTone,
+  inLaunchOrder,
   nowLine,
   rosterCounts,
   stateSpec,
@@ -160,6 +160,27 @@ describe("arrange", () => {
     ]);
   });
 
+  test("a stopped card leaves its descendants in place, a level further out", () => {
+    const cards = [
+      agent("a", { status: "cancelled" }),
+      agent("b"),
+      agent("a1", { status: "done", parentConversationId: "c-a" }),
+      agent("a2", { status: "stopped", parentConversationId: "c-a1" }),
+      agent("a3", { parentConversationId: "c-a2" }),
+    ];
+    const rows = (shown: Parameters<typeof arrange>[1]) =>
+      arrange(cards, shown).map((p) => [p.subagent.id, p.level]);
+    expect(rows((card) => !wasStopped(card))).toEqual([
+      ["a1", 0],
+      ["a3", 1],
+      ["b", 0],
+    ]);
+    expect(rows(wasStopped)).toEqual([
+      ["a", 0],
+      ["a2", 1],
+    ]);
+  });
+
   test("a parent cycle still gives every card one row", () => {
     const placed = arrange([
       agent("p", { parentConversationId: "c-q" }),
@@ -172,34 +193,13 @@ describe("arrange", () => {
   });
 });
 
-describe("byLaunch", () => {
-  const order = (...agents: Parameters<typeof rosterCounts>[0]) =>
-    agents.sort(byLaunch).map((s) => s.id);
-  const first = { startedAt: "2026-10-16T09:00:00Z" };
-  const second = { startedAt: "2026-10-16T10:00:00Z" };
-  const third = { startedAt: "2026-10-16T11:00:00Z" };
-
-  test("keeps launch order whatever state each one is in", () => {
-    expect(
-      order(
-        agent("c", { ...third, status: "blocked" }),
-        agent("b", { ...second, status: "queued" }),
-        agent("a", { ...first, status: "running" }),
-      ),
-    ).toEqual(["a", "b", "c"]);
-    expect(
-      order(
-        agent("c", { ...third, status: "running" }),
-        agent("b", { ...second, status: "failed" }),
-        agent("a", { ...first, status: "done" }),
-      ),
-    ).toEqual(["a", "b", "c"]);
-  });
-
-  test("two launched at the same instant keep one order between reads", () => {
-    expect(order(agent("a"), agent("b"))).toEqual(["a", "b"]);
-    expect(order(agent("b"), agent("a"))).toEqual(["a", "b"]);
-  });
+test("a finished sub-agent that is messaged again keeps its place in launch order", () => {
+  const listed = [
+    agent("c", { status: "blocked", startedAt: "2026-10-16T11:00:00Z" }),
+    agent("b", { status: "failed", startedAt: "2026-10-16T10:00:00Z" }),
+    agent("a", { status: "running", startedAt: "2026-10-16T12:00:00Z" }),
+  ];
+  expect(inLaunchOrder(listed).map((s) => s.id)).toEqual(["a", "b", "c"]);
 });
 
 describe("fullness", () => {

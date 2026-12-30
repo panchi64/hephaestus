@@ -59,10 +59,10 @@ export function stateSpec(
   return { word: stateWord(who, parent), ...LOOK[agentState(who)] };
 }
 
-/** First launched first. Never by status: a row that moved when its agent changed state
- *  would leave from under the cursor. */
-export const byLaunch = (a: Subagent, b: Subagent): number =>
-  a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id);
+/** First launched first, from the backend's newest first. Not by `startedAt`, which is the
+ *  current run's: a message to a finished agent restarts it. */
+export const inLaunchOrder = (listed: readonly Subagent[]): Subagent[] =>
+  [...listed].reverse();
 
 /** Whether it was cut off, by the operator, its parent or a limit, before it reported. */
 export const wasStopped = (who: Pick<Subagent, "status">): boolean =>
@@ -76,7 +76,7 @@ export function chatAsks(
 ): Subagent[] {
   return cards
     .filter((card) => asksOperator(card) && card.id !== shownId)
-    .sort(byLaunch);
+    .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
 }
 
 export interface Placed {
@@ -84,14 +84,25 @@ export interface Placed {
   level: number;
 }
 
-/** Depth-first, each card directly beneath its parent. A card whose parent is not in
- *  the list (the viewed thread, or one filtered into the other roster) is top level. */
-export function arrange(cards: Subagent[]): Placed[] {
+/** Depth-first, each card directly beneath its parent; one launched by the viewed thread
+ *  is top level. A card that isn't `shown` leaves its descendants where they were, each a
+ *  level further out. */
+export function arrange(
+  cards: Subagent[],
+  shown: (card: Subagent) => boolean = () => true,
+): Placed[] {
+  /** By depth, how many ancestors of the card being placed are shown. */
+  const above = [0];
   return buildTree(
     cards,
     (card) => card.conversationId,
     (card) => card.parentConversationId,
-  ).walk.map(({ item, depth }) => ({ subagent: item, level: depth }));
+  ).walk.flatMap(({ item, depth }) => {
+    const level = above[depth] ?? 0;
+    const kept = shown(item);
+    above[depth + 1] = kept ? level + 1 : level;
+    return kept ? [{ subagent: item, level }] : [];
+  });
 }
 
 /** How full its context window is, 0–100. Null when nothing has measured it yet:
