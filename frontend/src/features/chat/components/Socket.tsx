@@ -48,11 +48,11 @@ export function Socket(props: {
           stroke-dasharray={props.dashed ? "3 2" : undefined}
         />
       </svg>
-      {/* Pinned to whole pixels (6, 2) rather than centred: an 11px glyph centred
-          on (12, 8) lands on half pixels and blurs on a 1x display. */}
+      {/* An even size: an odd one centred on the outline's (12, 8) lands on half pixels
+          and blurs on a 1x display. */}
       <Icon
         name={props.icon}
-        size={11}
+        size={12}
         class={cx(
           "absolute top-0.5 left-1.5",
           props.iconClass ?? "text-mark",
