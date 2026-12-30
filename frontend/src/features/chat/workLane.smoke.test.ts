@@ -203,9 +203,7 @@ describe("a run played through", () => {
       expect(await js<boolean>(`!!${LANE}`)).toBe(placement === "lane");
       expect(await inChat(FIRST)).toBe(true);
       expect(
-        await js<boolean>(
-          `!!document.querySelector("main .heph-prose-pending")`,
-        ),
+        await js<boolean>(`!!document.querySelector("main .heph-prose-dim")`),
       ).toBe(true);
       await settle();
       const reading = await boxOf(FIRST);

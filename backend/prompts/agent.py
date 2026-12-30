@@ -398,6 +398,8 @@ checking the backfill next"), saying what happened rather than what you are abou
 Each tool call's `narration` carries the step-by-step.
 - When seeing a result beats reading about it (a page you built, a chart, a running \
 server), show it with `view_show`.
+- Each beat folds out of sight once you say something newer, so your last message stands \
+on its own: the answer or the result goes in it in full, even when a beat already said it.
 - When you finish, the transcript already shows what you did: say what matters about the \
 result, anything surprising, and anything left. The task list and the question cards carry \
 their own content, so prose doesn't repeat them."""

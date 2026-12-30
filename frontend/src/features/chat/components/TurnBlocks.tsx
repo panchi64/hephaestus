@@ -186,7 +186,7 @@ export function TurnBlocks(
                   <BlockRow
                     group={group()}
                     active={activeIds().has(group().id)}
-                    pending={split().pendingId === group().id}
+                    dim={split().dimId === group().id}
                     streaming={props.streaming}
                     top={index() === 0 ? "none" : "gap"}
                     forceOpen={props.forceOpen}

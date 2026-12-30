@@ -124,9 +124,24 @@ const trail = (
 
 describe("which passages leave the chat", () => {
   test("a remark goes to the log, between the steps it was made between", () => {
-    const blocks = [text("r"), tool("a"), text("s"), tool("b"), text("t")];
+    const blocks = [
+      text("r"),
+      tool("a"),
+      text("s"),
+      tool("b"),
+      text("t", LONG),
+    ];
     expect(chat(blocks)).toEqual(["t"]);
     expect(trail(blocks)).toEqual(["r", ["a"], "s", ["b"]]);
+  });
+
+  test("a finished turn that ends on a remark keeps the message before it, dimmed", () => {
+    const blocks = [text("r"), tool("a"), text("s"), tool("b"), text("t")];
+    expect(chat(blocks)).toEqual(["s", "t"]);
+    expect(split(blocks).dimId).toBe("s");
+    expect(trail(blocks)).toEqual(["r", ["a"], ["b"]]);
+    // While it runs, the message may still grow into the answer.
+    expect(chat(blocks, true)).toEqual(["t"]);
   });
 
   test("the latest one stays until a newer message has words in it", () => {
@@ -138,16 +153,16 @@ describe("which passages leave the chat", () => {
     expect(chat([text("r"), tool("a"), text("t", "S")], true)).toEqual(["t"]);
   });
 
-  test("it is pending only while the turn works on after it", () => {
-    expect(split([text("r")], true).pendingId).toBeNull();
-    expect(split([text("r"), tool("a")], true).pendingId).toBe("r");
-    expect(split([text("r"), tool("a"), text("t")], true).pendingId).toBeNull();
+  test("it is dimmed only while the turn works on after it", () => {
+    expect(split([text("r")], true).dimId).toBeNull();
+    expect(split([text("r"), tool("a")], true).dimId).toBe("r");
+    expect(split([text("r"), tool("a"), text("t")], true).dimId).toBeNull();
   });
 
-  test("a turn that stopped on a step keeps the last thing it said", () => {
-    const stopped = [text("r"), tool("a"), text("s"), tool("b")];
+  test("a turn that stopped on a step keeps the last thing it said, bright", () => {
+    const stopped = [text("r"), tool("a"), text("s", LONG), tool("b")];
     expect(chat(stopped)).toEqual(["s"]);
-    expect(split(stopped).pendingId).toBeNull();
+    expect(split(stopped).dimId).toBeNull();
   });
 
   test("an answer followed by one more call stays", () => {
@@ -159,10 +174,11 @@ describe("which passages leave the chat", () => {
 
   test("a short answer stays when only bookkeeping comes before the next message", () => {
     const saved = [text("answer"), think("h"), tool("m", "memory_remember")];
-    expect(chat([...saved, text("t")])).toEqual(["answer", "t"]);
-    expect(chat([...saved, tool("a"), text("t")])).toEqual(["t"]);
+    const end = text("t", LONG);
+    expect(chat([...saved, end])).toEqual(["answer", "t"]);
+    expect(chat([...saved, tool("a"), end])).toEqual(["t"]);
     // Work after the next message doesn't take it away again.
-    expect(chat([...saved, text("s"), tool("a"), text("t")])).toEqual([
+    expect(chat([...saved, text("s"), tool("a"), end])).toEqual([
       "answer",
       "t",
     ]);
@@ -233,7 +249,7 @@ describe("what stays in the chat as well as counting as a step", () => {
       opensOntoSomething(split(blocks).trail);
     expect(opens([shot("a"), text("t")])).toBe(false);
     expect(opens([shot("a"), tool("b"), text("t")])).toBe(true);
-    expect(opens([text("r"), shot("a"), text("t")])).toBe(true);
+    expect(opens([text("r"), shot("a"), text("t", LONG)])).toBe(true);
   });
 
   test("a running call is the log's alone", () => {

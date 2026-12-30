@@ -757,6 +757,7 @@ The column's strip (§10.3). The thread's name as a `title`, and nothing else on
 
 - **The latest message stays until a newer one replaces it**, so the chat is never empty. While the turn works on after it, it is `text-dim`; as the last message it returns to the reading colour. Only its colour changes.
 - **A long or structured message never leaves the chat**, nor does a short one followed only by bookkeeping (a memory saved, the task list updated) before the next message. A model may write its answer and then make one more call.
+- **A finished turn that ends on a short message keeps the one before it too**, in `text-dim`: the answer may have come before the last check. The agent is told that its beats fold and that its last message has to hold the answer (`voice.md` §7), so this is the net under that rule.
 - **Marks that open onto nothing aren't a control.** When the chat shows every step already, the ribbon and strip are drawn without one.
 
 **The work goes in the margin left of the text, by the room there is** (`workPlacement.ts`), measured from the pane and not the window:

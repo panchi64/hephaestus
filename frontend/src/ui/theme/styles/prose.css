@@ -17,8 +17,8 @@
   /* Nothing forces the operator to track a line across a 2560px display. */
   max-width: 72ch;
 }
-/* A message the turn is still working on after: it may not be the answer. */
-.heph-prose-pending {
+/* A message that isn't its turn's last word. */
+.heph-prose-dim {
   --text-reading: var(--text-dim);
   --text-bright: var(--text-dim);
 }

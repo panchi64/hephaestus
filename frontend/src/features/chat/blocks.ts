@@ -277,14 +277,18 @@ export const opensOntoSomething = (trail: TrailEntry[]): boolean =>
 export interface TurnSplit {
   /** What the chat draws, in block order. */
   main: BlockGroup[];
-  /** The latest message, while the turn works on after it and may still say more. */
-  pendingId: string | null;
+  /** A message in the chat that isn't the turn's last word: the latest one while the turn
+   *  works on after it, or the one kept above a short ending. */
+  dimId: string | null;
   trail: TrailEntry[];
 }
 
 /** Divides a turn between the chat and the log beside it. A remark leaves the chat when a
  *  newer message replaces it, never when a step follows it, so the chat is never emptied.
- *  Only what is between the two messages decides, so nothing later in the turn moves one. */
+ *  Only what is between the two messages decides, so nothing later in the turn moves one.
+ *
+ *  A finished turn whose last message is itself a remark keeps the one before it as well: the
+ *  answer may have come before the last check ("All tests pass."). */
 export function splitTurn(
   groups: BlockGroup[],
   opts: { streaming?: boolean } = {},
@@ -298,6 +302,14 @@ export function splitTurn(
     group.kind === "text" && !isBlankText(group);
   const latest = shown.findLastIndex(isMessage);
   const lastWork = shown.findLastIndex(({ kind }) => WORK.has(kind));
+  const readsAsRemark = (group: BlockGroup): boolean =>
+    isWorkingMessage((group.blocks[0] as TextBlock).text);
+  const endsShort =
+    !opts.streaming && latest >= 0 && readsAsRemark(shown[latest]);
+  let dimId =
+    opts.streaming && latest >= 0 && lastWork > latest
+      ? shown[latest].id
+      : null;
 
   const main: BlockGroup[] = [];
   const trail: TrailEntry[] = [];
@@ -325,19 +337,12 @@ export function splitTurn(
     endRun();
     const next = shown.findIndex((later, j) => j > i && isMessage(later));
     const remark =
-      next > 0 &&
-      shown.slice(i, next).some(isProgress) &&
-      isWorkingMessage((group.blocks[0] as TextBlock).text);
-    if (remark) trail.push({ kind: "note", id: group.id, group });
+      next > 0 && shown.slice(i, next).some(isProgress) && readsAsRemark(group);
+    const kept = remark && endsShort && next === latest;
+    if (kept) dimId = group.id;
+    if (remark && !kept) trail.push({ kind: "note", id: group.id, group });
     else main.push(group);
   });
   endRun();
-  return {
-    main,
-    pendingId:
-      opts.streaming && latest >= 0 && lastWork > latest
-        ? shown[latest].id
-        : null,
-    trail,
-  };
+  return { main, dimId, trail };
 }

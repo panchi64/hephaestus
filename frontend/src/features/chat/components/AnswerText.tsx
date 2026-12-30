@@ -25,8 +25,8 @@ const FLUSH_SLACK_MS = 32;
 export function AnswerText(props: {
   text: string;
   active?: boolean;
-  /** Dims it. Colour alone, so nothing being read moves. */
-  pending?: boolean;
+  /** Colour alone, so nothing being read moves. */
+  dim?: boolean;
   streaming?: boolean;
 }): JSX.Element {
   const live = () => Boolean(props.active && props.streaming);
@@ -88,7 +88,7 @@ export function AnswerText(props: {
   );
 
   return (
-    <div class={props.pending ? "heph-prose-pending" : undefined}>
+    <div class={props.dim ? "heph-prose-dim" : undefined}>
       <div
         ref={host}
         class="inline"

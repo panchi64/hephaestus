@@ -88,8 +88,8 @@ export function BlockRow(
     group: BlockGroup;
     /** The turn's live, trailing block. */
     active?: boolean;
-    /** A message the turn is working on after, so not known yet to be the answer. */
-    pending?: boolean;
+    /** A message that isn't the turn's last word (`TurnSplit.dimId`). */
+    dim?: boolean;
     streaming?: boolean;
     forceOpen?: boolean;
     top?: TopSpacing;
@@ -111,7 +111,7 @@ export function BlockRow(
           <AnswerText
             text={(g().blocks[0] as TextBlock).text}
             active={props.active}
-            pending={props.pending}
+            dim={props.dim}
             streaming={props.streaming}
           />
         </div>
