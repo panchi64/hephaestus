@@ -1,6 +1,7 @@
 /** The requests behind the Private area, each settling the store from the backend's
  *  answer rather than guessing at it. */
 
+import { untrack } from "solid-js";
 import { isPrivateLocked, privateApi } from "./api";
 import { applyStatus, pinSet, privateUnlocked, requestPin } from "./store";
 
@@ -43,7 +44,7 @@ export async function withPrivateAccess<T>(run: () => Promise<T>): Promise<T> {
   } catch (err) {
     if (!isPrivateLocked(err)) throw err;
     await refreshPrivateStatus();
-    if (!privateUnlocked() && !(await requestPin("unlock"))) throw err;
+    if (!untrack(privateUnlocked) && !(await requestPin("unlock"))) throw err;
     return run();
   }
 }

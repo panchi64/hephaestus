@@ -6,7 +6,7 @@
  * `useRelockTimer.ts`.
  */
 
-import { createSignal } from "solid-js";
+import { createSignal, untrack } from "solid-js";
 import type { PrivateStatusDTO } from "./api";
 
 /** `unlock` opens the area, `set` chooses the first PIN, `change` replaces it. */
@@ -35,9 +35,10 @@ export function applyStatus(
   next: PrivateStatusDTO,
   { byOperator = false }: { byOperator?: boolean } = {},
 ): void {
-  setLockedByOperator(!next.unlocked && (byOperator || lockedByOperator()));
+  setLockedByOperator((was) => !next.unlocked && (byOperator || was));
   setStatus(next);
-  if (next.unlocked && pinRequest()?.mode === "unlock") settlePin(true);
+  const asked = untrack(pinRequest);
+  if (next.unlocked && asked?.mode === "unlock") settlePin(true, asked);
 }
 
 /** The relock time passed: the area is shut without asking the backend. */
@@ -51,13 +52,14 @@ export function markLocked(): void {
 /** Open the PIN prompt; resolves true once the area is open, false if dismissed. A
  *  second request replaces the first, which resolves false. */
 export function requestPin(mode: PinMode): Promise<boolean> {
-  pinRequest()?.resolve(false);
+  // A read that turns out to need the PIN asks from inside its own computation.
+  untrack(pinRequest)?.resolve(false);
   return new Promise((resolve) => setPinRequest({ mode, resolve }));
 }
 
 /** Answer the open prompt, or only `from` when that is the one still open. */
 export function settlePin(opened: boolean, from = pinRequest()): void {
-  if (from === null || from !== pinRequest()) return;
+  if (from === null || from !== untrack(pinRequest)) return;
   setPinRequest(null);
   from.resolve(opened);
 }

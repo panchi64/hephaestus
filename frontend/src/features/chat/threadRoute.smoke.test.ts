@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { useDevServer, waitFor } from "../../../test/devServer";
+import { MOD } from "../../../test/keys";
 import {
   EMPTY_WORKSPACE,
   json,
@@ -139,7 +140,7 @@ const press = (key: string, mods: string): Promise<unknown> =>
   js(
     `document.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(key)}, code: "", bubbles: true, ${mods} }))`,
   );
-const NEW_THREAD = "metaKey: true, ctrlKey: false, shiftKey: true";
+const NEW_THREAD = `${MOD}, shiftKey: true`;
 const visit = (path: string): Promise<unknown> =>
   view.navigate(`${ORIGIN}${path}`);
 const reload = async (): Promise<void> => {
@@ -426,8 +427,8 @@ test("a correction typed with Stop goes back to its thread when the operator lea
 }, 120_000);
 
 test("⌘⌥↑ and ⌘⌥↓ step through the threads from any page", async () => {
-  const down = () => press("ArrowDown", "metaKey: true, altKey: true");
-  const up = () => press("ArrowUp", "metaKey: true, altKey: true");
+  const down = () => press("ArrowDown", `${MOD}, altKey: true`);
+  const up = () => press("ArrowUp", `${MOD}, altKey: true`);
   await visit("/calendar");
   await shows("Alpha");
   await down();

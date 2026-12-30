@@ -165,8 +165,9 @@ test("a narrow dialog shows one column, and leaving a typed field asks once", as
   const field = `document.querySelector('[role="dialog"] input[aria-label="Inactivity timeout"]')`;
   const nav = `!!document.querySelector('[role="dialog"] nav')`;
   const close = `document.querySelector('[aria-label="Close settings"]')`;
-  await view.resize(420, 900);
+  // In this order: Chromium has no window to resize before its first page.
   await view.navigate(`${ORIGIN}/calendar?settings=chat`);
+  await view.resize(420, 900);
   await until("the section", `!!${field}`);
   expect(await js<boolean>(nav)).toBe(false);
 

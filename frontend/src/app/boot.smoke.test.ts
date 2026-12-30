@@ -150,6 +150,8 @@ test("every page opens, reports a failed read and fits the window", async () => 
   const pages = allPages();
   const refusedOn = new Map<string, Set<string>>();
   const elsewhere = new Set<string>();
+  // Chromium has no window to resize before its first page.
+  await view.navigate("about:blank");
   for (const page of pages) {
     refused.clear();
     await view.resize(WIDTHS[0], 900);

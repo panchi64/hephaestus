@@ -170,9 +170,11 @@ test("the keyboard confirms a plain question, but not a destructive one", async 
 }, 30_000);
 
 test("a dirty dialog asks before Escape, the backdrop or the X closes it", async () => {
+  // Some browsers count their own frame in the view's height, so the page may be shorter.
+  const foot = await js<number>("window.innerHeight - 20");
   const ways: (() => Promise<unknown>)[] = [
     () => view.press("Escape"),
-    () => view.click(20, 880),
+    () => view.click(20, foot),
     () => js(`document.querySelector('[aria-label="Close"]').click()`),
   ];
   for (const close of ways) {
@@ -449,11 +451,15 @@ test("a diff bar is as wide as its numbers, which take its place without moving 
         shows: [numbers, bar].filter((e) => getComputedStyle(e).visibility === 'visible').map((e) => e === bar ? 'bar' : 'numbers').join() };
     })`);
   const rest = await read();
+  // A machine with no pointer, such as a headless one on Linux, gets the numbers at rest.
+  const atRest = (await js<boolean>("matchMedia('(hover: none)').matches"))
+    ? "numbers"
+    : "bar";
   // The one with nothing to show is not drawn.
   expect(rest).toHaveLength(3);
   for (const each of rest) {
     expect(each.bar).toBe(each.numbers);
-    expect(each.shows).toBe("bar");
+    expect(each.shows).toBe(atRest);
   }
   const sides = await js<number[]>(
     `[...document.querySelectorAll('#diffs [data-diff-bar]')[1].children[1].children].map((e) => e.getBoundingClientRect().width)`,
