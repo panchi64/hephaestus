@@ -35,6 +35,11 @@ HOME = Path("/home/ada")
         "/home/ada/snap/firefox",
         "/home/ada/.config/plasma-workspace/env",
         "/home/ada/.config/environment.d",
+        "/home/ada/.config/fish",
+        "/home/ada/.config/hypr",
+        "/home/ada/.config/containers",
+        "/home/ada/.local/share/gnome-shell",
+        "/home/ada/.local/bin",
         "/home/ada/Library/Application Support/Firefox",
     ],
 )

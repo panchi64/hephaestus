@@ -38,40 +38,13 @@ _SYSTEM = tuple(
 #: The operator's own folders inside the system's: removable drives, and temporary files.
 _WITHIN_SYSTEM = tuple(Path(p) for p in ("/run/media", "/var/tmp", "/private/var/folders"))
 
-#: The hidden folders of the home that may be added, or whose folders may. Any other is
-#: refused: applications keep keys and sign-ins there under names no list can keep up with.
-_OPEN_HIDDEN = frozenset({".config", ".dotfiles", ".emacs.d", ".local", ".vim"})
-#: Folders elsewhere in the home holding keys, sign-ins, or what the desktop runs at login.
+#: The hidden folders of the home that may be added, and those of its `.config`. Any other is
+#: refused: applications keep keys, sign-ins and what the desktop runs there, under names no
+#: list can keep up with.
+_OPEN_HIDDEN = frozenset({".dotfiles", ".emacs.d", ".vim"})
+_OPEN_CONFIG = frozenset({"doom", "emacs", "helix", "nvim", "vim"})
+#: Folders elsewhere in the home that hold the same.
 _GUARDED = (
-    ".config/1Password",
-    ".config/Bitwarden",
-    ".config/BraveSoftware",
-    ".config/Signal",
-    ".config/Slack",
-    ".config/autostart",
-    ".config/autostart-scripts",
-    ".config/chromium",
-    ".config/discord",
-    ".config/environment.d",
-    ".config/gcloud",
-    ".config/gh",
-    ".config/git",
-    ".config/google-chrome",
-    ".config/google-chrome-beta",
-    ".config/kwalletrc",
-    ".config/microsoft-edge",
-    ".config/op",
-    ".config/opera",
-    ".config/plasma-workspace",
-    ".config/rclone",
-    ".config/sops",
-    ".config/systemd",
-    ".config/vivaldi",
-    ".local/bin",
-    ".local/share/applications",
-    ".local/share/keyrings",
-    ".local/share/kwalletd",
-    ".local/share/systemd",
     "Library/Application Support",
     "Library/Containers",
     "Library/Cookies",
@@ -97,7 +70,9 @@ def _closed_hidden(folder: Path, home: Path) -> bool:
     """Whether ``folder`` is in a hidden folder of ``home`` that isn't open to threads."""
     if not nests(folder, home):
         return False
-    top = folder.parts[len(home.parts)].casefold()
+    top, *below = (part.casefold() for part in folder.parts[len(home.parts) :])
+    if top == ".config":
+        return not below or below[0] not in _OPEN_CONFIG
     return top.startswith(".") and top not in _OPEN_HIDDEN
 
 
@@ -126,7 +101,10 @@ def ensure_addable(folder: Path, *, home: Path | None = None) -> None:
         or _inside(folder, guarded)
         or any(nests(g, folder) for g in guarded)
     ):
-        raise InvalidInputError(f"{folder} holds keys or sign-ins, so it can't be added.")
+        raise InvalidInputError(
+            f"{folder} is where programs keep keys, sign-ins and startup settings, so it "
+            + "can't be added."
+        )
 
 
 def covered(folder: Path, writable: bool, held: Sequence[tuple[Path, bool]]) -> bool:

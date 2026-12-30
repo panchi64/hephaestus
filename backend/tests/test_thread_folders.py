@@ -16,6 +16,7 @@ from models.project import Project
 from models.thread_change import ThreadChange
 from services.home.checkpoints import Checkpoints, turn_store
 from services.home.command_changes import snapshot
+from services.home.git_watch import is_bare_repo
 from services.home.leases import WriteLeases
 from services.home.paths import Place
 from services.home.thread_folders import ThreadFolders
@@ -200,6 +201,23 @@ async def test_a_lease_that_would_not_fit_is_refused_before_asking(tmp_path: Pat
     args: dict[str, object] = {"path": "~/projects/api/new.txt", "content": "x"}
     with pytest.raises(ToolFailed, match="no room"):
         _ = await call_files(caps, "write_file", args, approved=False)
+
+
+@pytest.mark.parametrize("last", ["HEAD", "objects/x", "refs/x"])
+async def test_the_file_tools_cannot_put_a_bare_repository_together(
+    tmp_path: Path, last: str
+) -> None:
+    caps, folders, photos = await _world(tmp_path)
+    _ = await folders.attach(OWNER, THREAD, str(photos))
+    parts = ["config", *(p for p in ("HEAD", "objects/x", "refs/x") if p != last)]
+    for name in parts:
+        args: dict[str, object] = {"path": f"{PHOTOS.path}/x/{name}", "content": "x"}
+        _ = await call_files(caps, "write_file", args)
+    with pytest.raises((ToolFailed, ModelRetry)):
+        _ = await call_files(
+            caps, "write_file", {"path": f"{PHOTOS.path}/x/{last}", "content": "x"}
+        )
+    assert (photos / "x" / "config").is_file() and not is_bare_repo(photos / "x")
 
 
 async def test_the_file_tools_leave_a_bare_repository_alone(tmp_path: Path) -> None:

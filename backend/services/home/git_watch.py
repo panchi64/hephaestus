@@ -56,8 +56,9 @@ logger = logging.getLogger(__name__)
 _DEBOUNCE_MS = 300
 #: How much of a `.git` file is read to tell a submodule link from anything else.
 _GITLINK_MAX_BYTES = 4096
-#: The entries git's discovery looks for in a bare repository, lowercased.
-_BARE_ENTRIES = frozenset({"head", "objects", "refs", "commondir"})
+#: The entries git's discovery looks for in a bare repository, by their lowercase.
+_BARE_NAMES = {"head": "HEAD", "objects": "objects", "refs": "refs", "commondir": "commondir"}
+_BARE_ENTRIES = frozenset(_BARE_NAMES)
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +109,20 @@ def is_bare_repo(path: Path) -> bool:
             return True
         common = path / target
     return (common / "objects").exists() and (common / "refs").exists()
+
+
+def completes_bare_repo(root: Path, rel: str) -> bool:
+    """Whether making ``rel`` under ``root`` would leave a bare repository on its path, read
+    as loosely as :func:`is_bare_repo` does."""
+    folder = root
+    for part in rel.split("/"):
+        if part.lower() in _BARE_ENTRIES:
+            there = {name for name in _BARE_ENTRIES if os.path.lexists(folder / _BARE_NAMES[name])}
+            there.add(part.lower())
+            if "head" in there and ("commondir" in there or {"objects", "refs"} <= there):
+                return True
+        folder = folder / part
+    return False
 
 
 def nested_git(root: Path, changed: Path) -> Path | None:
@@ -269,6 +284,9 @@ class _Added:
     since: int
     #: The operator's own repositories there, by inode.
     theirs: set[tuple[int, int]] = field(default_factory=set[tuple[int, int]])
+    #: Those there at boot that an earlier machine may have put there, which the write log,
+    #: starting at boot, can't clear.
+    suspect: set[tuple[int, int]] = field(default_factory=set[tuple[int, int]])
 
 
 def _added_slot(key: str) -> str:
@@ -379,6 +397,11 @@ class NestedRepoGuard:
                 identity = _identity(found)
                 if identity is None or self.is_kept(key, found):
                     continue
+                own = found.parent == root and is_git_dir_name(found.name)
+                if own and OWN_GITS.recorded(root) is not None and not OWN_GITS.intact(root):
+                    # It changed under a machine whose end was never settled.
+                    added.suspect.add(identity)
+                    continue
                 added.theirs.add(identity)
                 # A link can't be locked, but one put in its place has another inode, and
                 # the repository it leads to is locked where it is.
@@ -427,8 +450,7 @@ class NestedRepoGuard:
         for bind in _added_binds(spec):
             root = Path(bind.source)
             for found in await asyncio.to_thread(repositories_in, root, root=root):
-                if found.parent != root or not is_git_dir_name(found.name):
-                    _ = await self._quarantine(key, root, found)
+                _ = await self._quarantine(key, root, found)
 
     def watch(
         self,
@@ -687,7 +709,7 @@ class NestedRepoGuard:
         if added is not None and identity is not None and root in added.targets:
             if identity in added.theirs:
                 return None
-            if await self._made_by_operator(key, root, nested):
+            if identity not in added.suspect and await self._made_by_operator(key, root, nested):
                 added.theirs.add(identity)
                 return None
         stamp = f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"

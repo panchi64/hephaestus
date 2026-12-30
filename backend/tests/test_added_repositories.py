@@ -19,6 +19,7 @@ from services.home.git_watch import NestedRepoGuard
 from services.home.paths import Place
 from services.home.table import RunHome
 from services.home.workspace import machine_spec
+from services.projects.own_git import OWN_GITS
 from services.vm import ConversationMachines, GuestWrites, Platform
 from services.vm.guest_writes import Guest
 from services.vm.mounts import lock_commands
@@ -306,6 +307,29 @@ async def test_what_a_machine_plants_as_it_is_deleted_is_moved_out(
     finally:
         await machines.release_all()
         await guard.stop()
+
+
+async def test_a_git_folder_planted_at_the_root_is_never_taken_for_the_operators(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "code"
+    root.mkdir()
+    guard = NestedRepoGuard(tmp_path / "quarantine")
+    assert await guard.prepare("c1", _spec(root)) == []
+    planted = _repo(root / "x").rename(root / ".git")
+    await guard.settle("c1", _spec(root))
+    assert not planted.exists()
+
+    # The same after a crash, where only the record of the root is left to tell.
+    _ = OWN_GITS.record(root)
+    try:
+        planted = _repo(root / "y").rename(root / ".git")
+        assert await guard.prepare("c1", _spec(root)) == []
+        guard.watch("c1", [], added=[root])
+        await _until(lambda: not planted.exists())
+    finally:
+        await guard.stop()
+        OWN_GITS.forget(root)
 
 
 async def test_a_machine_that_outlived_its_delete_is_checked_before_the_next_boot(
