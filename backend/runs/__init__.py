@@ -15,7 +15,14 @@ See docs/architecture/README.md.
 from __future__ import annotations
 
 from . import events
-from .endpoint_gate import Endpoint, EndpointGate, outside_lease
+from .endpoint_gate import (
+    Endpoint,
+    EndpointGate,
+    WaitListener,
+    lacks_place,
+    outside_lease,
+    take_place_back,
+)
 from .events import (
     DEFAULT_CONTEXT_THRESHOLDS,
     INJECTED_TEXT_LIMIT,
@@ -57,6 +64,7 @@ from .events import (
     QuestionAsked,
     QuestionOption,
     QuestionSpec,
+    RunDequeued,
     RunEnded,
     RunError,
     RunMetrics,
@@ -90,6 +98,7 @@ from .parked import NO_PARKED_JOURNAL, ParkedJournal
 from .prefix import FIRST_REQUEST, PrefixDigest, PrefixLedger, PrefixVerdict
 from .registry import ConversationBusyError, RunRegistry, RunTimeout, ShuttingDownError
 from .run import Orchestrator, PreparingCall, Run, RunStatus
+from .served_timeout import served_timeout
 from .stream import RunStream
 from .timings import ResponseTiming, TimingTotals, TurnTimer, total_timings
 from .transport import parse_last_event_id, sse_response
@@ -104,7 +113,11 @@ __all__ = [
     "LaneLimits",
     "Endpoint",
     "EndpointGate",
+    "WaitListener",
+    "lacks_place",
     "outside_lease",
+    "take_place_back",
+    "served_timeout",
     "RUN_KINDS",
     "RunKind",
     "is_chat_turn",
@@ -140,6 +153,7 @@ __all__ = [
     "parse_last_event_id",
     # event bodies (re-exported for producers)
     "RunStarted",
+    "RunDequeued",
     "RunQueued",
     "RunMetrics",
     "DEFAULT_CONTEXT_THRESHOLDS",

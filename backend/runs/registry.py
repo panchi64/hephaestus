@@ -1,7 +1,7 @@
 """The RunRegistry: launch, track, bound, and cancel Runs.
 
-Runs are in-process asyncio tasks gated by a per-lane concurrency semaphore (bursts wait
-in ``queued``); the lane follows from the run's ``kind`` (``runs/lanes.py``). The registry
+Runs are in-process asyncio tasks gated by per-lane concurrency slots (bursts wait in
+``queued``); the lane follows from the run's ``kind`` (``runs/lanes.py``). The registry
 owns queued→running, the terminal-state mapping, the inactivity bound, and cancellation, so
 every orchestrator inherits them. No run has an elapsed-time bound.
 """
@@ -13,9 +13,10 @@ import inspect
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from contextlib import suppress
+from dataclasses import dataclass
 from enum import Enum
 from functools import partial
-from typing import Literal
+from typing import Literal, override
 from uuid import uuid4
 
 from core.callbacks import Callbacks
@@ -24,8 +25,17 @@ from core.exceptions import DegradedCapabilityError
 from core.tasks import STOP_TIMEOUT_S
 from core.untrusted import wrap_untrusted
 
-from .endpoint_gate import Endpoint, EndpointGate
-from .events import EventBody, LimitNotice, RunEnded, RunError, RunQueued, RunStarted, now_utc
+from .endpoint_gate import Endpoint, EndpointGate, WaitListener
+from .events import (
+    EventBody,
+    LimitNotice,
+    RunDequeued,
+    RunEnded,
+    RunError,
+    RunQueued,
+    RunStarted,
+    now_utc,
+)
 from .inbox import NO_JOURNAL, ConversationInbox, InboxDispatch, InboxJournal
 from .lanes import LaneGate, LaneLimits, is_chat_turn
 from .parked import NO_PARKED_JOURNAL, ParkedJournal
@@ -124,9 +134,22 @@ def _timeout_message(kind: str, bound_s: float | None) -> str:
     return f"{kind} timeout exceeded"
 
 
-def _queued(run: Run, position: int) -> None:
-    if run.endpoint is not None and not run.stream.closed:
-        _ = run.emit(RunQueued(position=position, endpoint=run.endpoint.name))
+@dataclass(frozen=True)
+class _TellsItsStream(WaitListener):
+    """Puts a run's wait for its endpoint on its own stream."""
+
+    run: Run
+
+    @override
+    def queued(self, position: int, can_pause: bool) -> None:
+        if self.run.endpoint is not None and not self.run.stream.closed:
+            name = self.run.endpoint.name
+            _ = self.run.emit(RunQueued(position=position, endpoint=name, can_pause=can_pause))
+
+    @override
+    def resumed(self) -> None:
+        if not self.run.stream.closed:
+            _ = self.run.emit(RunDequeued())
 
 
 def _thread_key(run: Run) -> tuple[str, str] | None:
@@ -151,8 +174,10 @@ class RunRegistry:
         self._runs: dict[str, Run] = {}
         # (owner_id, conversation_id) -> its held runs, in `_runs` order.
         self._threads: dict[tuple[str, str], dict[str, Run]] = {}
-        self._lanes: LaneGate = LaneGate(lanes)
         self._endpoints: EndpointGate = endpoints or EndpointGate()
+        governor = self._endpoints.governor
+        self._lanes: LaneGate = LaneGate(lanes, strained=lambda: governor.strain is not None)
+        governor.on_strain_change(self._lanes.serve)
         self._inactivity: float | None = inactivity_timeout_s
         self._max_retained: int = max_retained
         # (owner_id, conversation_id) pairs held via `claim`: in-flight requests that may
@@ -192,6 +217,22 @@ class RunRegistry:
     @property
     def endpoints(self) -> EndpointGate:
         return self._endpoints
+
+    @property
+    def lanes(self) -> LaneGate:
+        return self._lanes
+
+    def make_room(self, run_id: str) -> bool:
+        """Have unattended work step aside for a run waiting for its endpoint. False when the
+        run isn't waiting or nothing can."""
+        return self._endpoints.make_room(run_id)
+
+    def promote(self, run: Run) -> None:
+        """Let a run that is still waiting wait as the operator's own, because they have
+        written into it. A run already going is left as it is."""
+        if self._lanes.promote(run.id) or self._endpoints.waits(run.id):
+            run.promoted = True
+            self._endpoints.promote(run.id)
 
     def on_status(self, listener: Callable[[Run], None]) -> None:
         """Call ``listener`` with each run as it is taken on and as it moves to another
@@ -609,9 +650,13 @@ class RunRegistry:
             # Waits ``queued`` in the run's own lane, so a saturated lane never holds up
             # another, then for its model endpoint (`runs/endpoint_gate.py`).
             async with (
-                self._lanes.slot(run.kind),
+                self._lanes.slot(run.kind, run_id=run.id),
                 self._endpoints.lease(
-                    run.endpoint, run.kind, on_position=lambda position: _queued(run, position)
+                    run.endpoint,
+                    run.kind,
+                    run_id=run.id,
+                    attended=run.promoted,
+                    listener=_TellsItsStream(run),
                 ),
             ):
                 run.move_to(RunStatus.running)

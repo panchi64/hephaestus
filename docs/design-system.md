@@ -719,6 +719,8 @@ Below the answer, the **Sources row** lists the pages the turn's tools actually 
 - its last run's ending in that state's tone when it is not Done (the `runState.ts` table the rail reads);
 - `Ready`. The thread's name isn't repeated: the strip above the transcript says it.
 
+When the message waits behind a sub-agent or a routine, a row above the composer names the server and offers `Pause it` and `Keep waiting` (`QueueChoiceDock`). It is a hairline-ruled row and not the action tier, because the message goes through without an answer. `Keep waiting` hides it for that wait; after `Pause it` it says the work is stopping after its current step.
+
 The right holds `N queued` while messages wait in the run (it toggles the inbox dock above the composer), else the run clock while it streams, else a worktree thread's branch. With nothing from the caller it says `Draft saved` while the field holds a draft persisted under `storageKey`, only on a composer that already has a plate, so the first keystroke never grows a line. Queued messages also sit dimmed at the foot of the thread, where they will land: the operator's own as `Queued` bubbles, the rest as `Waiting · …` lines. After the operator's Stop the dock reads `Waiting for you` with Resume.
 
 While the thread waits on the operator and the room isn't holding the ask, the plate is *replaced* by the action tier's strip (`Waiting on you · Jump ↑`, §10.18).

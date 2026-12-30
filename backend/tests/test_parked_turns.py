@@ -445,7 +445,7 @@ def test_a_park_round_trips_through_its_json():
         kind="chat",
         owner_id="operator",
         stream=RunStream(),
-        endpoint=Endpoint("e1", "local", 2),
+        endpoint=Endpoint("e1", "local"),
     )
 
     back, endpoint = decode_park(encode_park(parked, run), kind="chat")
@@ -470,7 +470,7 @@ def test_a_park_round_trips_through_its_json():
     assert isinstance(back.settled["c2"], GrantApproved)
     assert back.settled["c3"] == ToolDenied(message="no")
     assert back.settled["c4"] == ToolApproved(override_args={"k": "v"})
-    assert endpoint == Endpoint("e1", "local", 2)
+    assert endpoint == Endpoint("e1", "local")
 
     # A park written when Auto still cleared VM work by its own rule decodes that allow as
     # a plain one: the call no longer asks.

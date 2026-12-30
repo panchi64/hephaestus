@@ -117,6 +117,8 @@ def _enqueue(
     if operators:
         inbox.resume()
     run = registry.active_run_for(conversation_id, OPERATOR_ID)
+    if operators and run is not None:
+        registry.promote(run)
     return ChatQueued(
         run_id=run.id if run is not None else None,
         conversation_id=conversation_id,

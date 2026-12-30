@@ -36,7 +36,6 @@ const ENDPOINT = {
   vision: false,
   thinking: false,
   effort: null,
-  max_concurrent_runs: null,
   enabled: true,
   last_status: "ok",
   last_error_category: "ok",

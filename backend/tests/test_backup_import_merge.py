@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gzip
+import json
 import tempfile
 from io import BytesIO
 from pathlib import Path
@@ -25,6 +27,7 @@ from services.backup import (
     discover_entities,
     sections,
 )
+from services.backup.envelope import open_file, seal
 from services.backup.manifest import section_order
 from services.memory import MemoryStore
 from services.memory_files import MemoryFolder
@@ -33,6 +36,8 @@ from services.registry import ModelRegistry
 from services.settings_store import SettingsStore
 from services.skills import SkillStore
 
+from ._json import obj, parse_json
+from .test_backup_threads import table
 from .test_memory import DegradedEmbedder
 
 OWNER = "operator"
@@ -254,6 +259,25 @@ async def test_a_role_chain_repoints_at_a_skipped_endpoint(tmp_path: Path):
     assert role.endpoint_ids == [local.id], "the chain must name an endpoint that exists here"
     # And it resolves — the reason the id matters at all.
     assert (await target_registry.get_endpoint(OWNER, role.endpoint_ids[0])).name == "workstation"
+
+
+async def test_an_endpoint_saved_with_a_run_limit_restores_without_it(tmp_path: Path):
+    """Backups from before capacity was learned carry the operator's old limit."""
+    source_engine, source_vault, source = await _host(tmp_path, "source")
+    _ = await ModelRegistry(source_engine, source_vault).create_endpoint(
+        OWNER, name="workstation", base_url="http://source.invalid/v1", model="m"
+    )
+    file = await saved(source, OWNER, include=["settings"])
+    payload = obj(parse_json(gzip.decompress(open_file(BACKUP_SECRET, file).payload)))
+    table(payload, "settings", "ModelEndpoint")[0]["max_concurrent_runs"] = 3
+    older = b"".join(seal(BACKUP_SECRET, gzip.compress(json.dumps(payload).encode())).chunks())
+
+    target_engine, target_vault, target = await _host(tmp_path, "target")
+    report = await target.import_backup(OWNER, BACKUP_SECRET, BytesIO(older))
+
+    assert report.unread == {"settings": ["ModelEndpoint.max_concurrent_runs"]}
+    [restored] = await ModelRegistry(target_engine, target_vault).list_endpoints(OWNER)
+    assert (restored.name, restored.model) == ("workstation", "m")
 
 
 async def test_agents_and_preferences_follow_the_endpoint_and_project_already_here(tmp_path: Path):

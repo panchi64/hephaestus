@@ -133,6 +133,8 @@ export interface RunClock {
 export interface RunQueue {
   endpoint: string;
   position: number;
+  /** Unattended work holds a place that could be freed for this run. */
+  canPause: boolean;
 }
 
 /** What a family handler is handed for one event, after the dispatcher's guards have let

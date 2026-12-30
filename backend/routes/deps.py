@@ -26,6 +26,7 @@ from core.vault import Vault
 from core.workspace import Workspace
 from observability import SpanSink
 from runs import ConversationBusyError, InboxDispatch, RunRegistry
+from runs.governor import Governor
 from services.agent_models import AgentModels
 from services.agents import AgentCatalog, AgentStore
 from services.agents.drafts import AgentDrafts
@@ -104,6 +105,7 @@ class AppState(State):
             }
         )
         self.runs: RunRegistry
+        self.governor: Governor
         self.inbox_dispatcher: InboxDispatch | None
         self.services: ServiceContainer
         self.capabilities: ServiceContainer

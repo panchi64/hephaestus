@@ -14,7 +14,6 @@ rather than letting it run unguarded.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import replace
 from pathlib import Path
 from typing import override
 
@@ -70,6 +69,8 @@ async def test_falls_back_to_lm_studios_own_listing():
             return httpx2.Response(200, json={"data": [{"id": "qwen"}]})
         if request.url.path.endswith("/props"):
             return httpx2.Response(404)  # not llama.cpp
+        if request.url.path == "/api/v1/models":
+            return httpx2.Response(404)  # an LM Studio from before that listing
         assert request.url.path == "/api/v0/models"
         return httpx2.Response(200, json={"data": [{"id": "qwen", "max_context_length": 262144}]})
 
@@ -574,10 +575,61 @@ async def test_a_llama_cpp_servers_slot_count_becomes_its_endpoints_run_capacity
     spec = EndpointSpec(
         base_url="http://s/v1", model="m", endpoint_id="ep", name="local", parallel_slots=1
     )
-    assert spec.gate_endpoint() == Endpoint(id="ep", name="local", capacity=1)
-    assert replace(spec, max_concurrent_runs=3).gate_endpoint() == Endpoint(
-        id="ep", name="local", capacity=3
+    assert spec.gate_endpoint() == Endpoint(
+        id="ep", name="local", slots=1, model="m", server="http://s:80", personal=True
     )
+
+
+async def test_lm_studio_reports_the_slots_of_the_instance_it_has_loaded():
+    listing: dict[str, object] = {
+        "models": [
+            {"key": "other", "loaded_instances": [{"id": "other", "config": {"parallel": 9}}]},
+            {"key": "qwen", "loaded_instances": [{"id": "mine", "config": {"parallel": 4}}]},
+            {"key": "idle", "loaded_instances": []},
+            {"key": "embed", "loaded_instances": [{"id": "embed", "config": {}}]},
+        ]
+    }
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/api/v1/models":
+            return httpx2.Response(200, json=listing)
+        return httpx2.Response(404)
+
+    async with _client(handler) as client:
+        wanted = {"qwen": 4, "mine": 4, "idle": None, "embed": None, "absent": None}
+        for model, slots in wanted.items():
+            assert await llm.discover_openai_limits("http://s/v1", model, client=client) == (
+                None,
+                slots,
+            )
+        batch = await llm.discover_openai_limits_many("http://s/v1", list(wanted), client=client)
+        assert {model: slots for model, (_window, slots) in batch.items()} == wanted
+
+
+async def test_a_hosted_server_is_not_asked_for_lm_studios_instances():
+    asked: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        asked.append(request.url.path)
+        return httpx2.Response(404)
+
+    async with _client(handler) as client:
+        _ = await llm.discover_openai_limits("https://api.example.com/v1", "m", client=client)
+    assert "/api/v1/models" not in asked
+
+
+@pytest.mark.parametrize(("base_url", "asked"), [("http://stub/v1", 2), ("https://a.example", 1)])
+async def test_a_personal_server_that_gave_no_slot_count_is_asked_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base_url: str, asked: int
+):
+    # It may have been down, or have had no model loaded, the first time.
+    registry, stub = await _registry(tmp_path, monkeypatch, window=8192)
+    endpoint = await _bind(registry, context_window=None)
+    _ = await registry.update_endpoint("operator", endpoint.id, base_url=base_url)
+    monkeypatch.setattr("services.registry._SLOTLESS_TTL_S", 0.0)
+    for _ in range(2):
+        _ = await registry.resolve_specs("main", owner_id="operator")
+    assert stub.asked == asked
 
 
 async def test_a_server_that_mentions_no_cache_settings_says_so_rather_than_guessing():

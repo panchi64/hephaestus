@@ -19,6 +19,7 @@ import httpx2
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+import core.host_load
 import core.volume
 from core.api_scopes import CORE_CLAIMS, ScopeTable
 from core.auth import AuthManager, AuthMiddleware
@@ -58,6 +59,7 @@ from routes import (
     vm,
 )
 from routes.deps import OPERATOR_ID, AppState, app_state
+from runs.governor import Governor
 from services.onboarding import mark_pending as mark_onboarding_pending
 from services.tool_policy import AvailabilityCheck, CategoryAvailability
 from services.vm import GuestImage, Platform
@@ -72,9 +74,21 @@ from tools.describe import category_names
 logger = logging.getLogger(__name__)
 
 
+def _show_level_changes() -> None:
+    """Print the governor's decisions: they are rare, and the only account of why work
+    waited. Info lines are otherwise dropped, since the root logger has no handler."""
+    decisions = logging.getLogger("runs.governor")
+    if not decisions.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(levelname)s:     %(message)s"))
+        decisions.addHandler(handler)
+        decisions.setLevel(logging.INFO)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Process-lifetime startup and shutdown."""
+    _show_level_changes()
     settings = app_state(app).settings
     # A unit registers at its construction point and shutdown unwinds in reverse order;
     # something that must stop earlier than that implies simply registers later.
@@ -194,6 +208,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state = AppState()
     state = app_state(app)
     state.settings = settings  # the lifespan reads this (tests inject it)
+    state.governor = Governor(host=core.host_load.read_host)
     state.feature_manifests = discover_manifests()
     enabled_manifests = [
         m for m in state.feature_manifests if m.enabled is None or m.enabled(settings)

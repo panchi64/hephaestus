@@ -783,7 +783,8 @@ class ConversationSubagents(SubagentLauncher):
             case RunStatus.queued:
                 status = "queued"
             case _:
-                status = "running"
+                # One that stepped aside is in line for its model again.
+                status = "queued" if self._runs.endpoints.waits(run.id) else "running"
         view = self._records.view(
             row,
             status=status,

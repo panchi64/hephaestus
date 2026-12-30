@@ -34,6 +34,7 @@ from services import reasoning
 from services.endpoint_spec import EndpointSpec
 from services.gated_model import EndpointGatedModel
 from services.providers import get_provider
+from services.server_identity import server_of
 from services.shapes import as_dict, as_list, dict_list
 
 logger = logging.getLogger(__name__)
@@ -77,15 +78,19 @@ def build_chain(specs: Sequence[EndpointSpec], gate: EndpointGate | None = None)
 
     One endpoint resolves to a plain model; two or more are wrapped in
     ``FallbackModel`` (tried in order on connection/HTTP failure, pre-answer only). An
-    empty chain is a degraded capability. With a ``gate``, the primary's requests wait in
-    its endpoint's line (`services/gated_model.py`).
+    empty chain is a degraded capability. With a ``gate``, each endpoint's requests wait in
+    its own line (`services/gated_model.py`), so a hosted model going down doesn't send
+    every run to the local fallback at once.
     """
     if not specs:
         raise DegradedCapabilityError("no endpoints in the model chain")
-    models = [build_model(spec) for spec in specs]
-    primary = specs[0].gate_endpoint()
-    if gate is not None and primary is not None:
-        models[0] = EndpointGatedModel(models[0], gate, primary)
+    models: list[Model] = []
+    for spec in specs:
+        model = build_model(spec)
+        endpoint = spec.gate_endpoint()
+        if gate is not None and endpoint is not None:
+            model = EndpointGatedModel(model, gate, endpoint)
+        models.append(model)
     if len(models) == 1:
         return models[0]
     return FallbackModel(*models)
@@ -161,6 +166,8 @@ _MAX_CONTEXT_KEYS = (
 _LOADED_CONTEXT_KEYS = ("loaded_context_length",)
 # LM Studio's own listing, checked only after the standard route comes back silent.
 _LMSTUDIO_NATIVE = "/api/v0/models"
+# Its newer listing, the only one that states how many predictions a loaded model runs at once.
+_LMSTUDIO_INSTANCES = "/api/v1/models"
 # llama.cpp's status route, a live-settings report rather than a listing: its
 # `/v1/models` row is keyed by a file path or alias and has no context field.
 _LLAMA_CPP_PROPS = "/props"
@@ -238,9 +245,10 @@ async def discover_openai_limits(
     **Never raises.** An undiscoverable window is a fact the server didn't state, and every
     caller falls back to the operator's configured value.
 
-    Three probes, since "OpenAI-compatible" servers agree on nothing but the chat route: the
-    standard listing, then LM Studio's native listing, then llama.cpp's `/props`. The last
-    two matter because the OpenAI `/v1/models` schema has no context field.
+    Four probes, since "OpenAI-compatible" servers agree on nothing but the chat route: the
+    standard listing, then LM Studio's native listing, then llama.cpp's `/props`, then LM
+    Studio's loaded instances for a slot count. The OpenAI `/v1/models` schema has neither
+    a context field nor a slot count.
 
     **A loaded window beats a maximum**, whichever probe found it: only what the server is
     running is the ceiling the next turn hits. A maximum found early is held as the
@@ -257,7 +265,10 @@ async def discover_openai_limits(
     posture = await llama_cpp_props(base_url, api_key, client=client) or native_posture(native_row)
     if posture is not None:
         logger.debug("prompt cache posture base=%s %s", base_url, posture.summary())
-    return _resolve_limits(standard_row, native_row, posture)
+    window, slots = _resolve_limits(standard_row, native_row, posture)
+    if slots is None:
+        slots = _lmstudio_slots(await _lmstudio_instances(base_url, api_key, client=client), model)
+    return window, slots
 
 
 async def discover_openai_limits_many(
@@ -270,18 +281,47 @@ async def discover_openai_limits_many(
     """:func:`discover_openai_limits` for every model a server lists, reading each listing
     once rather than once per model. Never raises."""
     native_url = _native_listing_url(base_url)
-    standard, native, props = await asyncio.gather(
+    standard, native, props, instances = await asyncio.gather(
         _get_json(base_url.rstrip("/") + "/models", api_key, client=client),
         _get_json(native_url, api_key, client=client) if native_url else _absent(),
         llama_cpp_props(base_url, api_key, client=client),
+        _lmstudio_instances(base_url, api_key, client=client),
     )
     limits: dict[str, tuple[int | None, int | None]] = {}
     for model in models:
         native_row = _find_model_row(native, model)
-        limits[model] = _resolve_limits(
+        window, slots = _resolve_limits(
             _find_model_row(standard, model), native_row, props or native_posture(native_row)
         )
+        limits[model] = window, slots or _lmstudio_slots(instances, model)
     return limits
+
+
+async def _lmstudio_instances(
+    base_url: str, api_key: str | None, *, client: httpx2.AsyncClient | None = None
+) -> object | None:
+    """LM Studio's listing of loaded models, asked only of a personal server."""
+    url = _lmstudio_url(base_url, _LMSTUDIO_INSTANCES)
+    if url is None or not server_of(base_url).personal:
+        return None
+    return await _get_json(url, api_key, client=client)
+
+
+def _lmstudio_slots(payload: object, model: str) -> int | None:
+    """How many predictions LM Studio's loaded instance of ``model`` runs in parallel."""
+    listing = as_dict(payload) or {}
+    for row in dict_list(listing.get("models")):
+        instances = dict_list(row.get("loaded_instances"))
+        if row.get("key") != model:
+            instances = [each for each in instances if each.get("id") == model]
+        slots = [
+            count
+            for each in instances
+            if (count := positive_int((as_dict(each.get("config")) or {}).get("parallel")))
+        ]
+        if slots:
+            return max(slots)
+    return None
 
 
 async def _absent() -> None:
@@ -453,11 +493,13 @@ def _props_urls(base_url: str) -> tuple[str, ...]:
 
 
 def _native_listing_url(base_url: str) -> str | None:
-    """LM Studio's own listing, derived by swapping the `/v1` segment; None for any other base."""
+    return _lmstudio_url(base_url, _LMSTUDIO_NATIVE)
+
+
+def _lmstudio_url(base_url: str, path: str) -> str | None:
+    """One of LM Studio's own routes, in place of the `/v1` segment; None for any other base."""
     trimmed = base_url.rstrip("/")
-    if not trimmed.endswith("/v1"):
-        return None
-    return trimmed[: -len("/v1")] + _LMSTUDIO_NATIVE
+    return trimmed.removesuffix("/v1") + path if trimmed.endswith("/v1") else None
 
 
 async def lmstudio_listing(

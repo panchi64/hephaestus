@@ -32,7 +32,8 @@ from models.artifact import Artifact
 from models.conversation import Conversation
 from models.corpus import CorpusSource
 from routes.deps import OPERATOR_ID, app_state
-from runs import LaneLimits, PrefixLedger, RunRegistry
+from runs import EndpointGate, LaneLimits, PrefixLedger, RunRegistry
+from runs.governor import TICK_S
 from services.api_token_store import ApiTokenStore
 from services.approval_grants import ApprovalGrantStore
 from services.conversations import ConversationStore
@@ -128,9 +129,16 @@ async def wire_workspace(
             background=settings.run_background_concurrency,
             linked=settings.run_linked_concurrency,
         ),
+        # The governor outlives the session, so what it has learned survives a lock.
+        endpoints=EndpointGate(state.governor),
         inactivity_timeout_s=settings.run_inactivity_timeout_s,
         on_terminal=run_terminal,
     )
+    watch = PeriodicTask(
+        "governor", interval_s=TICK_S, work=state.governor.tick, log_level=logging.WARNING
+    )
+    await lifecycle.start("governor", start=watch.start, stop=watch.stop)
+    container.add(state.governor)
 
     state.db_engine = engine
     state.traces = TraceStore(engine, owner_id=OPERATOR_ID)
@@ -148,7 +156,7 @@ async def wire_workspace(
     state.models = registry
     # Shared by long-term memory and cross-chat search; degrades to keyword recall when no
     # embedding endpoint is set.
-    embedder = RegistryEmbedder(registry)
+    embedder = RegistryEmbedder(registry, state.runs.endpoints)
     # In-memory working tree plus write-behind persistence. Embeds each persisted turn
     # (best-effort) for cross-chat search, so it is built after the registry for the embedder.
     state.conversations = ConversationStore(engine, vault, embedder)

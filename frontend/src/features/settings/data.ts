@@ -77,8 +77,6 @@ function toBody(input: Partial<EndpointInput>): Record<string, unknown> {
   if (input.apiKey !== undefined) body.api_key = input.apiKey;
   if (input.contextWindow !== undefined)
     body.context_window = input.contextWindow;
-  if (input.maxConcurrentRuns !== undefined)
-    body.max_concurrent_runs = input.maxConcurrentRuns;
   if (input.nativeTools !== undefined) body.native_tools = input.nativeTools;
   if (input.vision !== undefined) body.vision = input.vision;
   if (input.thinking !== undefined) body.thinking = input.thinking;
@@ -111,7 +109,6 @@ export async function saveEndpointForm(
   f: EndpointFormValues,
 ): Promise<string> {
   const cw = f.contextWindow.trim();
-  const mcr = f.maxConcurrentRuns.trim();
   const model = f.model.trim();
   const fields = {
     name: f.name.trim(),
@@ -127,7 +124,6 @@ export async function saveEndpointForm(
     // when typed (blank = leave the stored key unchanged).
     await updateEndpoint(target.id, {
       ...fields,
-      maxConcurrentRuns: mcr ? Number(mcr) : 0,
       model,
       effort: f.effort,
       ...(f.apiKey ? { apiKey: f.apiKey } : {}),
@@ -136,7 +132,6 @@ export async function saveEndpointForm(
   }
   return createEndpoint({
     ...fields,
-    maxConcurrentRuns: mcr ? Number(mcr) : null,
     model: model || undefined,
     apiKey: f.apiKey || undefined,
     effort: f.effort || null,

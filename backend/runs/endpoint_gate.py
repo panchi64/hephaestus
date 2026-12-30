@@ -1,99 +1,131 @@
-"""How many runs a model endpoint serves at once, and who waits for it.
+"""How many runs a model server serves at once, and who waits for it.
 
 A local server with one slot serves one request at a time whatever the app does; without a
 gate the rest queue invisibly inside the server, in arrival order, while each one evicts
 the prompt cache the last one built. The gate moves that queue into the app, where it has
 an order and a position the operator can see.
 
-**A run leases its primary endpoint for its whole turn**, not per request. A turn is many
-requests over one growing prefix; letting another thread's request in between them costs
-the turn its cached prefix, which on a single-slot server is a full re-prefill per step.
+**A run leases its primary endpoint for its whole turn**, not per request, and gives the
+place up between requests when something needs it more (`runs/endpoint_line.py`).
 
-**Requests outside a lease queue one at a time** (titles, summaries, the reviewer, a fold).
-A request made from inside a run that already holds that endpoint passes straight through:
-the run's own utility call must not wait for the run's own lease.
+**Requests outside a lease wait their turn one at a time** (titles, summaries, the
+reviewer, a fold). A request made from inside a run that already holds that server passes
+straight through: the run's own utility call must not wait for the run's own lease.
 
 **Order is by lane, then arrival**: the operator's own turns and routine runs, then threads
 the agents opened for themselves, then other unattended work. A saturated endpoint queues;
 it never falls through to a fallback endpoint, because a fallback chain is for failures,
 not for load.
 
-Deadlock-free by construction as long as no run awaits another run, which delegation keeps:
-spawning and messaging return at once and replies arrive as wakes.
+**A run that waits for a server holds no other.** One that needs a second, full server gives
+its first place up for the wait, so two runs can't wait on each other.
 """
 
 from __future__ import annotations
 
-import asyncio
 import itertools
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from contextvars import Context, ContextVar, copy_context
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass
 
+from .endpoint_line import Line
+from .endpoint_place import Endpoint, Place, WaitListener
+from .governor import Governor
 from .lanes import Lane, lane_for
+
+__all__ = [
+    "Endpoint",
+    "EndpointGate",
+    "WaitListener",
+    "lacks_place",
+    "outside_lease",
+    "take_place_back",
+]
 
 _RANK: dict[Lane, int] = {"interactive": 0, "routine": 0, "linked": 1, "background": 2}
 
 
 @dataclass(frozen=True)
-class Endpoint:
-    """One endpoint as the gate sees it. ``capacity`` None ⇒ unlimited."""
-
-    id: str
-    name: str
-    capacity: int | None
-
-
-@dataclass
 class _Lease:
-    endpoint_id: str
-    rank: int
-    active: bool = True
+    line: Line
+    place: Place
 
 
 _LEASE: ContextVar[_Lease | None] = ContextVar("endpoint_lease", default=None)
 
 
+def _live_lease() -> _Lease | None:
+    """The current run's lease, unless it is over."""
+    lease = _LEASE.get()
+    return lease if lease is not None and not lease.place.closed else None
+
+
 def outside_lease() -> Context:
-    """A copy of the current context whose requests take a slot of their own, at the
+    """A copy of the current context whose requests take a place of their own, at the
     rank of the lease held here. For a task that may outlive that lease: passing through
     it would leave a request on the endpoint after the lease is handed to the next run."""
     context = copy_context()
-    held = context.get(_LEASE)
-    if held is not None:
-        _ = context.run(_LEASE.set, replace(held, active=False))
+    lease = context.get(_LEASE)
+    if lease is not None:
+        _ = context.run(_LEASE.set, _Lease(lease.line, lease.place.outside()))
     return context
 
 
-@dataclass(order=True)
-class _Waiter:
-    rank: int
-    seq: int
-    granted: asyncio.Future[None] = field(compare=False)
-    on_position: Callable[[int], None] | None = field(compare=False, default=None)
-    position: int = field(compare=False, default=0)
+def lacks_place() -> bool:
+    """Whether the current run gave its place up and must take it back to go on."""
+    lease = _live_lease()
+    return lease is not None and not lease.place.held
 
 
-@dataclass
-class _Queue:
-    capacity: int | None
-    running: int = 0
-    waiters: list[_Waiter] = field(default_factory=list)
-
-    def has_room(self) -> bool:
-        return self.capacity is None or self.running < self.capacity
+async def take_place_back() -> None:
+    """Wait for the current run's place if it gave it up."""
+    if lease := _live_lease():
+        await lease.line.take_back(lease.place)
 
 
 class EndpointGate:
-    def __init__(self) -> None:
-        self._queues: dict[str, _Queue] = {}
+    """``governor`` decides how many requests a server should have now. The slot count the
+    server reports bounds it."""
+
+    def __init__(self, governor: Governor | None = None) -> None:
+        self._governor: Governor = governor or Governor()
+        self._governor.attach(self)
+        self._lines: dict[str, Line] = {}
+        self._leases: dict[str, _Lease] = {}
         self._seq: itertools.count[int] = itertools.count()
 
-    def snapshot(self, endpoint_id: str) -> tuple[int, int]:
-        """Running and waiting counts for one endpoint."""
-        queue = self._queues.get(endpoint_id)
-        return (queue.running, len(queue.waiters)) if queue else (0, 0)
+    @property
+    def governor(self) -> Governor:
+        return self._governor
+
+    def snapshot(self, key: str) -> tuple[int, int]:
+        """Running and waiting counts for one line (:attr:`Endpoint.key`)."""
+        line = self._lines.get(key)
+        return (line.held, line.waiting) if line else (0, 0)
+
+    def settle(self, key: str) -> None:
+        """Act on a level that changed for one line."""
+        if line := self._lines.get(key):
+            line.settle()
+
+    def waits(self, run_id: str) -> bool:
+        """Whether a run is in line for its place."""
+        lease = self._leases.get(run_id)
+        return lease is not None and lease.place.granted is not None
+
+    def make_room(self, run_id: str) -> bool:
+        """Have unattended work step aside for a waiting run, once its current request ends.
+        False when the run isn't waiting or nothing can step aside."""
+        if not self.waits(run_id):
+            return False
+        lease = self._leases[run_id]
+        return lease.line.make_room(lease.place)
+
+    def promote(self, run_id: str) -> None:
+        """Treat a run as the operator's own from here on."""
+        if lease := self._leases.get(run_id):
+            lease.line.promote(lease.place, _RANK["interactive"])
 
     @asynccontextmanager
     async def lease(
@@ -101,87 +133,75 @@ class EndpointGate:
         endpoint: Endpoint | None,
         kind: str,
         *,
-        on_position: Callable[[int], None] | None = None,
+        run_id: str = "",
+        attended: bool = False,
+        listener: WaitListener | None = None,
     ) -> AsyncGenerator[None]:
-        """Hold ``endpoint`` for the block, waiting in line for it first. Requests made
-        inside the block (and in tasks it starts) to the same endpoint pass through."""
+        """Hold a place on ``endpoint`` for the block, waiting in line for it first. Requests
+        made inside the block (and in tasks it starts) to the same server pass through.
+
+        Args:
+            endpoint: What to lease; None leases nothing.
+            kind: The run's kind, which decides its lane and so its rank.
+            run_id: What :meth:`make_room` and :meth:`promote` know the lease by.
+            attended: Rank the run as the operator's own whatever its kind.
+            listener: Hears the run's position while it waits.
+        """
         if endpoint is None:
             yield
             return
-        rank = _RANK[lane_for(kind)]
-        await self._acquire(endpoint, rank, on_position)
-        held = _Lease(endpoint.id, rank)
-        token = _LEASE.set(held)
+        lane: Lane = "interactive" if attended else lane_for(kind)
+        line = self._line(endpoint)
+        place = Place(
+            endpoint=endpoint,
+            rank=_RANK[lane],
+            seq=next(self._seq),
+            yields=lane != "interactive",
+            listener=listener,
+        )
+        lease = _Lease(line, place)
+        if run_id:
+            self._leases[run_id] = lease
         try:
-            yield
+            await line.take(place)
+            place.told = None
+            token = _LEASE.set(lease)
+            try:
+                yield
+            finally:
+                place.closed = True
+                _LEASE.reset(token)
+                line.drop(place)
         finally:
-            held.active = False
-            _LEASE.reset(token)
-            self._release(endpoint.id)
+            _ = self._leases.pop(run_id, None)
 
     @asynccontextmanager
-    async def request(self, endpoint: Endpoint) -> AsyncGenerator[None]:
-        """Hold one slot of ``endpoint`` for one model request. The block may be exited
-        on another task than the one that entered it, as a streamed response is."""
-        held = _LEASE.get()
-        if held is not None and held.active and held.endpoint_id == endpoint.id:
-            yield
+    async def request(self, endpoint: Endpoint) -> AsyncGenerator[Place]:
+        """Hold one place on ``endpoint`` for one model request, and yield it. The block may
+        be exited on another task than the one that entered it, as a streamed response is."""
+        line = self._line(endpoint)
+        own = _live_lease()
+        if own is not None and own.line is line:
+            await line.open(own.place)
+            try:
+                yield own.place
+            finally:
+                line.close(own.place)
             return
-        rank = held.rank if held is not None else _RANK["background"]
-        await self._acquire(endpoint, rank, None)
-        try:
-            yield
-        finally:
-            self._release(endpoint.id)
-
-    async def _acquire(
-        self, endpoint: Endpoint, rank: int, on_position: Callable[[int], None] | None
-    ) -> None:
-        queue = self._queues.setdefault(endpoint.id, _Queue(endpoint.capacity))
-        if queue.capacity != endpoint.capacity:
-            queue.capacity = endpoint.capacity
-            self._grant(queue)
-        if queue.has_room() and not queue.waiters:
-            queue.running += 1
-            return
-        waiter = _Waiter(
-            rank, next(self._seq), asyncio.get_running_loop().create_future(), on_position
+        started_by = _LEASE.get()
+        place = Place(
+            endpoint=endpoint,
+            rank=started_by.place.rank if started_by is not None else _RANK["background"],
+            seq=next(self._seq),
+            one_off=True,
         )
-        queue.waiters.append(waiter)
-        queue.waiters.sort()
-        self._announce(queue)
+        if own is not None and not line.fits(place):
+            own.line.step_aside(own.place)
+        await line.take(place)
         try:
-            await waiter.granted
-        except asyncio.CancelledError:
-            if waiter.granted.done() and not waiter.granted.cancelled():
-                self._release(endpoint.id)
-            elif waiter in queue.waiters:
-                queue.waiters.remove(waiter)
-                self._announce(queue)
-            raise
+            yield place
+        finally:
+            line.drop(place)
 
-    def _release(self, endpoint_id: str) -> None:
-        queue = self._queues[endpoint_id]
-        queue.running -= 1
-        self._grant(queue)
-
-    def _grant(self, queue: _Queue) -> None:
-        moved = False
-        while queue.waiters and queue.has_room():
-            waiter = queue.waiters.pop(0)
-            moved = True
-            # A cancelled waiter stays in line until its task next runs.
-            if waiter.granted.done():
-                continue
-            queue.running += 1
-            waiter.granted.set_result(None)
-        if moved:
-            self._announce(queue)
-
-    @staticmethod
-    def _announce(queue: _Queue) -> None:
-        for index, waiter in enumerate(queue.waiters, start=1):
-            if waiter.position != index:
-                waiter.position = index
-                if waiter.on_position is not None:
-                    waiter.on_position(index)
+    def _line(self, endpoint: Endpoint) -> Line:
+        return self._lines.setdefault(endpoint.key, Line(self._governor.level))

@@ -26,8 +26,9 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, JsonValue
 
 from devkit.stub.embeddings import embed as embed_text
+from devkit.stub.load import Load, LoadSpec, prompt_tokens
 from devkit.stub.scripts import Scenario, ScriptBook, last_user_prompt
-from devkit.stub.wire import Reply, ToolCall, completion, stream
+from devkit.stub.wire import Prompt, Reply, ToolCall, completion, stream
 
 #: The model id the stub advertises and the seeded endpoint binds to.
 MODEL_ID = "hephaestus-stub"
@@ -74,6 +75,7 @@ def create_stub() -> FastAPI:
     app = FastAPI(title="Hephaestus stub model", docs_url=None, redoc_url=None)
     book = ScriptBook()
     app.state.book = book
+    load = Load()
 
     @app.get("/v1/models")
     async def list_models() -> dict[str, JsonValue]:
@@ -105,17 +107,22 @@ def create_stub() -> FastAPI:
         model = requested if isinstance(requested, str) and requested else MODEL_ID
         request_id = f"chatcmpl-{secrets.token_hex(8)}"
         reply: Reply = scenario.reply()
+        paced = load.spec.tokens_per_s > 0
+        tokens, new = prompt_tokens(messages)
+        prompt = Prompt(tokens=tokens, cached=tokens - new) if paced else Prompt()
         if not body.get("stream"):
-            return completion(model, reply, request_id=request_id)
+            with load.request():
+                await load.read(new)
+                await load.write(len(reply.text) / 4)
+            return completion(model, reply, request_id=request_id, prompt=prompt)
 
         options = body.get("stream_options")
         include_usage = isinstance(options, dict) and bool(options.get("include_usage"))
+        frames = stream(
+            model, reply, request_id=request_id, include_usage=include_usage, prompt=prompt
+        )
         return StreamingResponse(
-            _aiter(
-                stream(model, reply, request_id=request_id, include_usage=include_usage),
-                scenario.chunk_delay_s,
-            ),
-            media_type="text/event-stream",
+            _paced(frames, load, new, scenario.chunk_delay_s), media_type="text/event-stream"
         )
 
     @app.post("/v1/embeddings")
@@ -143,8 +150,18 @@ def create_stub() -> FastAPI:
         book.push([item.to_scenario() for item in scenarios])
         return {"pending": book.pending}
 
+    @app.post("/_stub/load")
+    async def set_load(spec: LoadSpec) -> dict[str, JsonValue]:
+        load.set(spec)
+        return load.state()
+
+    @app.get("/_stub/load")
+    async def get_load() -> dict[str, JsonValue]:
+        return load.state()
+
     @app.post("/_stub/reset")
     async def reset() -> dict[str, int]:
+        load.set(LoadSpec())
         book.reset()
         return {"pending": book.pending}
 
@@ -155,9 +172,19 @@ def create_stub() -> FastAPI:
     return app
 
 
-async def _aiter(frames: Iterable[str], delay_s: float = 0.0) -> AsyncGenerator[str]:
-    """The sync generator `wire.stream` produces, as the async one Starlette wants."""
-    for frame in frames:
-        yield frame
-        if delay_s:
-            await asyncio.sleep(delay_s)
+#: Roughly how many tokens one streamed frame of text carries.
+_FRAME_TOKENS = 6.0
+
+
+async def _paced(
+    frames: Iterable[str], load: Load, new_tokens: int, delay_s: float
+) -> AsyncGenerator[str]:
+    """The sync generator `wire.stream` produces, as the async one Starlette wants, at the
+    speed ``load`` allows. The request counts as open until its last frame."""
+    with load.request():
+        await load.read(new_tokens)
+        for frame in frames:
+            await load.write(_FRAME_TOKENS)
+            yield frame
+            if delay_s:
+                await asyncio.sleep(delay_s)

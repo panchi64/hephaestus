@@ -8,16 +8,15 @@ role; the spawning agent's own model.
 from __future__ import annotations
 
 import asyncio
-import ipaddress
 from dataclasses import dataclass
 from typing import Literal
-from urllib.parse import urlsplit
 
 from core.exceptions import DegradedCapabilityError, NotFoundError
 from services.agent_models import AgentModels, ChoosableModel
 from services.agents.definition import AgentDefinition
 from services.conversations import ModelChoice
 from services.registry import ModelRegistry
+from services.server_identity import server_of
 
 type ModelSource = Literal["pin", "spawn", "role", "parent"]
 
@@ -108,19 +107,6 @@ def pick(agent: AgentDefinition, model: str, offers: list[OfferedModel] | None) 
     return match.entry
 
 
-def is_local(base_url: str) -> bool:
-    """Whether an endpoint is on this machine or its network: loopback, a private address,
-    or a ``.local``/``localhost`` name."""
-    host = (urlsplit(base_url).hostname or "").lower()
-    if host == "localhost" or host.endswith((".local", ".localhost", ".lan", ".internal")):
-        return True
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    return address.is_loopback or address.is_private or address.is_link_local
-
-
 async def offer(
     registry: ModelRegistry, entry: ChoosableModel, owner_id: str
 ) -> OfferedModel | None:
@@ -140,7 +126,7 @@ async def offer(
         id=f"{spec.name}/{entry.model}",
         entry=entry,
         provider=spec.provider,
-        local=is_local(spec.base_url),
+        local=server_of(spec.base_url).personal,
         context_window=spec.context_window,
         vision=spec.vision,
     )

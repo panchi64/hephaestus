@@ -16,7 +16,6 @@ const BLANK_FORM: EndpointFormValues = {
   model: "",
   apiKey: "",
   contextWindow: "",
-  maxConcurrentRuns: "",
   nativeTools: true,
   vision: false,
   thinking: false,
@@ -31,8 +30,6 @@ function formFor(ep: ModelEndpoint): EndpointFormValues {
     model: ep.model ?? "",
     apiKey: "",
     contextWindow: ep.contextWindow != null ? String(ep.contextWindow) : "",
-    maxConcurrentRuns:
-      ep.maxConcurrentRuns != null ? String(ep.maxConcurrentRuns) : "",
     nativeTools: ep.nativeTools,
     vision: ep.vision,
     thinking: ep.thinking,
@@ -83,8 +80,7 @@ export function useEndpointEditor() {
   const valid = () =>
     values().name.trim() !== "" &&
     values().baseUrl.trim() !== "" &&
-    isBlankOrWhole(values().contextWindow) &&
-    isBlankOrWhole(values().maxConcurrentRuns);
+    isBlankOrWhole(values().contextWindow);
 
   const seed = (
     endpoint: ModelEndpoint | null,

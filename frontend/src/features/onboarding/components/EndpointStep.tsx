@@ -112,7 +112,6 @@ export function EndpointStep(props: {
         baseUrl: server.baseUrl,
         provider: "openai-compatible",
         contextWindow: null,
-        maxConcurrentRuns: null,
         nativeTools: true,
         vision: false,
         thinking: false,

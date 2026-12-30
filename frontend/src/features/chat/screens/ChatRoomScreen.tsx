@@ -62,6 +62,7 @@ import {
 } from "../components/ComposerHeaderStatus";
 import { createConversationStatus } from "../components/ConversationStatus";
 import { ParkDock } from "../components/ParkDock";
+import { QueueChoiceDock } from "../components/QueueChoiceDock";
 import { EffortControl } from "../components/EffortControl";
 import { PermissionControl } from "../components/PermissionControl";
 import { AgentControl } from "../components/AgentControl";
@@ -689,6 +690,14 @@ function ChatRoom(): JSX.Element {
                   asking={agentAsks()}
                   onSettled={subagents.refetch}
                 />
+                <Show when={stream.sending() && stream.runQueue()}>
+                  {(queue) => (
+                    <QueueChoiceDock
+                      queue={queue()}
+                      onPause={stream.makeRoom}
+                    />
+                  )}
+                </Show>
                 <Show when={dockVisible()}>
                   <InboxDock framed inbox={inbox()} {...inboxActions} />
                 </Show>

@@ -125,7 +125,6 @@ function endpoint(over: Partial<EndpointViewDTO>): EndpointViewDTO {
     model: null,
     has_api_key: false,
     context_window: null,
-    max_concurrent_runs: null,
     native_tools: true,
     vision: false,
     thinking: false,

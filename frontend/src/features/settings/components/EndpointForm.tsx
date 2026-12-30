@@ -24,7 +24,6 @@ export interface EndpointFormValues {
   model: string;
   apiKey: string;
   contextWindow: string;
-  maxConcurrentRuns: string;
   nativeTools: boolean;
   vision: boolean;
   thinking: boolean;
@@ -129,21 +128,6 @@ export function EndpointForm(props: EndpointFormProps): JSX.Element {
           isBlankOrWhole(v().contextWindow)
             ? undefined
             : "Enter a whole number of tokens, like 32768."
-        }
-      />
-      <Input
-        label="Concurrent runs"
-        value={v().maxConcurrentRuns}
-        onInput={(e) =>
-          props.onChange("maxConcurrentRuns", e.currentTarget.value)
-        }
-        placeholder="auto"
-        inputmode="numeric"
-        invalid={!isBlankOrWhole(v().maxConcurrentRuns)}
-        hint={
-          isBlankOrWhole(v().maxConcurrentRuns)
-            ? "How many runs may use this endpoint at once; others wait in line. Empty uses the server's slot count when it reports one, otherwise no limit."
-            : "Enter a whole number (1 or more), or leave it empty."
         }
       />
       <Row gap={4} align="center" justify="between">

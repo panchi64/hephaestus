@@ -16,6 +16,7 @@ import tempfile
 from collections.abc import Iterator
 from dataclasses import replace
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 import pytest
 from argon2 import PasswordHasher
@@ -23,6 +24,7 @@ from pydantic_ai.models.test import TestModel as _TestModel
 
 import core.crypto
 import core.db
+import core.host_load
 import core.volume
 
 from . import _schema, _volume
@@ -41,6 +43,8 @@ _ = os.environ.setdefault("HEPHAESTUS_BUILTIN_ROUTINES", "false")
 core.db.init_db = _schema.init_db
 # Booted test apps mount a plain directory instead of an encrypted volume; see `_volume`.
 core.volume.select_volume = _volume.select_directory_volume
+# A machine busy with this suite would otherwise hold back the runs the tests start.
+core.host_load.read_host = core.host_load.HostReading
 
 # Every booted test app pays two Argon2id derivations, and the tests check the scheme's
 # shape, not its cost, so the work factors drop to Argon2's floor. v1 and v2 stay distinct
@@ -88,6 +92,15 @@ def _own_temp_dir() -> Iterator[None]:
     later test on the worker writing into a deleted folder."""
     yield
     tempfile.tempdir = None
+
+
+@pytest.fixture(autouse=True)
+def _own_git_records(tmp_path_factory: pytest.TempPathFactory) -> None:
+    """A workspace that shuts down leaves the process trusting no repository until the next
+    one opens, so a test that ends that way would fail every later git test on the worker."""
+    from services.projects.own_git import OWN_GITS  # after the patches above
+
+    OWN_GITS.persist_at(tmp_path_factory.getbasetemp() / "own-gits" / f"{uuid4().hex}.json")
 
 
 def egress_policy(domains: tuple[str, ...] = ("pypi.org",)) -> EgressPolicy:

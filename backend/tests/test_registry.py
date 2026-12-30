@@ -89,29 +89,37 @@ async def test_multi_endpoint_chain_wraps_in_fallback():
     assert len(model.models) == 2
 
 
-async def test_a_gated_registry_wraps_the_primary_and_names_its_capacity():
+async def test_a_gated_registry_gates_the_vision_models_too():
     engine = make_engine("sqlite:///:memory:")
     init_db(engine)
     vault = Vault(Path(tempfile.mkdtemp()) / "keyfile.json")
     await vault.setup("pw")
     reg = ModelRegistry(engine, vault, gate=EndpointGate())
-    primary = await reg.create_endpoint(
-        OWNER, name="a", base_url="http://a/v1", model="m1", max_concurrent_runs=2
+    _ = await reg.create_endpoint(
+        OWNER, name="eyes", base_url="http://a/v1", model="v", vision=True
     )
+    assert isinstance(await reg.resolve_vision(OWNER), EndpointGatedModel)
+
+
+async def test_a_gated_registry_wraps_every_link_and_names_the_primarys_server():
+    engine = make_engine("sqlite:///:memory:")
+    init_db(engine)
+    vault = Vault(Path(tempfile.mkdtemp()) / "keyfile.json")
+    await vault.setup("pw")
+    reg = ModelRegistry(engine, vault, gate=EndpointGate())
+    primary = await reg.create_endpoint(OWNER, name="a", base_url="http://a/v1", model="m1")
     backup = await reg.create_endpoint(OWNER, name="b", base_url="http://b/v1", model="m2")
     await reg.set_role(OWNER, "main", [primary.id, backup.id])
 
     resolved = await reg.resolve_detailed("main", owner_id=OWNER)
-    assert resolved.endpoint == Endpoint(id=primary.id, name="a", capacity=2)
+    assert resolved.endpoint == Endpoint(
+        id=primary.id, name="a", model="m1", server="http://a:80", personal=True
+    )
     assert isinstance(resolved.model, FallbackModel)
     head, tail = resolved.model.models
     assert isinstance(head, EndpointGatedModel)
-    assert isinstance(tail, OpenAIChatModel)
-
-    _ = await reg.update_endpoint(OWNER, primary.id, max_concurrent_runs=0)
-    cleared = await reg.resolve_detailed("main", owner_id=OWNER)
-    assert cleared.endpoint is not None
-    assert cleared.endpoint.capacity is None
+    assert isinstance(tail, EndpointGatedModel)
+    assert tail.endpoint.id == backup.id
 
 
 async def test_unbound_utility_is_degraded():

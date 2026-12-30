@@ -217,6 +217,16 @@ async def cancel_run(
     return {"status": "cancelling"}
 
 
+@router.post("/{run_id}/make-room", status_code=202)
+async def make_room(run_id: str, request: Request) -> dict[str, str]:
+    """Pause unattended work, once its current model request ends, so this waiting run can go
+    first. The paused run goes on by itself afterwards."""
+    run = await _require_open_run(request, run_id)
+    if not deps.registry(request).make_room(run.id):
+        raise HTTPException(status_code=409, detail="There is nothing to pause for this run now.")
+    return {"status": "pausing"}
+
+
 class ApprovalDecision(BaseModel):
     tool_call_id: str
     approved: bool

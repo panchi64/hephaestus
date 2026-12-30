@@ -29,6 +29,7 @@ from .lifecycle import (
     AnswerDelta,
     AnswerRetracted,
     LimitNotice,
+    RunDequeued,
     RunEnded,
     RunError,
     RunQueued,
@@ -57,6 +58,7 @@ from .view import ViewLive, ViewLiveStopped, ViewSnapshot
 EventBody = Annotated[
     RunStarted
     | RunQueued
+    | RunDequeued
     | RunMetrics
     | RunEnded
     | RunError

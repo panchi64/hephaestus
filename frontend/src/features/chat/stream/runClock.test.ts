@@ -122,19 +122,44 @@ describe("run queue", () => {
     protocol_version: 1,
   };
 
+  const queued = {
+    type: "run.queued",
+    position: 1,
+    endpoint: "local llama",
+    can_pause: true,
+  };
+
   test("is set by run.queued and moved by the next one", () => {
     const h = harness();
-    h.fold({ type: "run.queued", position: 2, endpoint: "local llama" });
-    expect(h.queue()).toEqual({ endpoint: "local llama", position: 2 });
-    h.fold({ type: "run.queued", position: 1, endpoint: "local llama" });
-    expect(h.queue()).toEqual({ endpoint: "local llama", position: 1 });
+    h.fold({ ...queued, position: 2, can_pause: false });
+    expect(h.queue()).toEqual({
+      endpoint: "local llama",
+      position: 2,
+      canPause: false,
+    });
+    h.fold(queued);
+    expect(h.queue()).toEqual({
+      endpoint: "local llama",
+      position: 1,
+      canPause: true,
+    });
   });
 
   test("clears when the run starts", () => {
     const h = harness();
-    h.fold({ type: "run.queued", position: 1, endpoint: "local llama" });
+    h.fold(queued);
     h.fold(started);
     expect(h.queue()).toBeNull();
+  });
+
+  test("a run that stepped aside waits again, and keeps its clock", () => {
+    const h = harness();
+    h.fold(started);
+    h.fold(queued);
+    expect(h.queue()).not.toBeNull();
+    h.fold({ type: "run.dequeued" });
+    expect(h.queue()).toBeNull();
+    expect(h.clock()).toEqual({ startedAt: START, step: null });
   });
 
   test("clears on a terminal event", () => {
@@ -143,7 +168,7 @@ describe("run queue", () => {
       { type: "run.error", message: "gone", kind: null },
     ]) {
       const h = harness();
-      h.fold({ type: "run.queued", position: 3, endpoint: "local llama" });
+      h.fold(queued);
       h.fold(end);
       expect(h.queue()).toBeNull();
     }

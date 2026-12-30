@@ -29,6 +29,7 @@ from sqlmodel import Session, col
 from core.db import in_session
 from core.exceptions import DegradedCapabilityError
 from core.vault import Vault
+from runs import EndpointGate
 from services.endpoint_spec import EndpointSpec
 
 logger = logging.getLogger(__name__)
@@ -73,10 +74,12 @@ class EmbeddingSpecSource(Protocol):
 
 
 class RegistryEmbedder:
-    """Embeds via the operator's configured ``embedding``-role endpoint."""
+    """Embeds via the operator's configured ``embedding``-role endpoint. With a ``gate``, a
+    batch waits its turn there; one text is a search somebody is waiting on, so it doesn't."""
 
-    def __init__(self, registry: EmbeddingSpecSource) -> None:
+    def __init__(self, registry: EmbeddingSpecSource, gate: EndpointGate | None = None) -> None:
         self._registry: EmbeddingSpecSource = registry
+        self._gate: EndpointGate | None = gate
 
     async def is_available(self, owner_id: str) -> bool:
         try:
@@ -88,6 +91,19 @@ class RegistryEmbedder:
     async def embed(self, owner_id: str, texts: list[str]) -> EmbeddingBatch:
         # Raises DegradedCapabilityError when unconfigured — the caller degrades.
         spec = await self._registry.resolve_embedding_spec(owner_id)
+        endpoint = spec.gate_endpoint()
+        if self._gate is None or endpoint is None or len(texts) == 1:
+            return await self._embed(spec, texts)
+        async with self._gate.request(endpoint):
+            # Followed so it counts as work on the server; its speed compares with nothing.
+            work = self._gate.governor.sent(endpoint, context_tokens=0, before_tokens=0)
+            try:
+                return await self._embed(spec, texts)
+            finally:
+                work.discarded()
+
+    @staticmethod
+    async def _embed(spec: EndpointSpec, texts: list[str]) -> EmbeddingBatch:
         # The client refuses a None key, so a keyless local server gets one it ignores. It is
         # built per call because the spec changes when the embedding role is rebound.
         async with AsyncOpenAI(base_url=spec.base_url, api_key=spec.api_key or "unused") as client:

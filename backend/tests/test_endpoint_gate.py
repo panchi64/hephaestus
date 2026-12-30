@@ -4,15 +4,39 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+from typing import override
 
 from pydantic_ai import Agent
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-from runs import Endpoint, EndpointGate, Orchestrator, Run, RunRegistry, RunStatus
+from runs import (
+    Endpoint,
+    EndpointGate,
+    Orchestrator,
+    Run,
+    RunRegistry,
+    RunStatus,
+    WaitListener,
+)
 from services.gated_model import EndpointGatedModel
 
-ONE = Endpoint(id="ep", name="local", capacity=1)
+ONE = Endpoint(id="ep", name="local", slots=1)
+
+
+class Heard(WaitListener):
+    """The positions a waiting lease was told."""
+
+    def __init__(self) -> None:
+        self.positions: list[int] = []
+
+    @override
+    def queued(self, position: int, can_pause: bool) -> None:
+        self.positions.append(position)
+
+    @override
+    def resumed(self) -> None:
+        raise AssertionError("a first wait is not a return")
 
 
 async def _settle() -> None:
@@ -67,11 +91,11 @@ async def test_waiters_are_served_interactive_then_linked_then_background_in_arr
 
 async def test_a_waiter_hears_its_position_as_the_line_moves():
     gate = EndpointGate()
-    heard: dict[str, list[int]] = {"x": [], "y": []}
+    heard = {"x": Heard(), "y": Heard()}
     hold = asyncio.Event()
 
     async def wait(name: str, kind: str) -> None:
-        async with gate.lease(ONE, kind, on_position=heard[name].append):
+        async with gate.lease(ONE, kind, listener=heard[name]):
             pass
 
     holder = asyncio.create_task(_hold(gate, "chat", [], "holder", hold))
@@ -80,10 +104,10 @@ async def test_a_waiter_hears_its_position_as_the_line_moves():
     await _settle()
     y = asyncio.create_task(wait("y", "chat"))
     await _settle()
-    assert heard == {"x": [1, 2], "y": [1]}
+    assert (heard["x"].positions, heard["y"].positions) == ([1, 2], [1])
     hold.set()
     _ = await asyncio.gather(holder, x, y)
-    assert heard == {"x": [1, 2, 1], "y": [1]}
+    assert (heard["x"].positions, heard["y"].positions) == ([1, 2, 1], [1])
 
 
 async def test_a_cancelled_waiter_leaves_the_line_and_a_granted_one_gives_its_slot_back():
@@ -134,7 +158,7 @@ async def test_a_slot_freed_as_the_head_waiter_is_cancelled_goes_to_the_next_in_
 
 async def test_an_unlimited_endpoint_never_queues_and_a_raised_capacity_admits_waiters():
     gate = EndpointGate()
-    open_ended = Endpoint(id="ep", name="local", capacity=None)
+    open_ended = Endpoint(id="ep", name="local")
     async with gate.lease(open_ended, "chat"), gate.lease(open_ended, "chat"):
         assert gate.snapshot("ep") == (2, 0)
 
@@ -145,11 +169,35 @@ async def test_an_unlimited_endpoint_never_queues_and_a_raised_capacity_admits_w
     waiter = asyncio.create_task(_hold(gate, "chat", order, "waiter", hold))
     await _settle()
     assert order == ["holder"]
-    async with gate.lease(Endpoint(id="ep", name="local", capacity=3), "chat"):
+    async with gate.lease(Endpoint(id="ep", name="local", slots=3), "chat"):
         await _settle()
         assert order == ["holder", "waiter"]
     hold.set()
     _ = await asyncio.gather(holder, waiter)
+
+
+async def test_two_endpoints_on_one_server_share_its_line_and_hosted_ones_do_not():
+    gate = EndpointGate()
+    hold = asyncio.Event()
+
+    async def held(endpoint: Endpoint) -> None:
+        async with gate.lease(endpoint, "chat"):
+            _ = await hold.wait()
+
+    server = "http://localhost:1234"
+    endpoints = [
+        Endpoint(id="big", name="big", slots=1, server=server),
+        Endpoint(id="small", name="small", slots=1, server=server),
+        Endpoint(id="cloud", name="cloud", slots=1),
+        Endpoint(id="cloud2", name="cloud2", slots=1),
+    ]
+    tasks = [asyncio.create_task(held(endpoint)) for endpoint in endpoints]
+    await _settle()
+    assert gate.snapshot(server) == (1, 1)
+    assert gate.snapshot("cloud") == gate.snapshot("cloud2") == (1, 0)
+    hold.set()
+    _ = await asyncio.gather(*tasks)
+    assert gate.snapshot(server) == (0, 0)
 
 
 async def test_a_request_inside_the_lease_passes_through_and_one_outside_waits():
@@ -196,7 +244,7 @@ async def test_a_task_that_outlives_the_lease_waits_like_anyone_else():
 async def test_a_request_slot_can_be_given_back_from_another_task():
     gate = EndpointGate()
     slot = gate.request(ONE)
-    await asyncio.create_task(slot.__aenter__())
+    _ = await asyncio.create_task(slot.__aenter__())
     queued = asyncio.create_task(gate.request(ONE).__aenter__())
     await _settle()
     assert not queued.done()

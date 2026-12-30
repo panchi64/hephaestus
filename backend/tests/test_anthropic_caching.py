@@ -29,6 +29,7 @@ from pydantic_ai import (
     UserPromptPart,
 )
 from pydantic_ai.messages import CompactionPart, InstructionDigest, ModelMessage
+from pydantic_ai.models import Model
 from pydantic_ai.models.anthropic import AnthropicModel
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.profiles import ModelProfile
@@ -43,11 +44,12 @@ from core.container import ServiceContainer
 from core.db import init_db, make_engine
 from core.vault import Vault
 from routes.deps import app_state
-from runs import Run, RunRegistry, RunStream
+from runs import Endpoint, EndpointGate, Run, RunRegistry, RunStream
 from services import llm
 from services.conversations import ConversationStore, conversation_totals, last_request_usage
 from services.conversations.usage import response_cost
 from services.endpoint_spec import EndpointSpec
+from services.gated_model import EndpointGatedModel
 from services.providers import get_provider, one_shot_settings, run_settings
 from services.reasoning import parse_effort
 from services.registry import ModelRegistry
@@ -55,7 +57,7 @@ from tools import RunDeps
 from tools.deps import PromptContextRequest
 
 from ._helpers import client_app, register_stub_provider, sent_texts, settle, stub_resolution
-from ._json import json_body, s
+from ._json import json_body, obj, parse_json, s
 from .legacy_history import context_envelope, tail_stamp
 
 CACHE_KEYS = ("anthropic_cache", "anthropic_cache_instructions", "anthropic_cache_tool_definitions")
@@ -170,6 +172,34 @@ class TestOneShotCallsSkipTheCache:
         monkeypatch.setattr(anthropic_provider, "get_settings", _ttl("1h"))
         assert "cache_control" in await self._send(None)
         assert "cache_control" not in await self._send(one_shot_settings())
+
+
+class TestTheGateSendsWhatItWasGiven:
+    async def _second_request(self, gated: bool) -> str:
+        """What a thread's second turn sends after its effort went from low to high."""
+        bodies: list[str] = []
+        model: Model = AnthropicModel(
+            "claude-opus-5-5",
+            provider=SdkAnthropicProvider(api_key="k", http_client=_sent_bodies(bodies)),
+        )
+        if gated:
+            endpoint = Endpoint(id="cloud", name="cloud", model="claude-opus-5-5")
+            model = EndpointGatedModel(model, EndpointGate(), endpoint)
+        agent = Agent(model, instructions="Help.")
+        async with agent.run_stream("one", model_settings={"thinking": "low"}) as first:
+            _ = await first.get_output()
+        async with agent.run_stream(
+            "two", message_history=first.all_messages(), model_settings={"thinking": "high"}
+        ) as second:
+            _ = await second.get_output()
+        return bodies[1]
+
+    async def test_a_change_of_effort_keeps_the_cached_history(self):
+        # Sent in place in the messages, it leaves the request-level effort, which is part
+        # of the cache key, as the thread opened with.
+        plain = obj(parse_json(await self._second_request(gated=False)))
+        assert plain["output_config"] == {"effort": "low"}
+        assert obj(parse_json(await self._second_request(gated=True))) == plain
 
 
 class TestEffortAndDiagnostics:

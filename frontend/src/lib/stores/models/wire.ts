@@ -26,9 +26,6 @@ export interface ModelEndpoint {
   /** The operator's override, for the Settings input only. The window a model runs
    *  under is `RoleBinding.contextWindow`. */
   contextWindow: number | null;
-  /** How many runs may use this endpoint at once; null is automatic — the server's
-   *  slot count when it reports one, otherwise unlimited. */
-  maxConcurrentRuns: number | null;
   nativeTools: boolean;
   vision: boolean;
   thinking: boolean;
@@ -84,7 +81,6 @@ function toEndpoint(dto: EndpointViewDTO): ModelEndpoint {
     model: dto.model,
     hasApiKey: dto.has_api_key,
     contextWindow: dto.context_window,
-    maxConcurrentRuns: dto.max_concurrent_runs,
     nativeTools: dto.native_tools,
     vision: dto.vision,
     thinking: dto.thinking,

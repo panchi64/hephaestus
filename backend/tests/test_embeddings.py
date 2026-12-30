@@ -12,6 +12,8 @@ stub so the test is about the client and nothing else.
 
 from __future__ import annotations
 
+import asyncio
+from dataclasses import replace
 from typing import override
 
 import httpx2
@@ -19,6 +21,7 @@ import pytest
 from openai import APIConnectionError
 
 from core.exceptions import DegradedCapabilityError
+from runs import EndpointGate
 from services import embeddings
 from services.endpoint_spec import EndpointSpec
 
@@ -93,6 +96,30 @@ def _install_client(
 
     monkeypatch.setattr(embeddings, "AsyncOpenAI", factory)
     return made
+
+
+async def test_a_batch_waits_for_the_server_and_a_search_does_not(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    made = _install_client(monkeypatch)
+    spec = replace(SPEC, endpoint_id="ep", name="local")
+    endpoint = spec.gate_endpoint()
+    assert endpoint is not None
+
+    class Registry(embeddings.EmbeddingSpecSource):
+        @override
+        async def resolve_embedding_spec(self, owner_id: str) -> EndpointSpec:
+            return spec
+
+    gate = EndpointGate()
+    embedder = embeddings.RegistryEmbedder(Registry(), gate)
+    async with gate.request(endpoint):
+        batch = asyncio.create_task(embedder.embed(OWNER, ["one", "two"]))
+        assert (await embedder.embed(OWNER, ["a search"])).dim == 3
+        assert not batch.done()
+        assert len(made) == 1
+    assert len((await batch).vectors) == 2
+    assert gate.snapshot(endpoint.key) == (0, 0)
 
 
 async def test_the_client_is_closed_after_a_successful_embed(monkeypatch: pytest.MonkeyPatch):

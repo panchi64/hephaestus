@@ -5,20 +5,16 @@ about *whose work matters*: a scheduled task firing at nine and two sub-agents t
 launched for itself could hold every slot, and the operator's next message sat at the
 gate behind them — queued, silent, and indistinguishable from a slow model.
 
-So the pool is **carved into lanes** rather than replaced by them: the host ceiling stays
-one semaphore, and each lane holds a second, narrower one that caps how much of that
-ceiling its kind of work may take. A run picks its lane from its own ``kind``, which is
-the whole mechanism — no call site threads a new argument, because every submitter
-already says what kind of work it is submitting.
+So the pool is **carved into lanes** rather than replaced by them: there is one host
+ceiling, and each lane caps how much of that ceiling its kind of work may take. A run picks
+its lane from its own ``kind``; one the operator writes into while it waits moves to theirs.
 
-**Lanes redistribute the ceiling; only the routine lane adds to it.** Two semaphores rather
-than one per lane because the alternative — a pool per lane — makes the machine's real
-limit the *sum* of the lanes, which is how a change meant to lower resource use quietly
-raises peak concurrency instead. The routine lane is the one deliberate exception: its
-slots are a reservation the operator configures, so peak concurrency is the ceiling plus
-that reservation. The operator's protection does not come from a bigger pool: it comes
-from the unattended lanes being capped well below the ceiling, so slots they can never
-hold are, by arithmetic, always there for a turn somebody is waiting on.
+**Lanes redistribute the ceiling; only the routine lane adds to it.** A pool per lane would
+make the machine's real limit the *sum* of the lanes. The routine lane is the one
+deliberate exception: its slots are a reservation the operator configures, so peak
+concurrency is the ceiling plus that reservation. The operator is protected by the
+unattended lanes being capped well below the ceiling: the slots they can never hold are
+always there for a turn somebody is waiting on.
 
 **The lanes are about who is waiting, not what the run does.** Every kind runs the same
 chat orchestrator over the same tools; they differ in whether somebody is sitting in front
@@ -40,7 +36,7 @@ out attended work.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Literal
@@ -152,46 +148,87 @@ class LaneLimits:
         return slots if lane == "routine" else min(self.ceiling, slots)
 
 
+@dataclass(eq=False)
+class _Waiter:
+    run_id: str
+    lane: Lane
+    granted: asyncio.Future[None]
+
+
 class LaneGate:
-    """The semaphores themselves, addressed by run kind.
+    """The slots themselves. A run starts once its lane and the ceiling both have room, so a
+    run held up by its own lane never sits on a slot of the ceiling. Two kinds that share a
+    lane share its slots; within what fits, the first to arrive goes first.
 
-    Two acquisitions per run, always in this order: the lane's own semaphore, then the
-    host ceiling. Lane-first is what makes the caps mean anything — a run that took the
-    ceiling first and then blocked at its lane gate would be sitting on a slot it cannot
-    use while an interactive turn queued behind it. Taken in one fixed order there is no
-    cycle to deadlock on, and the ceiling is only ever held by a run that is executing.
+    While ``strained`` answers yes, unattended runs start one at a time: each can bring a
+    virtual machine of its own, whichever model it uses. A parked run holds no slot, so one
+    waiting for an answer never holds the next one up."""
 
-    Holds one semaphore per lane rather than one per kind, so two kinds that share a
-    lane share its slots. Constructed outside any event loop (the registry is built at
-    app assembly, before the loop is running), which ``asyncio.Semaphore`` has allowed
-    since it stopped binding a loop at construction.
-    """
-
-    def __init__(self, limits: LaneLimits | None = None) -> None:
+    def __init__(
+        self, limits: LaneLimits | None = None, *, strained: Callable[[], bool] = lambda: False
+    ) -> None:
         self._limits: LaneLimits = limits or LaneLimits()
-        self._host: asyncio.Semaphore = asyncio.Semaphore(self._limits.ceiling)
-        self._semaphores: dict[Lane, asyncio.Semaphore] = {
-            lane: asyncio.Semaphore(self._limits.for_lane(lane)) for lane in LANES
-        }
+        self._strained: Callable[[], bool] = strained
+        self._used: dict[Lane, int] = dict.fromkeys(LANES, 0)
+        self._waiting: list[_Waiter] = []
 
     @property
     def limits(self) -> LaneLimits:
         return self._limits
 
-    @asynccontextmanager
-    async def slot(self, kind: str) -> AsyncGenerator[None]:
-        """Hold a slot for a run of this kind, for the duration of the block.
+    @property
+    def in_use(self) -> int:
+        """How many slots are held, in every lane."""
+        return sum(self._used.values())
 
-        A burst waits at its own lane's gate and nowhere else; what it waits for *after*
-        that gate is the one ceiling everything shares. Both permits are released on the
-        way out — on a normal return, on an exception, and on cancellation delivered
-        while still waiting — because that is what the two nested ``async with``\\ es
-        mean, and a permit leaked by a run that failed would narrow the lane for good.
-        """
-        lane = lane_for(kind)
-        if lane == "routine":
-            async with self._semaphores[lane]:
-                yield
-            return
-        async with self._semaphores[lane], self._host:
+    @asynccontextmanager
+    async def slot(self, kind: str, *, run_id: str = "") -> AsyncGenerator[None]:
+        """Hold a slot for a run of this kind, for the duration of the block. ``run_id`` is
+        what :meth:`promote` knows a waiting run by."""
+        waiter = _Waiter(run_id, lane_for(kind), asyncio.get_running_loop().create_future())
+        self._waiting.append(waiter)
+        self.serve()
+        try:
+            await waiter.granted
+        except asyncio.CancelledError:
+            if waiter in self._waiting:
+                self._waiting.remove(waiter)
+            else:
+                self._release(waiter.lane)
+            raise
+        try:
             yield
+        finally:
+            self._release(waiter.lane)
+
+    def promote(self, run_id: str) -> bool:
+        """Move a run still waiting for a slot to the interactive lane. False when it isn't
+        waiting."""
+        waiter = next((each for each in self._waiting if each.run_id == run_id), None)
+        if waiter is None:
+            return False
+        waiter.lane = "interactive"
+        self.serve()
+        return True
+
+    def _release(self, lane: Lane) -> None:
+        self._used[lane] -= 1
+        self.serve()
+
+    def _has_room(self, lane: Lane) -> bool:
+        if self._used[lane] >= self._limits.for_lane(lane):
+            return False
+        unattended = self.in_use - self._used["interactive"]
+        if lane != "interactive" and unattended and self._strained():
+            return False
+        shared = sum(count for each, count in self._used.items() if each != "routine")
+        return lane == "routine" or shared < self._limits.ceiling
+
+    def serve(self) -> None:
+        """Start every waiting run there is room for."""
+        for waiter in list(self._waiting):
+            # A cancelled waiter leaves by itself, once its task next runs.
+            if not waiter.granted.done() and self._has_room(waiter.lane):
+                self._waiting.remove(waiter)
+                self._used[waiter.lane] += 1
+                waiter.granted.set_result(None)

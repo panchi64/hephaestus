@@ -17,6 +17,8 @@ and opened on resolve. Resolution validates that tool-driving roles
 
 from __future__ import annotations
 
+import math
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -37,23 +39,18 @@ from services import embeddings, llm, reasoning
 from services.endpoint_spec import EndpointSpec
 from services.providers import DEFAULT_PROVIDER_ID, get_provider, one_shot_settings
 from services.providers.base import ModelLimits
+from services.server_identity import server_of
+
+#: How long an answer without a slot count is kept for a personal server, which may have been
+#: down or have had no model loaded when it was asked.
+_SLOTLESS_TTL_S = 60.0
 
 
-def _same_server(one: str, two: str) -> bool:
-    """Whether two configured base URLs address the same process.
-
-    Deliberately loose, and it can afford to be: the only thing this answers is a readout
-    label about a shared prompt cache, so a false negative shows one row fewer and a false
-    positive shows one row more. It exists because a single local server is routinely
-    configured twice — once per model, or once at the root and once at ``/v1``, both of
-    which llama.cpp serves the chat route on — and those are one cache.
-    """
-
-    def normalised(url: str) -> str:
-        trimmed = url.strip().rstrip("/").lower()
-        return trimmed.removesuffix("/v1")
-
-    return normalised(one) == normalised(two)
+@dataclass(frozen=True)
+class _KnownLimits:
+    limits: ModelLimits
+    #: On the monotonic clock.
+    expires_at: float
 
 
 @dataclass(frozen=True)
@@ -114,7 +111,7 @@ class ModelRegistry:
         # Discovered model limits, keyed (base_url, model) — see `_discover_limits`.
         # Process-local and rebuildable, so it is a cache and not state: losing it
         # costs one provider round-trip, never correctness.
-        self._model_limits: dict[tuple[str, str], ModelLimits] = {}
+        self._model_limits: dict[tuple[str, str], _KnownLimits] = {}
         # The implicit `main` chain, keyed by owner — see `implicit_main_binding`.
         # Same cache discipline as the windows above: process-local, rebuildable, and
         # dropped by `forget_implicit_main` on any endpoint write, because every input
@@ -158,7 +155,6 @@ class ModelRegistry:
         thinking: bool = False,
         effort: str | None = None,
         enabled: bool = True,
-        max_concurrent_runs: int | None = None,
     ) -> ModelEndpoint:
         self._validate_provider(provider, has_key=bool(api_key))
         endpoint = ModelEndpoint(
@@ -174,7 +170,6 @@ class ModelRegistry:
             thinking=thinking,
             effort=effort,
             enabled=enabled,
-            max_concurrent_runs=max_concurrent_runs,
         )
 
         def work(session: Session) -> ModelEndpoint:
@@ -193,8 +188,7 @@ class ModelRegistry:
     ) -> ModelEndpoint:
         """Apply field changes. ``api_key`` (plaintext, or "" to clear) is sealed
         before storage; ``model`` accepts "" to clear the default back to null;
-        ``max_concurrent_runs`` accepts 0 to clear it; every other key maps straight
-        onto the column."""
+        every other key maps straight onto the column."""
         current = await self.get_endpoint(owner_id, endpoint_id)  # ownership check
         # The provider/key pairing is validated against the *effective* state after
         # the change — switching to a key-requiring provider without a stored key, or
@@ -217,8 +211,6 @@ class ModelRegistry:
                     endpoint.model = str(value) if value else None
                 elif key == "effort":
                     endpoint.effort = str(value) if value else None
-                elif key == "max_concurrent_runs" and value == 0:
-                    endpoint.max_concurrent_runs = None
                 elif value is not None:
                     setattr(endpoint, key, value)
             endpoint.updated_at = datetime.now(UTC)
@@ -537,13 +529,21 @@ class ModelRegistry:
         about as often as the served model does — an uncached lookup would put an extra
         provider round-trip in front of each run for numbers that were already known.
         Keyed on the base URL rather than the endpoint id so re-pointing an endpoint
-        can't serve limits discovered from the server it used to be."""
+        can't serve limits discovered from the server it used to be.
+
+        A personal server's answer without a slot count expires (``_SLOTLESS_TTL_S``)."""
         key = (spec.base_url, spec.model)
-        if key not in self._model_limits:
-            self._model_limits[key] = await get_provider(spec.provider).model_limits(
-                spec.base_url, spec.api_key, spec.model, client=self._http_client
-            )
-        return self._model_limits[key]
+        known = self._model_limits.get(key)
+        if known is not None and time.monotonic() < known.expires_at:
+            return known.limits
+        limits = await get_provider(spec.provider).model_limits(
+            spec.base_url, spec.api_key, spec.model, client=self._http_client
+        )
+        settled = limits.parallel_slots is not None or not server_of(spec.base_url).personal
+        self._model_limits[key] = _KnownLimits(
+            limits, math.inf if settled else time.monotonic() + _SLOTLESS_TTL_S
+        )
+        return limits
 
     def forget_implicit_main(self) -> None:
         """Drop the memoized implicit `main` — after any endpoint create/update/delete,
@@ -684,7 +684,7 @@ class ModelRegistry:
             utility = await self.resolve_specs("utility", owner_id=owner_id)
         except DegradedCapabilityError, NotFoundError:
             return True
-        return _same_server(utility[0].base_url, main[0].base_url)
+        return server_of(utility[0].base_url).origin == server_of(main[0].base_url).origin
 
     async def resolve_vision(self, owner_id: str) -> Model:
         """A vision-capable model for OCR/extraction of scanned PDFs (`UP-2`).
@@ -701,7 +701,8 @@ class ModelRegistry:
         ]
         if not endpoints:
             raise DegradedCapabilityError("no vision-capable model endpoint configured")
-        return llm.build_chain([self._to_spec(endpoint, "vision") for endpoint in endpoints])
+        specs = [self._to_spec(endpoint, "vision") for endpoint in endpoints]
+        return llm.build_chain(specs, self._gate)
 
     async def main_context_window(self, owner_id: str) -> int | None:
         """The default ``main`` chain head's context window — the ceiling the composer's
@@ -885,7 +886,6 @@ class ModelRegistry:
             effort=reasoning.parse_effort(endpoint.effort),
             endpoint_id=endpoint.id,
             name=endpoint.name,
-            max_concurrent_runs=endpoint.max_concurrent_runs,
         )
 
     def _validate_provider(self, provider: str, *, has_key: bool) -> None:
