@@ -46,7 +46,7 @@ class EndpointSpec:
         return Endpoint(
             id=self.endpoint_id,
             name=self.name,
-            capacity=self.max_concurrent_runs or self.parallel_slots,
+            slots=self.max_concurrent_runs or self.parallel_slots,
             model=self.model,
             # Hosted rows stay apart even at one address: each key has its own allowance.
             server=server.origin if server.personal else "",

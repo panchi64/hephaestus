@@ -103,7 +103,7 @@ async def test_a_gated_registry_wraps_the_primary_and_names_its_capacity():
 
     resolved = await reg.resolve_detailed("main", owner_id=OWNER)
     assert resolved.endpoint == Endpoint(
-        id=primary.id, name="a", capacity=2, model="m1", server="http://a:80", personal=True
+        id=primary.id, name="a", slots=2, model="m1", server="http://a:80", personal=True
     )
     assert isinstance(resolved.model, FallbackModel)
     head, tail = resolved.model.models
@@ -113,7 +113,7 @@ async def test_a_gated_registry_wraps_the_primary_and_names_its_capacity():
     _ = await reg.update_endpoint(OWNER, primary.id, max_concurrent_runs=0)
     cleared = await reg.resolve_detailed("main", owner_id=OWNER)
     assert cleared.endpoint is not None
-    assert cleared.endpoint.capacity is None
+    assert cleared.endpoint.slots is None
 
 
 async def test_unbound_utility_is_degraded():

@@ -102,6 +102,8 @@ class Run:
     # Work that may finish after the run ends (an auto-title); the registry waits on or stops it.
     afterwork: TaskSet = field(default_factory=lambda: TaskSet("run afterwork"))
     cancel_requested: bool = False
+    # The operator wrote into this run while it waited, so it waits as one of theirs.
+    promoted: bool = False
     # False for a sub-agent's report-only turn: what arrives meanwhile waits for a turn
     # that can act on it.
     takes_messages: bool = True

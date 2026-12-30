@@ -36,9 +36,10 @@ class StoredDecision(BaseModel):
 
 
 class StoredEndpoint(BaseModel):
+    """What the restored run is shown as waiting on; its resume resolves the endpoint anew."""
+
     id: str
     name: str
-    capacity: int | None = None
 
 
 PAYLOAD_VERSION = 1
@@ -104,9 +105,7 @@ def encode_park(parked: ParkedTurn, run: Run) -> str:
         endpoint_id=parked.endpoint_id,
         model=parked.model,
         endpoint=(
-            StoredEndpoint(id=endpoint.id, name=endpoint.name, capacity=endpoint.capacity)
-            if endpoint is not None
-            else None
+            StoredEndpoint(id=endpoint.id, name=endpoint.name) if endpoint is not None else None
         ),
         max_requests=parked.max_requests,
         requests_used=parked.requests_used,
@@ -162,7 +161,7 @@ def decode_park(payload: str, *, kind: str) -> tuple[ParkedTurn, Endpoint | None
         ledger_prompt_message_id=stored.ledger_prompt_message_id,
     )
     endpoint = (
-        Endpoint(stored.endpoint.id, stored.endpoint.name, stored.endpoint.capacity)
+        Endpoint(stored.endpoint.id, stored.endpoint.name)
         if stored.endpoint is not None
         else None
     )

@@ -27,7 +27,7 @@ from services.conversations import ConversationStore
 from services.gated_model import EndpointGatedModel
 
 ANSWER_S = 0.4
-ENDPOINT = Endpoint(id="local", name="local", capacity=1)
+ENDPOINT = Endpoint(id="local", name="local", slots=1)
 
 
 class OneSlotServer:

@@ -20,11 +20,22 @@ class RunStarted(Body):
 
 class RunQueued(Body):
     """The run is waiting for its model endpoint, at ``position`` in that endpoint's line.
-    Sent again whenever the position moves; ``run.started`` ends the wait. Added in v1.1."""
+    Sent again whenever this changes. ``run.started`` ends the wait, or ``run.dequeued`` for
+    a run that had already started and stepped aside.
+
+    ``can_pause``: unattended work holds a place it can be asked to give up
+    (``POST /runs/{id}/make-room``)."""
 
     type: Literal["run.queued"] = "run.queued"
     position: int
     endpoint: str
+    can_pause: bool = False
+
+
+class RunDequeued(Body):
+    """A started run that had stepped aside goes on."""
+
+    type: Literal["run.dequeued"] = "run.dequeued"
 
 
 class RunEnded(Body):

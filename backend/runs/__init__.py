@@ -15,7 +15,14 @@ See docs/architecture/README.md.
 from __future__ import annotations
 
 from . import events
-from .endpoint_gate import Endpoint, EndpointGate, outside_lease
+from .endpoint_gate import (
+    Endpoint,
+    EndpointGate,
+    WaitListener,
+    lacks_place,
+    outside_lease,
+    take_place_back,
+)
 from .events import (
     DEFAULT_CONTEXT_THRESHOLDS,
     INJECTED_TEXT_LIMIT,
@@ -57,6 +64,7 @@ from .events import (
     QuestionAsked,
     QuestionOption,
     QuestionSpec,
+    RunDequeued,
     RunEnded,
     RunError,
     RunMetrics,
@@ -105,7 +113,10 @@ __all__ = [
     "LaneLimits",
     "Endpoint",
     "EndpointGate",
+    "WaitListener",
+    "lacks_place",
     "outside_lease",
+    "take_place_back",
     "served_timeout",
     "RUN_KINDS",
     "RunKind",
@@ -142,6 +153,7 @@ __all__ = [
     "parse_last_event_id",
     # event bodies (re-exported for producers)
     "RunStarted",
+    "RunDequeued",
     "RunQueued",
     "RunMetrics",
     "DEFAULT_CONTEXT_THRESHOLDS",

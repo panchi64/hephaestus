@@ -62,7 +62,7 @@ def _record_resolution(monkeypatch: pytest.MonkeyPatch, subagent_bound: bool = F
         return replace(
             resolved,
             label=f"{role}:{override_endpoint_id}/{override_model}",
-            endpoint=Endpoint(id=endpoint_id, name=endpoint_id, capacity=None),
+            endpoint=Endpoint(id=endpoint_id, name=endpoint_id),
             model_name=override_model or f"{role}-model",
         )
 

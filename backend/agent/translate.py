@@ -45,6 +45,8 @@ from runs import (
     ToolImage,
     ToolPreparing,
     ToolStarted,
+    lacks_place,
+    take_place_back,
 )
 from services.conversation_view import file_diff, tool_images
 from services.operator_blocks import operator_blocks
@@ -333,6 +335,10 @@ async def stream_agent_run[DepsT](
     timer = run.timer
     async for node in agent_run:
         if Agent.is_model_request_node(node):
+            # Before the hook drains the inbox, so messages sent during the wait join in.
+            if lacks_place():
+                async with run.keepalive():
+                    await take_place_back()
             if on_request_node is not None:
                 await on_request_node(node)
             step += 1

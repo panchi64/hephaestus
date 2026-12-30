@@ -17,8 +17,8 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from runs import Endpoint, EndpointGate, served_timeout
 from services.gated_model import EndpointGatedModel
 
-ONE = Endpoint(id="ep", name="local", capacity=1)
-TWO = Endpoint(id="other", name="other", capacity=1)
+ONE = Endpoint(id="ep", name="local", slots=1)
+TWO = Endpoint(id="other", name="other", slots=1)
 
 
 async def _hold(gate: EndpointGate, endpoint: Endpoint, seconds: float) -> None:

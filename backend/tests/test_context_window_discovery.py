@@ -577,10 +577,10 @@ async def test_a_llama_cpp_servers_slot_count_becomes_its_endpoints_run_capacity
         base_url="http://s/v1", model="m", endpoint_id="ep", name="local", parallel_slots=1
     )
     endpoint = Endpoint(
-        id="ep", name="local", capacity=1, model="m", server="http://s:80", personal=True
+        id="ep", name="local", slots=1, model="m", server="http://s:80", personal=True
     )
     assert spec.gate_endpoint() == endpoint
-    assert replace(spec, max_concurrent_runs=3).gate_endpoint() == replace(endpoint, capacity=3)
+    assert replace(spec, max_concurrent_runs=3).gate_endpoint() == replace(endpoint, slots=3)
 
 
 async def test_lm_studio_reports_the_slots_of_the_instance_it_has_loaded():
