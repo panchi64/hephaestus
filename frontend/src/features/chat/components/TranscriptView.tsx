@@ -18,6 +18,7 @@ import type { TranscriptFollow } from "../transcriptScroll";
 import type { ChatViewport } from "../useChatViewport";
 import { messageEdit, type MessageEdit } from "../messageEdits";
 import { screenshotIndex } from "../screenshots";
+import { createWorkPlacement } from "../workPlacement";
 import { TranscriptContexts } from "./TranscriptContexts";
 import { InboxRows } from "./InboxRows";
 import { MessageItem } from "./MessageItem";
@@ -82,14 +83,20 @@ export function TranscriptView(props: TranscriptViewProps): JSX.Element {
     });
   });
 
+  const work = createWorkPlacement();
+
   return (
     <TranscriptContexts
       sending={props.stream.sending}
       screenshots={screenshots}
+      workPlacement={work.placement}
     >
       <div class="relative flex min-h-0 flex-1 flex-col">
         <div
-          ref={props.scroll.ref}
+          ref={(el) => {
+            props.scroll.ref(el);
+            work.paneRef(el);
+          }}
           tabindex={-1}
           onScroll={() => props.scroll.onScroll()}
           /* The vertical padding must match the mask's insets. The mask makes this a backdrop
@@ -104,6 +111,7 @@ export function TranscriptView(props: TranscriptViewProps): JSX.Element {
         >
           {/* A send's reserved room goes on this wrapper, not on the observed content. */}
           <div
+            ref={work.columnRef}
             class={props.measure}
             style={{
               "min-height":

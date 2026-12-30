@@ -1,4 +1,4 @@
-/** What a folded run of work amounts to: its last step and how many it holds. */
+/** What a stretch of work amounts to: its latest step, its reason, and a mark per step. */
 
 import { plural } from "~/lib/format";
 import type { IconName, Tick } from "~/ui";
@@ -23,16 +23,6 @@ export interface WorkStep {
   agent?: string;
   /** It ended in an error. */
   failed?: true;
-}
-
-export interface WorkShape {
-  /** The run's most recent step. Undefined only for a run with nothing in it. */
-  latest?: WorkStep;
-  /** The block `latest` was read off. The row keys its reveal on this, so a new step
-   *  replays the arrival and a re-render of the same one does not. */
-  latestId?: string;
-  /** How many rows expanding would reveal, one per group. */
-  steps: number;
 }
 
 const failure = (failed: boolean): Pick<WorkStep, "failed"> =>
@@ -84,22 +74,20 @@ function reasonOf(block: AssistantBlock): string | undefined {
 function lastOf<T>(
   groups: BlockGroup[],
   pick: (block: AssistantBlock) => T | undefined,
-): { value: T; id: string } | undefined {
+): T | undefined {
   for (let g = groups.length - 1; g >= 0; g--) {
     const blocks = groups[g].blocks;
     for (let b = blocks.length - 1; b >= 0; b--) {
       const value = pick(blocks[b]);
-      if (value !== undefined) return { value, id: blocks[b].id };
+      if (value !== undefined) return value;
     }
   }
   return undefined;
 }
 
-/** Asked of the whole run, where the shape is asked of the fold, and past steps that gave no
- *  reason, so the header doesn't blank while the model thinks. */
-export function latestReason(groups: BlockGroup[]): string | undefined {
-  return lastOf(groups, reasonOf)?.value;
-}
+/** Reads past steps that gave no reason, so it doesn't blank while the model thinks. */
+export const latestReason = (groups: BlockGroup[]): string | undefined =>
+  lastOf(groups, reasonOf);
 
 /** A step still going, or parked on the operator. */
 function isUnfinished(block: AssistantBlock): boolean {
@@ -120,38 +108,115 @@ const stepName = ({ label, agent, detail }: WorkStep): string => {
   return what ? `${label} · ${what}` : label;
 };
 
-/** Every step of a run as a mark. A failure stands only where the run ended on it, and a call
- *  cut off with its turn (`live` false) is not still going. */
-export function workTicks(groups: BlockGroup[], live: boolean): WorkTick[] {
-  const steps = groups.flatMap(({ kind, blocks }) => {
-    // Injected context is no step the model took, and is gone once the turn settles.
-    if (kind === "context") return [];
-    const found = blocks.flatMap((block) => {
-      const step = stepOf(block);
-      return step ? [{ step, unfinished: isUnfinished(block) }] : [];
-    });
-    return found.length > 0 ? [found] : [];
-  });
-  return steps.map((found, i): WorkTick => {
+/** What is known of a turn's progress beyond its blocks. */
+export interface Progress {
+  live: boolean;
+  /** The reasoning still arriving, which its block doesn't say of itself. */
+  thinkingId?: string;
+}
+
+interface FoundStep {
+  id: string;
+  step: WorkStep;
+  unfinished: boolean;
+}
+
+/** A group's steps. Injected context is none: the model didn't take it, and it is gone once
+ *  the turn settles. */
+const stepsIn = (group: BlockGroup, progress: Progress): FoundStep[] =>
+  group.kind === "context"
+    ? []
+    : group.blocks.flatMap((block) => {
+        const step = stepOf(block);
+        const { id } = block;
+        const unfinished = isUnfinished(block) || id === progress.thinkingId;
+        return step ? [{ id, step, unfinished }] : [];
+      });
+
+/** The steps going on right now. */
+export const liveSteps = (
+  groups: BlockGroup[],
+  progress: Progress,
+): { id: string; step: WorkStep }[] =>
+  progress.live
+    ? groups
+        .flatMap((group) => stepsIn(group, progress))
+        .filter(({ unfinished }) => unfinished)
+    : [];
+
+/** Every step of a turn as a mark, with a gap before each stretch but the first. A failure
+ *  stands only where the turn ended on it, and a call cut off with its turn is not going. */
+export function workTicks(
+  stretches: BlockGroup[][],
+  progress: Progress,
+): WorkTick[] {
+  const steps = stretches.flatMap((groups) =>
+    groups
+      .map((group) => stepsIn(group, progress))
+      .filter((found) => found.length > 0)
+      .map((found, i) => ({ found, starts: i === 0 })),
+  );
+  return steps.map(({ found, starts }, i): WorkTick => {
     const last = found[found.length - 1].step;
     const unfinished = found.find((each) => each.unfinished)?.step;
     const broken = found.findLast(({ step }) => step.failed)?.step;
-    const failure = broken ? { failed: true as const } : {};
+    const more = {
+      ...(broken ? { failed: true as const } : {}),
+      ...(starts && i > 0 ? { gap: true as const } : {}),
+    };
     if (unfinished)
-      return live
-        ? { state: "live", label: stepName(unfinished), ...failure }
+      return progress.live
+        ? { state: "live", label: stepName(unfinished), ...more }
         : {
             state: "passed",
             label: `${stepName(unfinished)} · stopped`,
-            ...failure,
+            ...more,
           };
-    if (!broken) return { state: "done", label: stepName(last) };
+    if (!broken) return { state: "done", label: stepName(last), ...more };
     return {
       state: last.failed && i === steps.length - 1 ? "failed" : "passed",
       label: `${stepName(broken)} · failed`,
-      ...failure,
+      ...more,
     };
   });
+}
+
+/** Neighbouring marks joined until no more than `limit` are left. One that stands for several
+ *  keeps the state among them that matters most. */
+export function mergeTicks(ticks: WorkTick[], limit: number): WorkTick[] {
+  if (ticks.length <= limit) return ticks;
+  const size = Math.ceil(ticks.length / Math.max(1, limit));
+  const out: WorkTick[] = [];
+  for (let from = 0; from < ticks.length; from += size) {
+    const run = ticks.slice(from, from + size);
+    const state =
+      (["live", "failed", "passed"] as const).find((each) =>
+        run.some((tick) => tick.state === each),
+      ) ?? "done";
+    out.push(
+      run.length === 1
+        ? { ...run[0], gap: undefined }
+        : {
+            state,
+            label: workTicksLabel(run),
+            ...(run.some((tick) => tick.failed) ? { failed: true } : {}),
+          },
+    );
+  }
+  return out;
+}
+
+/** A vertical mark and the space under it, and the extra space between two stretches, in px:
+ *  `TickStrip`'s own. */
+const MARK_PX = 6;
+const GAP_PX = 6;
+
+/** The marks of a turn, joined where they would stand taller than `height`. */
+export function fitTicks(ticks: WorkTick[], height: number): WorkTick[] {
+  const gaps = ticks.filter((tick) => tick.gap).length;
+  return ticks.length * MARK_PX + gaps * GAP_PX <= height
+    ? ticks
+    : mergeTicks(ticks, Math.floor(height / MARK_PX));
 }
 
 /** What `workTicks` shows, in words. */
@@ -161,11 +226,6 @@ export function workTicksLabel(ticks: WorkTick[]): string {
   return failed > 0 ? `${steps}, ${failed} failed` : steps;
 }
 
-/** The latest step and the fold's size. A failure the run went on from is routine, so the
- *  fold's one row keeps quiet about it. One it ended on is marked, or it reads as done. */
-export function workShape(groups: BlockGroup[]): WorkShape {
-  const last = lastOf(groups, stepOf);
-  return last
-    ? { latest: last.value, latestId: last.id, steps: groups.length }
-    : { steps: groups.length };
-}
+/** Undefined only for a run with nothing in it. */
+export const latestStep = (groups: BlockGroup[]): WorkStep | undefined =>
+  lastOf(groups, stepOf);

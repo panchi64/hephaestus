@@ -1,0 +1,379 @@
+/**
+ * A turn's work beside its answer, in the real app: a run streams in, and the text being read
+ * keeps its place through every hand-over. `blocks.test.ts` holds what goes where;
+ * `workPlacement.test.ts` holds the widths.
+ */
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  test,
+} from "bun:test";
+import { useDevServer, waitFor } from "../../../test/devServer";
+import {
+  EMPTY_WORKSPACE,
+  eventStream,
+  json,
+  OPENING,
+  useStandInBackend,
+} from "../../../test/standInBackend";
+
+const NOW = new Date().toISOString();
+const ANSWER =
+  "Orders are lost after the third retry. Nothing reads that queue.";
+const FIRST = "I'll start with the queue.";
+const SECOND = "Retries are set in config. Checking the tests.";
+
+const question = {
+  id: "u",
+  role: "user",
+  content: "Where do orders go?",
+  tools: [],
+  created_at: NOW,
+};
+const call = (id: string, name: string, over: object = {}) => ({
+  id,
+  name,
+  args: { path: `src/${id}.py` },
+  status: "ok",
+  result: "12 lines",
+  ...over,
+});
+const settled = (tools: ReturnType<typeof call>[]) => ({
+  id: "a",
+  role: "assistant",
+  content: ANSWER,
+  tools,
+  segments: [
+    ...tools.map(({ id }) => ({ kind: "tool", tool_call_id: id })),
+    { kind: "text", text: ANSWER },
+  ],
+  created_at: NOW,
+});
+const agent = {
+  id: "s1",
+  conversation_id: "c1",
+  run_id: "r1",
+  handle: "finder",
+  callsign: "KALĒ-01",
+  agent_class: "Kourai",
+  name: "explorer",
+  task: "Look for the queue.",
+  tasks: [],
+  status: "running",
+  summary: null,
+  error: null,
+  context_used: null,
+  context_window: null,
+  started_at: NOW,
+  ended_at: null,
+  parent_conversation_id: "t",
+  depth: 1,
+  opened: false,
+};
+
+let messages: object[] = [];
+let agents: object[] = [];
+let running = false;
+let run: ReadableStreamDefaultController<string> | undefined;
+let seq = 0;
+const say = (type: string, payload: object = {}): void =>
+  run?.enqueue(
+    `id: ${++seq}\ndata: ${JSON.stringify({ type, seq, ts: NOW, ...payload })}\n\n`,
+  );
+const hangUp = (): void => {
+  running = false;
+  run?.close();
+  run = undefined;
+};
+const read = (id: string): void =>
+  say("tool.started", {
+    tool_call_id: id,
+    name: "files_read_file",
+    args: { path: `src/${id}.py` },
+  });
+const done = (id: string): void =>
+  say("tool.completed", {
+    tool_call_id: id,
+    name: "files_read_file",
+    result: "12 lines",
+  });
+
+const row = {
+  id: "t",
+  title: "Lost orders",
+  private: false,
+  created_at: NOW,
+  updated_at: NOW,
+  message_count: 2,
+  preview: null,
+  model: null,
+};
+useStandInBackend({ ...OPENING, ...EMPTY_WORKSPACE }, (pathname) => {
+  if (pathname === "/conversations") return json([row]);
+  if (pathname === "/conversations/t/subagents")
+    return json({ subagents: agents, latest_run_id: null });
+  if (pathname === "/conversations/t")
+    return json({
+      ...row,
+      messages,
+      context: null,
+      permission_level: "auto",
+      active_run: running
+        ? {
+            id: "run",
+            kind: "chat",
+            status: "running",
+            last_seq: 0,
+            prompt_message_id: "u",
+          }
+        : null,
+    });
+  if (pathname === "/runs/run/events")
+    return eventStream((controller) => {
+      run = controller;
+      seq = 0;
+      say("run.started", { run_id: "run", kind: "chat", protocol_version: 1 });
+    });
+  return undefined;
+});
+const ORIGIN = useDevServer();
+
+let view: Bun.WebView;
+const js = <T>(source: string): Promise<T> => view.evaluate<T>(source);
+const until = (what: string, source: string): Promise<void> =>
+  waitFor(what, async () => Boolean(await js(source)), 15_000, 30);
+const shows = (text: string): Promise<void> =>
+  until(
+    text,
+    `document.querySelector("main").innerText.includes(${JSON.stringify(text)})`,
+  );
+const LANE = `document.querySelector('main section[aria-label="Work"]')`;
+const WORK = `document.querySelector('main button[aria-label^="Work, "]')`;
+/** The box of the passage in the chat, not the log, that holds `text`. */
+const boxOf = (text: string): Promise<{ x: number; y: number; w: number }> =>
+  js(`(() => {
+    const el = [...document.querySelectorAll("main .heph-prose")].find((e) => e.textContent.includes(${JSON.stringify(text)}));
+    const { x, y, width } = el.getBoundingClientRect();
+    return { x: Math.round(x), y: Math.round(y), w: Math.round(width) };
+  })()`);
+const inChat = (text: string): Promise<boolean> =>
+  js(
+    `[...document.querySelectorAll("main .heph-prose")].some((e) => e.textContent.includes(${JSON.stringify(text)}))`,
+  );
+const settle = (): Promise<void> => Bun.sleep(400);
+
+async function open(width: number): Promise<void> {
+  await view.navigate(`${ORIGIN}/chat/t`);
+  await view.resize(width, 900);
+  await shows("Where do orders go?");
+  // The turns rise as they arrive.
+  await settle();
+}
+
+beforeAll(() => {
+  view = new Bun.WebView({ headless: true, width: 1920, height: 900 });
+});
+afterEach(async () => {
+  expect(await js("globalThis.__SOLID_DIAGNOSTIC_STACKS__")).toEqual([]);
+});
+afterAll(() => view.close());
+
+describe("a run played through", () => {
+  test.each([
+    ["lane", 1920],
+    ["ribbon", 1300],
+    ["strip", 900],
+  ])(
+    "beside a %s, what is being read keeps its place",
+    async (placement, width) => {
+      messages = [question];
+      agents = [];
+      running = true;
+      run = undefined;
+      await open(width);
+      await waitFor("the run to be followed", async () => !!run, 15_000, 30);
+
+      say("answer.delta", { text: FIRST });
+      await shows(FIRST);
+      read("queue");
+      await until("the work", `!!(${LANE} ?? ${WORK})`);
+      expect(await js<boolean>(`!!${LANE}`)).toBe(placement === "lane");
+      expect(await inChat(FIRST)).toBe(true);
+      expect(
+        await js<boolean>(
+          `!!document.querySelector("main .heph-prose-pending")`,
+        ),
+      ).toBe(true);
+      await settle();
+      const reading = await boxOf(FIRST);
+
+      done("queue");
+      say("answer.delta", { text: SECOND });
+      await until("the newer message", `(${inChatSource(SECOND)})`);
+      expect(await inChat(FIRST)).toBe(false);
+      await settle();
+      expect(await boxOf(SECOND)).toEqual(reading);
+
+      read("tests");
+      done("tests");
+      say("answer.delta", { text: ANSWER });
+      await until("the answer", `(${inChatSource("third retry")})`);
+      await settle();
+      const streaming = await boxOf("third retry");
+      expect(streaming).toEqual(reading);
+
+      running = false;
+      messages = [
+        question,
+        settled([
+          call("queue", "files_read_file"),
+          call("tests", "files_read_file"),
+        ]),
+      ];
+      say("run.ended", { outcome: "done", detail: null });
+      hangUp();
+      await until("the lane to give way", `!${LANE} && !!${WORK}`);
+      await settle();
+      expect(await boxOf("third retry")).toEqual(streaming);
+      expect(await js<string>(`${WORK}.ariaLabel`)).toBe("Work, 2 steps");
+    },
+    60_000,
+  );
+});
+
+describe("the log of a finished turn", () => {
+  const OPEN = `document.querySelector(".fixed.z-50 [data-stretch]")`;
+  beforeAll(() => {
+    running = false;
+    messages = [question, settled([call("a", "files_read_file")])];
+  });
+
+  test("in the ribbon, opens over the chat by keyboard and shuts with Escape", async () => {
+    await open(1300);
+    await until("the ribbon", `!!${WORK}`);
+    const before = await boxOf("third retry");
+    await js(`${WORK}.focus()`);
+    await view.press("Enter");
+    await until("the panel", `!!${OPEN}`);
+    expect(await boxOf("third retry")).toEqual(before);
+    await view.press("Escape");
+    await until("the panel to close", `!${OPEN}`);
+    expect(await js<boolean>(`document.activeElement === ${WORK}`)).toBe(true);
+  }, 60_000);
+
+  test("in a wide window, opens as the lane, and a stretch opens the panel", async () => {
+    await open(1920);
+    await until("the ribbon", `!!${WORK}`);
+    const before = await boxOf("third retry");
+    await js(`${WORK}.click()`);
+    await until("the lane", `!!${LANE}`);
+    await settle();
+    expect(await boxOf("third retry")).toEqual(before);
+    await js(
+      `[...${LANE}.querySelectorAll("button")].find((b) => b.textContent.includes("1 step")).click()`,
+    );
+    await until("the panel", `!!${OPEN}`);
+    await view.press("Escape");
+    await until("the panel to close", `!${OPEN}`);
+  }, 60_000);
+
+  test("opens in place where there is no margin", async () => {
+    await open(900);
+    await until("the strip", `!!${WORK}`);
+    await js(`${WORK}.click()`);
+    await until("the rows", `!!document.querySelector("main [data-stretch]")`);
+  }, 60_000);
+});
+
+test("a platform failure and a running sub-agent stay in the chat", async () => {
+  running = false;
+  agents = [agent];
+  messages = [
+    question,
+    settled([
+      call("a", "files_read_file"),
+      call("b", "files_read_file", {
+        status: "error",
+        error: "The disk went away",
+        platform: true,
+      }),
+      call("c", "agents_spawn", { agent: "finder" }),
+    ]),
+  ];
+  await open(1300);
+  await until("the ribbon", `!!${WORK}`);
+  expect(
+    await js<boolean>(`!!document.querySelector("main [data-stretch]")`),
+  ).toBe(false);
+  await shows("The disk went away");
+  await shows("KALĒ-01 · finder");
+
+  // The side panel takes the margin, and gives it back.
+  await view.resize(1920, 900);
+  await settle();
+  await js(`${WORK}.click()`);
+  await until("the lane", `!!${LANE}`);
+  await js(
+    `document.querySelector('button[aria-label="Open side panel"]').click()`,
+  );
+  await until("the ribbon again", `!${LANE} && !!${WORK}`);
+  await js(
+    `document.querySelector('button[aria-label="Close side panel"]').click()`,
+  );
+  await until("the lane again", `!!${LANE}`);
+}, 60_000);
+
+test("an approval is asked for in the composer's place while the work waits", async () => {
+  running = true;
+  agents = [];
+  run = undefined;
+  messages = [question];
+  await open(1920);
+  await waitFor("the run to be followed", async () => !!run, 15_000, 30);
+  read("queue");
+  done("queue");
+  say("tool.started", { tool_call_id: "m", name: "mail_send", args: {} });
+  say("approval.required", {
+    tool_call_id: "m",
+    name: "mail_send",
+    args: {},
+    summary: "Send the report to Dana",
+    explanation: null,
+  });
+  await shows("Send the report to Dana");
+  await shows("Waiting for your approval");
+  hangUp();
+}, 60_000);
+
+test("reasoning is a live step, and its text streams once it is opened", async () => {
+  running = true;
+  run = undefined;
+  messages = [question];
+  await open(1920);
+  await waitFor("the run to be followed", async () => !!run, 15_000, 30);
+  say("thinking.delta", { text: "The queue is first. " });
+  await until("the lane", `!!${LANE}?.innerText.includes("Reasoning")`);
+  expect(await js<string>("document.body.innerText")).not.toContain(
+    "The queue is first.",
+  );
+  await js(
+    `[...${LANE}.querySelectorAll("button")].find((b) => b.textContent.includes("Reasoning")).click()`,
+  );
+  await until(
+    "the text",
+    `document.body.textContent.includes("The queue is first.")`,
+  );
+  say("thinking.delta", { text: "Then the worker." });
+  await until(
+    "more of it",
+    `document.body.textContent.includes("Then the worker.")`,
+  );
+  hangUp();
+}, 60_000);
+
+function inChatSource(text: string): string {
+  return `[...document.querySelectorAll("main .heph-prose")].some((e) => e.textContent.includes(${JSON.stringify(text)}))`;
+}

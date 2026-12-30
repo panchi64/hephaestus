@@ -508,7 +508,7 @@ behind it — an overlay over the transcript, a dialog over a working page.
 ### Permitted animations
 
 - Eased (human): the reveal above, hover and focus transitions, height on disclosure, ambient state colour (240ms).
-- **The trace-in** (`.heph-trace-*`) — a row arriving on a trunk. The construction reveal's sentence at the size of one line: the elbow hanging the row off its parent draws itself down and then across (overlapping, so it reads as one L), and the row resolves out of the ordinary blur-fade as the stroke reaches it. The stroke arrives **charged**: the elbow, its length of trunk and the socket's outline around the row's glyph land in the info tone and cool to their own colour over 240ms, and one band of light crosses the row's text from the socket outward — every segment clips the same band, so it reads as one sweep across the row, not one per segment. No phase runs past 240ms, the whole gesture is over by ~420ms, and nothing waits on it. The row's label speaks `meta` at the dim tone — it recedes under the header's reason, the line meant to be read first. The socket and the label are the whole work log's voice: open, the log is drawn as a schematic — one trunk down from the header's chevron, an elbow into each row's socket, a script's calls branching off the script's own socket, the chevron at the row's far end. The socket's **outline says what kind of thing the row is**: a square for a tool call (work, a building block), a diamond for context read into the model (an opened skill, a recalled memory, the plan read back), a circle for reasoning, and a square pointing right for a brief or message sent to a sub-agent — pointing left on the report that comes back. Every outline shares one centre and the glyph is 12px in all of them, so the glyphs stand in one column. A row the chassis put there rather than the model (injected context) hangs off a **dashed** elbow into a dashed outline, which is what tells the two apart now that no row has a card to refuse; and the running row's length of trunk and its elbow turn `info`. **It plays on arrival and nowhere else.** A row traces in when its id is new to the trunk: a work log's row that a streaming run just added, and an agent thread the latest read of the thread list put under its parent in the rail. A row that only moves — a settled call leaving the pinned run for the fold or the collapsed log's latest slot — is not an arrival and stays still, as does everything on a thread opening, a log folding open, or a list re-read that added nothing. Lighting a row that had merely moved is what put the glow on the previous call instead of the new one.
+- **The trace-in** (`.heph-trace-*`) — a row arriving on a trunk. The construction reveal's sentence at the size of one line: the elbow hanging the row off its parent draws itself down and then across (overlapping, so it reads as one L), and the row resolves out of the ordinary blur-fade as the stroke reaches it. The stroke arrives **charged**: the elbow, its length of trunk and the socket's outline around the row's glyph land in the info tone and cool to their own colour over 240ms, and one band of light crosses the row's text from the socket outward — every segment clips the same band, so it reads as one sweep across the row, not one per segment. No phase runs past 240ms, the whole gesture is over by ~420ms, and nothing waits on it. The row's label speaks `meta` at the dim tone, so it recedes under what the row is about. The socket and the label are the work log's voice (§10.12b): the log is drawn as a schematic — one trunk, an elbow into each row's socket, the model's remarks between the rows, a script's calls branching off the script's own socket, the chevron at the row's far end. The socket's **outline says what kind of thing the row is**: a square for a tool call (work, a building block), a diamond for context read into the model (an opened skill, a recalled memory, the plan read back), a circle for reasoning, and a square pointing right for a brief or message sent to a sub-agent — pointing left on the report that comes back. Every outline shares one centre and the glyph is 12px in all of them, so the glyphs stand in one column. A row the chassis put there rather than the model (injected context) hangs off a **dashed** elbow into a dashed outline, which is what tells the two apart now that no row has a card to refuse; and the running row's length of trunk and its elbow turn `info`. **It plays on arrival and nowhere else.** A row traces in when its id is new to the trunk: a work log's row that a streaming run just added, and an agent thread the latest read of the thread list put under its parent in the rail. A row that only moves is not an arrival and stays still, as does everything on a thread opening, a log opening, or a list re-read that added nothing. Lighting a row that had merely moved is what put the glow on the previous call instead of the new one.
 - Stepped (machine): caret blink, the work patterns (§10.21), the braille throbber (`⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`) as a "working now" indicator where one character fits, the loading ellipsis (no dots to three, 400ms a step, read off the page clock so every label ticks on one beat and a pending button's dots carry into the splash; still in a hidden tab, a static `…` under reduced motion), live-state pulse, the action tier's waiting square (`steps(2)`, 1.2s; static under reduced motion, §10.18), value tick-over, **the reasoning wall** (§10.10).
 
 The chat transcript is where the two registers are visible at once, and it is the reference implementation: the mono reasoning wall lands hard, the sans answer beneath it eases in token by token.
@@ -648,7 +648,7 @@ Row states:
 
 **One name on every surface:** callsign, then job name (`subagentName`). The class shows only in the agent's own view.
 
-**The launch row** (`AgentLaunchRow`) goes on following the agent after the call has returned: square, name, state word and clock, then what it is on. It is always two lines, because the roster is re-read every few seconds and a row that grew would push the text being read. It never folds into the work log. Once the agent has reported, the row links to the report, which stays where it arrived.
+**The launch row** (`AgentLaunchRow`) goes on following the agent after the call has returned: square, name, state word and clock, then what it is on. It is always two lines, because the roster is re-read every few seconds and a row that grew would push the text being read. It stays in the chat and never moves into the work log (§10.12b). Once the agent has reported, the row links to the report, which stays where it arrived.
 
 **The composer's plate** counts them, `3 sub-agents running · 1 needs you`, whether or not Talos is running, and opens the Sub-agents tab.
 
@@ -674,18 +674,18 @@ A region that is running right now says so by **its rule turning `info`**: the r
 
 The clearest expression of the two voices in the product, and the reference for how any "the machine is working" surface should behave.
 
-While the model reasons, its trace is **not a message**. It is the computer working *behind* the response area:
+While the model reasons, its trace is **not a message**, so none of it is in the chat. There it is one live step, `Reasoning`, in the turn's lane, ribbon or strip (§10.12b). Opening the work log shows the trace as it streams:
 
 - **Mono, `micro` size, barely tinted** — `accent` mixed at ~25% into `text-dim`, held at ~30% opacity. It reads as machine texture, not as content, and never competes with the answer.
 - **A flat wall, not an effect.** The subtlety lives entirely in the *color*: one uniform value across the whole block. **No gradient and no mask.** A faded edge would make it a decorated panel; this is meant to be a surface — a dense wall of machine text sitting behind the response.
-- **Clipped into the background** of the response area, behind the content, `pointer-events: none`.
-- **The stage opens by travelling.** The wall's height is a token (`--reasoning-h`), and the region opens over that distance in `--motion-stage` rather than popping in at the foot of the turn, where nothing below it is being read.
+- **Clipped** to its stage, `pointer-events: none`.
+- **The stage opens by travelling.** The wall's height is a token (`--reasoning-h`), and the region opens over that distance in `--motion-stage` rather than popping in.
 - **Cascading and bottom-anchored**, so new tokens push older lines up and out of frame. The wall stays filled to its top edge with older reasoning, and the newest line sits at the bottom where the eye already is.
 - **Fixed-height stage**, so the transcript does not reflow line-by-line while the trace streams.
 - **Machine register (§8)** — tokens land hard as they arrive. No easing, no fade-in per token.
 - **Nothing sits in the foreground.** No label, no throbber. Text arriving *is* the signal that the model is working — the most direct one available — and the `info` edge beside it already says so. Both a "THINKING" label and a spinner on top were restating what the wall and the rail were already communicating, which is the clutter this system exists to remove.
 
-**The handoff.** When the reasoning ends, the wall **gives way in one frame** and the **collapsed reasoning accordion fades in where it stood**, above the response. The wall does not travel closed: the answer starts beneath it, and a stage shrinking over `--motion-stage` slid that text up while the operator read it. The accordion holds the full trace, still mono and dim: available, out of the way.
+**The handoff.** When the reasoning ends, the wall **gives way in one frame** and the **collapsed reasoning accordion fades in where it stood**. The wall does not travel closed: a stage shrinking over `--motion-stage` slides the rows beneath it while they are read. The accordion holds the full trace, still mono and dim: available, out of the way.
 
 The live layer is `aria-hidden` (it is texture, and a token-by-token live region would be unusable); a polite live region announces that the model is reasoning, and the settled accordion carries the real content.
 
@@ -751,6 +751,27 @@ While the thread waits on the operator and the room isn't holding the ask, the p
 
 The column's strip (§10.3). The thread's name as a `title`, and nothing else on its side — the workspace hint under it for a staged worktree thread, the `Frames` throbber while the backend names it — with the branch chip, surface buttons and session menu at the other end. The model, the thread's age and the run state used to ride an eyebrow above it; the model is a control in the composer's strip, and the state is said in the composer's plate. **The title carries no fill and is laid over the top of the transcript**, whose text is masked out beneath it and fades in over one band below it (§10.17); the transcript's top inset is the title block's measured height plus one band, so the first turn at rest starts clear of both. A thread recap pinned under the title is part of that measured block, so nothing scrolls visibly behind it either.
 
+### 10.12b A turn's work, beside its answer
+
+**The chat holds what the agent says and what the operator has to see.** That is the latest message, the answer, views, answered questions, sub-agent launches, images, platform failures, and host commands until they are done. Every other step is the work log's, and so are the short remarks made between steps. *Check: `blocks.test.ts` (`splitTurn`).*
+
+- **The latest message stays until a newer one replaces it**, so the chat is never empty. While the turn works on after it, it is `text-dim`; as the last message it returns to the reading colour. Only its colour changes.
+- **A long or structured message never leaves the chat.** A model may write its answer and then make one more call.
+
+**The work goes in the margin left of the text, by the room there is** (`workPlacement.ts`), measured from the pane and not the window:
+
+| Room | While it works | Once done | Opened |
+|---|---|---|---|
+| 270px and up | The lane | The ribbon | The lane, in the margin |
+| 64px and up | The ribbon, and the turn's status line | The ribbon | A panel over the chat |
+| Less | The strip, and the turn's status line | The strip | In place, above the answer |
+
+- **The lane** (`WorkLane`): 236px, a `line-strong` rule on its right. Remarks in `caption`, a stretch of steps as one `micro` row with its count and its reason, what is going on now in `info`. While the turn runs it draws the newest 8 rows. A stretch opens the panel at its steps.
+- **The ribbon** (`WorkRibbon`): one 10×4px mark per step, stretches set apart, in the tones of every tick strip: hollow for a failure the turn got past, `alert` for one it ended on. Marks join up before they would stand taller than the text.
+- **The strip** (`WorkStrip`): the same marks in a row, with the count.
+
+**The text keeps its place and width** when a turn ends and when its lane, ribbon or panel opens. The status line is under the message for the same reason. *Check: `workLane.smoke.test.ts`, at all three widths.*
+
 ### 10.13 The operator’s turn
 
 The operator's own message is **a square block anchored right, shrink-to-fit, capped at 78%** of the column.
@@ -767,13 +788,11 @@ Alignment of the *block* and alignment of the *words* are separate decisions: th
 
 **It is rendered, not printed.** The turn goes through `Markdown` — `.heph-prose`, the reading scale, the answer's own colour — so a prompt carrying a list, a fence or a `>` quote is set the way the answer beside it is. Printing the operator's source beside the model's rendered prose read as the product taking one speaker less seriously than the other. The block's edge and tag are what mark the turn as theirs; the text takes `text-bright` (the one colour difference from the answer). A long turn clamps with a `ScrollFade variant="clamp"` over its foot and a Show more/less toggle beneath.
 
-**The transcript's chrome runs at the composer's density; its prose does not.** Every row that isn't reading text — a work log's header and rows, a View chip, a turn's control row — is 24px, the height of the composer's status cells, and a work log's socket takes a 16px-tall box so a schematic row is no taller than a plain one; the outlines wider than that spill into the row's padding. Turns are separated by 24px (12px of padding above and below each), and the parts inside an assistant turn sit 8px apart. The reading scale is untouched by any of it: density is taken out of the furniture around the words, never out of the words.
+**The transcript's chrome runs at the composer's density; its prose does not.** Every row that isn't reading text — a work log's rows, a View chip, a turn's control row — is 24px, the height of the composer's status cells, and a work log's socket takes a 16px-tall box so a schematic row is no taller than a plain one; the outlines wider than that spill into the row's padding. Turns are separated by 24px (12px of padding above and below each), and the parts inside an assistant turn sit 8px apart. The reading scale is untouched by any of it: density is taken out of the furniture around the words, never out of the words.
 
 **Turns glide in.** Every turn — the operator's on send, the assistant's as it opens — fades up 10px over 200ms in the human register. Fast enough to read as a response rather than a reveal, and it fires once on mount, so a streaming turn never re-animates as deltas land. Opening a thread mounts its turns together, so the transcript settles in as one movement rather than a staggered cascade.
 
 One implementation note that is easy to get wrong: the entry animation runs with `animation-fill-mode: both`, and an animated `opacity` outranks a utility class. A turn that is also *dimmed* (above a compaction divider) therefore needs two nodes — one owning the dim, one owning the movement — or the animation silently cancels the dim.
-
-**A closed work log says when the run ended on a failure.** Its one row is the latest step, and a failed one carries `FAILED` in alert. A failure the run went on from stays quiet.
 
 ### 10.13a The shell and the rail
 

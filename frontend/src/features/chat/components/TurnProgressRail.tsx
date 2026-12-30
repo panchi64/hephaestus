@@ -9,11 +9,13 @@ import {
   Text,
   WorkPattern,
 } from "~/ui";
+import { hasSteps } from "../blocks";
 import { liveLine, waitingFor } from "../liveLine";
 import type { AssistantBlock } from "../model";
+import { useWorkPlacement } from "../workPlacement";
 
-/** The turn's one worded status while it runs. Closed by a `Collapse`, so what is below
- *  doesn't jump when the run ends. */
+/** The turn's one worded status while it runs. It goes under what the turn says, so its
+ *  leaving moves nothing being read, and gives way to a lane that already says it. */
 export function TurnProgressRail(props: {
   blocks: AssistantBlock[] | undefined;
   streaming?: boolean;
@@ -22,37 +24,66 @@ export function TurnProgressRail(props: {
   /** The model request failed and is being sent again. */
   retrying?: boolean;
 }): JSX.Element {
+  const placement = useWorkPlacement();
+  const waiting = () => waitingFor(props.blocks);
   const asked = () => {
-    const kind = waitingFor(props.blocks);
+    const kind = waiting();
     return kind && ACTION_TONES[kind].status;
   };
   const line = createMemo(() => liveLine(props.blocks, props.retrying));
+  const saidByLane = () =>
+    placement() === "lane" &&
+    hasSteps(props.blocks) &&
+    !props.queued &&
+    !props.retrying &&
+    !waiting();
   return (
-    <Collapse open={Boolean(props.streaming)}>
-      <Row gap={2} align="center" aria-live="polite">
-        <Show
-          when={!props.queued}
-          fallback={
-            <Text variant="label" tone="dim">
-              Queued
-            </Text>
-          }
-        >
+    <Show
+      when={!saidByLane()}
+      fallback={
+        <Show when={props.streaming}>
+          <span class="sr-only" aria-live="polite">
+            {line().words}
+          </span>
+        </Show>
+      }
+    >
+      <Collapse open={Boolean(props.streaming)}>
+        <Row gap={2} align="center" aria-live="polite">
           <Show
-            when={asked()}
+            when={!props.queued}
             fallback={
-              <Show when={line().work} fallback={<Frames class="text-info" />}>
-                {(work) => <WorkPattern kind={work()} class="text-info" />}
-              </Show>
+              <Text variant="label" tone="dim">
+                Queued
+              </Text>
             }
           >
-            {(status) => <StatusDot status={status()} />}
+            <Show
+              when={asked()}
+              fallback={
+                <Show
+                  when={line().work}
+                  fallback={<Frames class="text-info" />}
+                >
+                  {(work) => <WorkPattern kind={work()} class="text-info" />}
+                </Show>
+              }
+            >
+              {(status) => <StatusDot status={status()} />}
+            </Show>
+            <Text variant="label" tone={asked() ?? "info"} class="shrink-0">
+              {line().words}
+            </Text>
+            <Show when={line().detail}>
+              {(detail) => (
+                <Text variant="micro" tone="dim" class="min-w-0 truncate">
+                  {detail()}
+                </Text>
+              )}
+            </Show>
           </Show>
-          <Text variant="label" tone={asked() ?? "info"}>
-            {line().words}
-          </Text>
-        </Show>
-      </Row>
-    </Collapse>
+        </Row>
+      </Collapse>
+    </Show>
   );
 }

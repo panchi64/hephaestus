@@ -13,10 +13,7 @@ export interface BranchEdge {
 
 /** The two trunks a row can hang off.
  *
- *  `log` is the work log's own, down from the header's chevron centre (`px-2` +
- *  half its 12px glyph = 14px). It never reaches up: the log's first row can sit
- *  inside a `Collapse`, which clips, so `WorkLog` draws the short length from the
- *  chevron to the header's foot itself.
+ *  `log` is the work log's own, 14px in, under the centre of the strip's chevron.
  *
  *  `nested` hangs a script's calls off the script's own socket — 12px in, the
  *  centre every `Socket` frame shares — and its first branch reaches the 4px (the

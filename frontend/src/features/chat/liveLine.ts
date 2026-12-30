@@ -31,6 +31,8 @@ export interface LiveLine {
   words: string;
   /** The kind of work, for its pattern. Absent while it waits or retries. */
   work?: WorkKind;
+  /** What a lone call is about: a path, a query. */
+  detail?: string;
 }
 
 /** What a live turn is doing right now, in a few words. Calls go out in parallel, so every
@@ -52,6 +54,9 @@ export function liveLine(
           ? `Running ${running.length} tools`
           : `Running ${toolPresentation(running[0].name).label}`,
       work: kinds.size === 1 ? work : "run",
+      ...(running.length === 1 && running[0].detail
+        ? { detail: running[0].detail }
+        : {}),
     };
   }
   const last = blocks?.at(-1);

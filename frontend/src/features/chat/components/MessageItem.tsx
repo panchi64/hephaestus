@@ -497,12 +497,6 @@ function AssistantTurn(props: {
   return (
     <div class="group relative px-4 py-3">
       <Stack gap={TURN_GAP}>
-        <TurnProgressRail
-          blocks={m().blocks}
-          streaming={m().streaming}
-          queued={m().queued}
-          retrying={m().retrying}
-        />
         <TurnBlocks
           blocks={m().blocks}
           streaming={m().streaming}
@@ -519,6 +513,12 @@ function AssistantTurn(props: {
               at: m().createdAt || null,
             })
           }
+        />
+        <TurnProgressRail
+          blocks={m().blocks}
+          streaming={m().streaming}
+          queued={m().queued}
+          retrying={m().retrying}
         />
         <Show when={m().citations?.length}>
           <SourcesRow citations={m().citations!} />

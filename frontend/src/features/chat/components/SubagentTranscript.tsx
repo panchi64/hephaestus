@@ -57,12 +57,6 @@ export function SubagentTranscript(props: {
                         }
                       >
                         <Match when={message().role === "assistant"}>
-                          <TurnProgressRail
-                            blocks={message().blocks}
-                            streaming={message().streaming}
-                            queued={message().queued}
-                            retrying={message().retrying}
-                          />
                           <TurnBlocks
                             blocks={message().blocks}
                             streaming={message().streaming === true}
@@ -72,6 +66,12 @@ export function SubagentTranscript(props: {
                                 decisions,
                               )
                             }
+                          />
+                          <TurnProgressRail
+                            blocks={message().blocks}
+                            streaming={message().streaming}
+                            queued={message().queued}
+                            retrying={message().retrying}
                           />
                           <Show when={message().detached}>
                             <DetachedNotice

@@ -8,10 +8,6 @@ import type {
   ToolInvocation,
 } from "./model";
 
-/** Groups needed to fold into a work log. One, because what must stay visible is pinned by
- *  its own rule; a higher floor leaves stray work on the rail. */
-export const WORK_LOG_MIN_RUN = 1;
-
 /** The answer text. Blank passages, which models emit between tool batches, are dropped. */
 export function answerText(blocks: AssistantBlock[] | undefined): string {
   return (blocks ?? [])
@@ -33,8 +29,8 @@ export function hasReasoning(blocks: AssistantBlock[] | undefined): boolean {
   return (blocks ?? []).some((b) => b.kind === "thinking");
 }
 
-/** The kinds the work log holds. Membership is by kind so a turn keeps one log; visibility
- *  is separate (`pinsRunInline`). */
+/** The kinds that are work rather than words or results. Which of them also show in the chat
+ *  is separate (`staysInChat`). */
 const WORK: ReadonlySet<BlockKind> = new Set([
   "thinking",
   "tool",
@@ -46,6 +42,10 @@ const WORK: ReadonlySet<BlockKind> = new Set([
 export function hasLayers(blocks: AssistantBlock[] | undefined): boolean {
   return (blocks ?? []).some((b) => WORK.has(b.kind));
 }
+
+/** Whether the model has taken a step, which injected context is not. */
+export const hasSteps = (blocks: AssistantBlock[] | undefined): boolean =>
+  (blocks ?? []).some(({ kind }) => kind !== "context" && WORK.has(kind));
 
 /** What a call came back with, for the plain-text export. */
 function callOutcome(t: ToolInvocation): string {
@@ -175,7 +175,7 @@ function hasLiveTool(group: BlockGroup): boolean {
   );
 }
 
-/** Only platform faults pin: ordinary failures are routine work the model recovers from. */
+/** Only platform faults: ordinary failures are routine work the model recovers from. */
 function hasPlatformFailure(group: BlockGroup): boolean {
   return group.blocks.some(
     (b) => b.kind === "tool" && b.tool.status === "error" && !!b.tool.platform,
@@ -198,11 +198,9 @@ export const launchCount = (blocks: AssistantBlock[] | undefined): number =>
     )
     .filter(isLaunch).length;
 
-/** Work that stays on screen whatever folds. Platform failures and images are pinned but are
- *  not live: `liveToolGroupIds` marks only what is running now. */
-function pinsRunInline(group: BlockGroup): boolean {
+/** Work the operator has to see without opening the log. */
+function staysInChat(group: BlockGroup): boolean {
   return (
-    hasLiveTool(group) ||
     hasLiveHost(group) ||
     hasPlatformFailure(group) ||
     hasImages(group) ||
@@ -210,17 +208,8 @@ function pinsRunInline(group: BlockGroup): boolean {
   );
 }
 
-/** Process the operator needn't read inline. Answer text, View chips and answered questions
- *  are results, so they never fold. */
-function isCollapsible(group: BlockGroup): boolean {
-  if (group.kind === "thinking") return true;
-  if (group.kind === "context") return true;
-  if (group.kind === "tool" || group.kind === "host_command")
-    return !pinsRunInline(group);
-  return false;
-}
-
-/** Whitespace-only text between tool batches renders nothing, so it must not split a log. */
+/** Whitespace-only text between tool batches renders nothing, so it must not split a stretch
+ *  of steps. */
 function isBlankText(group: BlockGroup): boolean {
   return group.kind === "text" && !(group.blocks[0] as TextBlock).text.trim();
 }
@@ -239,62 +228,95 @@ export function runningTools(
   );
 }
 
-/** A work log row, and whether the fold may hide it. */
-export interface WorkLogEntry {
-  group: BlockGroup;
-  /** Shown even when the log is shut: `pinsRunInline` or the live tail. */
-  pinned: boolean;
+/** The longest passage still taken for a remark made between two steps. */
+const REMARK_CHARS = 280;
+
+/** Markdown that a remark doesn't use: a second paragraph, a list, a heading, a quote, a
+ *  table, or a code fence. */
+const STRUCTURED = /\n\s*\n|^\s*(?:(?:[-*+]|\d+[.)]|#{1,6})\s|>|\||```|~~~)/m;
+
+/** Whether a passage reads as a remark about the work. A model may write its whole answer and
+ *  then make one more call, so length and shape decide, not position alone. */
+export function isWorkingMessage(text: string): boolean {
+  const said = text.trim();
+  return said.length <= REMARK_CHARS && !STRUCTURED.test(said);
 }
 
-export type LayoutItem =
-  | { type: "group"; group: BlockGroup }
-  /** `ordinal` is the log's position among the turn's work logs. */
-  | { type: "worklog"; entries: WorkLogEntry[]; ordinal: number };
+/** What the log beside the chat holds, in the order it happened. */
+export type TrailEntry =
+  | { kind: "note"; id: string; group: BlockGroup }
+  | {
+      kind: "steps";
+      /** The first row a reload keeps: the reseat drops live-only context. */
+      id: string;
+      /** Every step, those shown in the chat included. */
+      groups: BlockGroup[];
+      /** The steps the log itself draws. */
+      rows: BlockGroup[];
+    };
 
-/** A stable `<For>` key: the plan mints fresh objects each call. A work log is keyed by
- *  position because the reseat drops the live-only context rows it usually starts with. */
-export function layoutItemKey(item: LayoutItem): string {
-  return item.type === "worklog" ? `w:${item.ordinal}` : `g:${item.group.id}`;
+export interface TurnSplit {
+  /** What the chat draws, in block order. */
+  main: BlockGroup[];
+  /** The latest message, while the turn works on after it and may still say more. */
+  pendingId: string | null;
+  trail: TrailEntry[];
 }
 
-/** Keys open state by the first row a reload keeps: a context-only log drops out at the
- *  reseat, which would shift position-based keys onto the wrong log. */
-export function workLogStateKey(
-  item: Extract<LayoutItem, { type: "worklog" }>,
-): string {
-  const kept = item.entries.find((e) => e.group.kind !== "context");
-  return kept ? `g:${kept.group.id}` : layoutItemKey(item);
-}
-
-export function planTurnLayout(
+/** Divides a turn between the chat and the log beside it. A remark leaves the chat when a
+ *  newer message replaces it, never when a step follows it, so the chat is never emptied. */
+export function splitTurn(
   groups: BlockGroup[],
   opts: { streaming?: boolean } = {},
-): LayoutItem[] {
-  // While streaming, the trailing group is "live" — keep it inline, never folded.
-  const activeIndex = opts.streaming ? groups.length - 1 : -1;
-  const items: LayoutItem[] = [];
-  let run: WorkLogEntry[] = [];
-  let logs = 0;
-  const flush = (): void => {
-    if (run.length >= WORK_LOG_MIN_RUN) {
-      items.push({ type: "worklog", entries: run, ordinal: logs++ });
-    } else {
-      for (const entry of run)
-        items.push({ type: "group", group: entry.group });
-    }
+): TurnSplit {
+  // The live tail counts though it is blank: a streaming passage starts so, with the caret.
+  const shown = groups.filter(
+    (group, i) =>
+      !isBlankText(group) || (opts.streaming && i === groups.length - 1),
+  );
+  const latest = shown.findLastIndex(
+    (group) => group.kind === "text" && !isBlankText(group),
+  );
+  const lastWork = shown.findLastIndex(({ kind }) => WORK.has(kind));
+
+  const main: BlockGroup[] = [];
+  const trail: TrailEntry[] = [];
+  let run: BlockGroup[] = [];
+  const endRun = (): void => {
+    if (run.length > 0)
+      trail.push({
+        kind: "steps",
+        id: (run.find(({ kind }) => kind !== "context") ?? run[0]).id,
+        groups: run,
+        rows: run.filter((group) => !staysInChat(group)),
+      });
     run = [];
   };
-  groups.forEach((group, i) => {
-    const active = i === activeIndex;
-    // The live tail is exempt: a streaming block starts blank but carries the caret.
-    if (!active && isBlankText(group)) return;
-    if (!WORK.has(group.kind)) {
-      flush();
-      items.push({ type: "group", group });
+  shown.forEach((group, i) => {
+    if (WORK.has(group.kind)) {
+      run.push(group);
+      if (staysInChat(group)) main.push(group);
       return;
     }
-    run.push({ group, pinned: active || !isCollapsible(group) });
+    if (group.kind !== "text") {
+      main.push(group);
+      return;
+    }
+    endRun();
+    const remark =
+      i < latest &&
+      i < lastWork &&
+      isWorkingMessage((group.blocks[0] as TextBlock).text);
+    if (remark) trail.push({ kind: "note", id: group.id, group });
+    else main.push(group);
   });
-  flush();
-  return items;
+  endRun();
+  return {
+    main,
+    pendingId:
+      opts.streaming && latest >= 0 && lastWork > latest
+        ? shown[latest].id
+        : null,
+    trail,
+  };
 }

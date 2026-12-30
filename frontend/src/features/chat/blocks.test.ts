@@ -1,13 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
-  WORK_LOG_MIN_RUN,
   launchCount,
-  layoutItemKey,
   liveToolGroupIds,
   groupBlocks,
-  planTurnLayout,
+  isWorkingMessage,
   runningTools,
-  workLogStateKey,
+  splitTurn,
 } from "./blocks";
 import type {
   AssistantBlock,
@@ -17,7 +15,11 @@ import type {
 } from "./model";
 
 /** A tool block, named so an assertion can point at it by name. */
-function tool(id: string, name: string, status: ToolStatus): AssistantBlock {
+function tool(
+  id: string,
+  name = "web_search",
+  status: ToolStatus = "ok",
+): AssistantBlock {
   return { kind: "tool", id, tool: { id, name, args: "", status } };
 }
 
@@ -34,14 +36,13 @@ function shot(
   };
 }
 
-function text(id: string): AssistantBlock {
-  return { kind: "text", id, text: "done" };
+function text(id: string, body = "done"): AssistantBlock {
+  return { kind: "text", id, text: body };
 }
 
-/** A passage the model emitted with nothing in it — the bare newline that lands
- *  between two batches of tool calls. */
+/** The bare newline a model emits between two batches of tool calls. */
 function blank(id: string, body = "\n\n"): AssistantBlock {
-  return { kind: "text", id, text: body };
+  return text(id, body);
 }
 
 /** The chip that points at a captured version. */
@@ -62,327 +63,197 @@ function host(id: string, phase: HostCommandPhase): AssistantBlock {
   };
 }
 
-/** The layout of a turn, as the kinds it puts on the rail — "worklog" for a fold,
- *  the group's own id for anything left inline. Defaults to a streaming turn;
- *  pass `false` for a settled one, which is the harder case for any rule that
- *  keeps something visible — `planTurnLayout`'s own tail guard only runs while
- *  streaming, so a settled turn has nothing else propping the block up. */
-function plan(blocks: AssistantBlock[], streaming = true): string[] {
-  return planTurnLayout(groupBlocks(blocks), { streaming }).map((item) =>
-    item.type === "worklog" ? "worklog" : item.group.id,
-  );
-}
-
-/** Every row of every work log in a turn, as `id` or `id!` when the fold may not
- *  hide it.
- *
- *  This is the assertion that replaced "the log splits here". Staying visible and
- *  ending the log used to be the same act, so the tests below could only say a
- *  failure was protected by showing a second log after it. They say it directly
- *  now, which is also the thing that would silently stop being true. */
-function rows(blocks: AssistantBlock[], streaming = true): string[] {
-  return planTurnLayout(groupBlocks(blocks), { streaming }).flatMap((item) =>
-    item.type === "worklog"
-      ? item.entries.map((e) => `${e.group.id}${e.pinned ? "!" : ""}`)
-      : [],
-  );
-}
-
-describe("parallel tool calls stay visible while they run", () => {
-  // These fixtures FIGHT the rule: `planTurnLayout` already keeps the trailing group
-  // inline while streaming, so a running call in last position would pass with the
-  // guard deleted. Each one puts it mid-run instead, with enough collapsible groups
-  // around it that dropping the guard really does fold a work log over it.
-  test("a batch with one call still running is pinned open in place", () => {
-    expect(WORK_LOG_MIN_RUN).toBe(1);
-    const blocks = [
-      tool("a", "web_search", "ok"),
-      tool("b", "web_search", "running"),
-      tool("c", "web_search", "ok"),
-      tool("d", "web_search", "ok"),
-    ];
-    // Guard removed: `b` folds away with the rest.
-    expect(rows(blocks)).toEqual(["a", "b!", "c", "d!"]);
-    // And the whole batch is still ONE account of the turn.
-    expect(plan(blocks)).toEqual(["worklog"]);
-  });
-
-  test("a whole batch still running is every row pinned, not no log", () => {
-    // The trailing block is the answer, so no tool here is protected by position.
-    const blocks = [
-      tool("a", "web_search", "running"),
-      tool("b", "web_search", "running"),
-      tool("c", "web_search", "running"),
-      tool("d", "web_search", "running"),
-      text("t"),
-    ];
-    expect(rows(blocks)).toEqual(["a!", "b!", "c!", "d!"]);
-    expect(plan(blocks)).toEqual(["worklog", "t"]);
-  });
-
-  test("the same batch, all settled, folds as before", () => {
-    // The counterpart: a cleanly finished batch must still recede into the work
-    // log. (Every call here is `ok` on purpose — a failure among them would be
-    // pinned inline by its own rule, which is the next describe block.)
-    expect(
-      plan([
-        tool("a", "web_search", "ok"),
-        tool("b", "web_search", "ok"),
-        tool("c", "web_search", "ok"),
-        text("t"),
-      ]),
-    ).toEqual(["worklog", "t"]);
-  });
-
-  test("a fold keys on its place among the turn's folds, not its first row", () => {
-    const blocks = [
-      tool("a", "web_search", "ok"),
-      tool("b", "web_search", "ok"),
-      text("t"),
-      tool("c", "web_search", "ok"),
-      text("u"),
-    ];
-    const keys = planTurnLayout(groupBlocks(blocks)).map(layoutItemKey);
-    expect(keys).toEqual(["w:0", "g:t", "w:1", "g:u"]);
-    // Dropping the log's first row (a reseat losing live-only context) keeps the key.
-    const reseated = planTurnLayout(groupBlocks(blocks.slice(1)));
-    expect(layoutItemKey(reseated[0])).toBe("w:0");
-  });
-
-  test("a log's open state keys on its first row a reload keeps", () => {
-    const context: AssistantBlock = {
-      kind: "context",
-      id: "ctx-1",
-      injection: {
-        contributor: "plan",
-        placement: "prompt",
-        tokens: 1,
-        text: "",
-        truncated: false,
-      },
-    };
-    const logs = (blocks: AssistantBlock[]) =>
-      planTurnLayout(groupBlocks(blocks)).flatMap((item) =>
-        item.type === "worklog" ? [workLogStateKey(item)] : [],
-      );
-    const live = logs([
-      context,
-      text("t"),
-      tool("c", "web_search", "ok"),
-      text("u"),
-    ]);
-    const reseated = logs([
-      text("t"),
-      tool("c", "web_search", "ok"),
-      text("u"),
-    ]);
-    expect(live).toEqual(["w:0", "g:c"]);
-    expect(reseated).toEqual(["g:c"]);
-  });
-});
-
-describe("a call that came back with a picture keeps its run inline", () => {
-  // The defect this covers bites hardest in the case that produces the pictures: an
-  // agent that screenshots repeatedly makes a *run* of settled calls, which is exactly
-  // what folds — so the images would be hidden precisely when there are the most of
-  // them to see. Same fixture discipline as the failure rule: mid-run, settled turn,
-  // enough collapsible groups either side that dropping the guard really does fold.
-  test("a settled turn with a screenshot keeps it pinned open", () => {
-    const blocks = [
-      tool("a", "browse_click", "ok"),
-      shot("b"),
-      tool("c", "browse_get_text", "ok"),
-      tool("d", "browse_click", "ok"),
-    ];
-    expect(rows(blocks, false)).toEqual(["a", "b!", "c", "d"]);
-    expect(plan(blocks, false)).toEqual(["worklog"]);
-  });
-
-  test("an empty image list is not a picture", () => {
-    // The rule reads `images?.length`, not `images !== undefined` — a call that
-    // reported an empty list has nothing to show and must fold like any other.
-    expect(
-      rows(
-        [
-          tool("a", "browse_click", "ok"),
-          shot("b", []),
-          tool("c", "browse_click", "ok"),
-        ],
-        false,
-      ),
-    ).toEqual(["a", "b", "c"]);
-  });
-});
-
-describe("only a platform failure keeps its run inline", () => {
-  /** A call that failed through the platform's own fault. */
-  function broken(id: string): AssistantBlock {
-    return {
-      kind: "tool",
+/** A call that failed through the platform's own fault. */
+function broken(id: string): AssistantBlock {
+  return {
+    kind: "tool",
+    id,
+    tool: {
       id,
-      tool: {
-        id,
-        name: "files_read_file",
-        args: "",
-        status: "error",
-        platform: true,
-      },
-    };
-  }
+      name: "files_read_file",
+      args: "",
+      status: "error",
+      platform: true,
+    },
+  };
+}
 
-  // Each fixture puts the failure MID-RUN with enough collapsible groups around it
-  // that dropping the guard really does fold over it.
-  test("a settled turn with a platform failure keeps it pinned open", () => {
-    // Nothing is streaming, so `planTurnLayout`'s trailing-group guard is not
-    // running and only the failure rule is holding this open.
-    expect(
-      rows(
-        [
-          tool("a", "web_search", "ok"),
-          broken("b"),
-          tool("c", "web_search", "ok"),
-          tool("d", "web_search", "ok"),
-        ],
-        false,
-      ),
-    ).toEqual(["a", "b!", "c", "d"]);
+function launch(id: string, agent?: string): AssistantBlock {
+  return {
+    kind: "tool",
+    id,
+    tool: { id, name: "agents_spawn", args: "", status: "ok", agent },
+  };
+}
+
+/** One block the chassis put in front of the model. */
+function injected(id: string): AssistantBlock {
+  return {
+    kind: "context",
+    id,
+    injection: {
+      contributor: "repo",
+      placement: "instructions",
+      tokens: 120,
+      text: "…",
+      truncated: false,
+    },
+  };
+}
+
+const LONG = "A finding that takes a while to say. ".repeat(10);
+
+const split = (blocks: AssistantBlock[], streaming = false) =>
+  splitTurn(groupBlocks(blocks), { streaming });
+/** What the chat draws, by id. */
+const chat = (blocks: AssistantBlock[], streaming = false): string[] =>
+  split(blocks, streaming).main.map(({ id }) => id);
+/** What the log holds: a remark by its id, a stretch as the ids of its steps. */
+const trail = (
+  blocks: AssistantBlock[],
+  streaming = false,
+): (string | string[])[] =>
+  split(blocks, streaming).trail.map((entry) =>
+    entry.kind === "note" ? entry.id : entry.groups.map(({ id }) => id),
+  );
+
+describe("which passages leave the chat", () => {
+  test("a remark goes to the log, between the steps it was made between", () => {
+    const blocks = [text("r"), tool("a"), text("s"), tool("b"), text("t")];
+    expect(chat(blocks)).toEqual(["t"]);
+    expect(trail(blocks)).toEqual(["r", ["a"], "s", ["b"]]);
   });
 
-  test("a platform failure mid-stream does not cut the log in two", () => {
-    const blocks = [
-      tool("a", "web_search", "ok"),
-      broken("b"),
-      tool("c", "web_search", "ok"),
-      text("t"),
-    ];
-    expect(plan(blocks)).toEqual(["worklog", "t"]);
-    expect(rows(blocks)).toEqual(["a", "b!", "c"]);
+  test("the latest one stays until a newer message has words in it", () => {
+    expect(chat([text("r"), tool("a")], true)).toEqual(["r"]);
+    expect(chat([text("r"), tool("a"), blank("t", "")], true)).toEqual([
+      "r",
+      "t",
+    ]);
+    expect(chat([text("r"), tool("a"), text("t", "S")], true)).toEqual(["t"]);
   });
 
-  test("an ordinary tool failure folds with the rest of the work", () => {
-    expect(
-      rows(
-        [
-          tool("a", "web_search", "ok"),
-          tool("b", "files_read_file", "error"),
-          tool("c", "web_search", "ok"),
-          tool("d", "web_search", "ok"),
-        ],
-        false,
-      ),
-    ).toEqual(["a", "b", "c", "d"]);
+  test("it is pending only while the turn works on after it", () => {
+    expect(split([text("r")], true).pendingId).toBeNull();
+    expect(split([text("r"), tool("a")], true).pendingId).toBe("r");
+    expect(split([text("r"), tool("a"), text("t")], true).pendingId).toBeNull();
   });
 
-  test("a failed host command folds like an ordinary failure", () => {
-    expect(
-      rows(
-        [
-          tool("a", "web_search", "ok"),
-          host("b", "error"),
-          tool("c", "web_search", "ok"),
-          tool("d", "web_search", "ok"),
-        ],
-        false,
-      ),
-    ).toEqual(["a", "b", "c", "d"]);
+  test("a turn that stopped on a step keeps the last thing it said", () => {
+    const stopped = [text("r"), tool("a"), text("s"), tool("b")];
+    expect(chat(stopped)).toEqual(["s"]);
+    expect(split(stopped).pendingId).toBeNull();
   });
 
-  test("a denied host command is a decision, not a failure, and folds", () => {
-    // The operator already dealt with this one; keeping it pinned forever would
-    // mean every refusal permanently un-folds the turn it happened in.
-    expect(
-      rows(
-        [
-          tool("a", "web_search", "ok"),
-          host("b", "denied"),
-          tool("c", "web_search", "ok"),
-          tool("d", "web_search", "ok"),
-        ],
-        false,
-      ),
-    ).toEqual(["a", "b", "c", "d"]);
-  });
-});
-
-describe("a blank passage does not segment the log", () => {
-  // The defect these cover, and it was the largest source of work leaking out of a
-  // fold: a model routinely emits a bare newline between two batches of calls, which
-  // became a `text` group — a hard run-breaker that then rendered nothing. One work
-  // log turned into two with no visible cause between them, and whatever the second
-  // run had too few groups for sat loose on the rail. Every fixture here puts the
-  // blank MID-RUN, so restoring the old rule really does split the log.
-  test("work either side of a blank stays one log", () => {
-    expect(
-      plan(
-        [
-          tool("a", "web_search", "ok"),
-          blank("gap"),
-          tool("b", "files_read_file", "ok"),
-          tool("c", "web_search", "ok"),
-        ],
-        false,
-      ),
-    ).toEqual(["worklog"]);
+  test("an answer followed by one more call stays", () => {
+    expect(chat([text("answer", LONG), tool("a"), text("t")])).toEqual([
+      "answer",
+      "t",
+    ]);
   });
 
-  test("the blank itself is not a row", () => {
-    const items = planTurnLayout(
-      groupBlocks([tool("a", "web_search", "ok"), blank("gap")]),
-      { streaming: false },
-    );
-    expect(items.map((i) => i.type)).toEqual(["worklog"]);
-    expect(items[0].type === "worklog" && items[0].entries.length).toBe(1);
-  });
-
-  test("whitespace of any shape counts as blank", () => {
-    // `\n\n` is the common one, but a lone space and a tab are the same nothing.
-    expect(
-      plan(
-        [
-          tool("a", "web_search", "ok"),
-          blank("gap", " \t "),
-          tool("b", "x", "ok"),
-        ],
-        false,
-      ),
-    ).toEqual(["worklog"]);
-  });
-
-  test("a passage with words in it still splits the log", () => {
-    // The counterpart that proves the rule reads *emptiness*, not the `text` kind:
-    // an answer the operator reads is still the one thing that segments a log.
-    expect(
-      plan(
-        [
-          tool("a", "web_search", "ok"),
-          text("t"),
-          tool("b", "files_read_file", "ok"),
-        ],
-        false,
-      ),
-    ).toEqual(["worklog", "t", "worklog"]);
-  });
-
-  test("the streaming tail keeps its blank, because it carries the caret", () => {
-    // An answer's first block is blank for exactly as long as its first delta takes
-    // to arrive. Dropping it would blink the caret out at the head of every answer,
-    // so the live tail is the one blank that still renders.
-    expect(plan([tool("a", "web_search", "ok"), blank("t")])).toEqual([
-      "worklog",
+  test("a passage with no work after it is part of the answer", () => {
+    expect(chat([tool("a"), text("s"), chip("v"), text("t")])).toEqual([
+      "s",
+      "v",
       "t",
     ]);
   });
 });
 
-test("a settled launch stays on screen in the log, since its row follows the agent", () => {
-  const launch = (id: string, agent?: string): AssistantBlock => ({
-    kind: "tool",
-    id,
-    tool: { id, name: "agents_spawn", args: "", status: "ok", agent },
+test.each([
+  ["Checking that next.", true],
+  ["Found it: retries are set in `config`, not code.\nTesting now.", true],
+  [LONG, false],
+  ["First point.\n\nSecond point.", false],
+  ["Here is why:\n- one\n- two", false],
+  ["1. one\n2. two", false],
+  ["## Result", false],
+  ["```ts\nrun()\n```", false],
+  ["| a | b |\n|---|---|", false],
+  ["-5 degrees, so the pipe froze.", true],
+])("isWorkingMessage(%j) is %p", (said, remark) => {
+  expect(isWorkingMessage(said)).toBe(remark);
+});
+
+describe("what stays in the chat as well as counting as a step", () => {
+  test("a settled turn's platform failure, and no ordinary one", () => {
+    const blocks = [
+      tool("a"),
+      broken("b"),
+      tool("c", "files_read_file", "error"),
+      text("t"),
+    ];
+    expect(chat(blocks)).toEqual(["b", "t"]);
+    expect(trail(blocks)).toEqual([["a", "b", "c"]]);
   });
-  expect(
-    rows([launch("a", "finder"), launch("refused"), text("t")], false),
-  ).toEqual(["a!", "refused"]);
+
+  test("a picture, but not an empty list of them", () => {
+    expect(chat([tool("a"), shot("b"), tool("c")])).toEqual(["b"]);
+    expect(chat([tool("a"), shot("b", []), tool("c")])).toEqual([]);
+  });
+
+  test("a host command until it is decided and done", () => {
+    expect(chat([host("a", "pending")])).toEqual(["a"]);
+    expect(chat([host("a", "running")])).toEqual(["a"]);
+    for (const phase of ["ok", "error", "denied"] as const)
+      expect(chat([host("a", phase)])).toEqual([]);
+  });
+
+  test("a launch, since its row follows the agent, unless it was refused", () => {
+    expect(chat([launch("a", "finder"), launch("refused")])).toEqual(["a"]);
+  });
+
+  test("the log doesn't draw them a second time", () => {
+    const [stretch] = split([tool("a"), broken("b"), tool("c")]).trail;
+    expect(stretch.kind === "steps" && stretch.rows.map((g) => g.id)).toEqual([
+      "a",
+      "c",
+    ]);
+  });
+
+  test("a running call is the log's alone", () => {
+    const blocks = [tool("a", "web_search", "running"), tool("b")];
+    expect(chat(blocks, true)).toEqual([]);
+    expect(trail(blocks, true)).toEqual([["a", "b"]]);
+  });
+});
+
+describe("a stretch of steps", () => {
+  test("isn't cut by a blank passage of any shape", () => {
+    expect(trail([tool("a"), blank("g"), tool("b")])).toEqual([["a", "b"]]);
+    expect(trail([tool("a"), blank("g", " \t "), tool("b")])).toEqual([
+      ["a", "b"],
+    ]);
+    expect(chat([tool("a"), blank("g")])).toEqual([]);
+  });
+
+  test("isn't cut by a chip, which the chat shows", () => {
+    const blocks = [tool("a"), chip("v"), tool("b")];
+    expect(trail(blocks)).toEqual([["a", "b"]]);
+    expect(chat(blocks)).toEqual(["v"]);
+  });
+
+  test("is cut by a passage the chat keeps", () => {
+    expect(trail([tool("a"), text("s", LONG), tool("b"), text("t")])).toEqual([
+      ["a"],
+      ["b"],
+    ]);
+  });
+
+  test("takes in the context put before it, and is named by a row a reload keeps", () => {
+    const [stretch] = split([injected("c"), tool("a"), text("t")]).trail;
+    expect(stretch).toMatchObject({ kind: "steps", id: "a" });
+    expect(split([injected("c")], true).trail[0].id).toBe("c");
+  });
+});
+
+test("the streaming tail keeps its blank, because it carries the caret", () => {
+  expect(chat([tool("a"), blank("t")], true)).toEqual(["t"]);
+  expect(chat([tool("a"), blank("t")])).toEqual([]);
+});
+
+test("a script's launches count with the turn's own", () => {
   const script: AssistantBlock = {
     kind: "tool",
     id: "s",
@@ -407,34 +278,6 @@ test("a settled launch stays on screen in the log, since its row follows the age
   );
 });
 
-describe("a lone run folds, but a View chip never does", () => {
-  test("one settled call is a work log of its own", () => {
-    // The floor is one: everything `isCollapsible` admits has already had its chance
-    // to pin itself inline, so a remainder left on the rail reads as leakage rather
-    // than as something kept deliberately visible.
-    expect(plan([tool("a", "web_search", "ok"), text("t")], false)).toEqual([
-      "worklog",
-      "t",
-    ]);
-  });
-
-  test("a chip stays inline even alone between two logs", () => {
-    // A chip is a result, not process — and the transcript's one handle into the
-    // viewport. At a floor of one it would otherwise become `Work log · 1 step`
-    // with the handle behind a disclosure.
-    expect(
-      plan(
-        [
-          tool("a", "web_search", "ok"),
-          chip("v1"),
-          tool("b", "files_read_file", "ok"),
-        ],
-        false,
-      ),
-    ).toEqual(["worklog", "v1", "worklog"]);
-  });
-});
-
 describe("liveToolGroupIds", () => {
   test("names every group with a call in flight, not just the last", () => {
     const groups = groupBlocks([
@@ -451,64 +294,6 @@ describe("liveToolGroupIds", () => {
       tool("b", "web_fetch", "error"),
     ]);
     expect(liveToolGroupIds(groups).size).toBe(0);
-  });
-});
-
-describe("injected context recedes into the fold", () => {
-  /** One block the chassis put in front of the model. */
-  function injected(id: string, contributor: string): AssistantBlock {
-    return {
-      kind: "context",
-      id,
-      injection: {
-        contributor,
-        placement: "instructions",
-        tokens: 120,
-        text: "…",
-        truncated: false,
-      },
-    };
-  }
-
-  test("a turn's preamble folds instead of leading with itself", () => {
-    // Every turn opens with a clump of these. Left inline they would push the answer
-    // down the page behind three rows of frame — and unlike a tool call there is
-    // nothing in them to watch, act on, or wait for.
-    expect(
-      plan(
-        [
-          injected("c1", "repo"),
-          injected("c2", "skill_catalog"),
-          injected("c3", "date"),
-          text("t"),
-        ],
-        false,
-      ),
-    ).toEqual(["worklog", "t"]);
-  });
-
-  test("it joins the work after it rather than forming its own log", () => {
-    // The preamble and the calls it framed are ONE run, not an injection log
-    // followed by a work log — which is what a per-kind flush would give.
-    const items = planTurnLayout(
-      groupBlocks([
-        injected("c1", "repo"),
-        tool("a", "files_read_file", "ok"),
-        tool("b", "web_search", "ok"),
-        text("t"),
-      ]),
-      { streaming: false },
-    );
-    expect(items.map((i) => i.type)).toEqual(["worklog", "group"]);
-    expect(items[0].type === "worklog" && items[0].entries.length).toBe(3);
-  });
-
-  test("a live call is still pinned open beside an injection", () => {
-    // The pin rules are about the *work*, and an injection must not smother them: a
-    // call still in flight stays on screen with its spinner whatever sits beside it.
-    expect(
-      rows([injected("c1", "repo"), tool("a", "web_search", "running")], false),
-    ).toEqual(["c1", "a!"]);
   });
 });
 

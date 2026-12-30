@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
+  fitTicks,
   latestReason,
-  workShape,
+  latestStep,
+  liveSteps,
+  mergeTicks,
   workTicks,
   workTicksLabel,
 } from "./workShape";
@@ -47,17 +50,20 @@ function host(
   };
 }
 
-/** The shape of a set of blocks, as the caller sees it — through `groupBlocks`,
- *  the same way the work log builds the groups it hands over. */
+/** Through `groupBlocks`, the way the log builds the groups it hands over. */
 function shape(blocks: AssistantBlock[]) {
-  return workShape(groupBlocks(blocks));
+  return { latest: latestStep(groupBlocks(blocks)) };
 }
+
+/** One stretch, as marks. */
+const ticksOf = (blocks: AssistantBlock[], live = true) =>
+  workTicks([groupBlocks(blocks)], { live });
 
 function reason(blocks: AssistantBlock[]) {
   return latestReason(groupBlocks(blocks));
 }
 
-describe("workShape reports the run's last step", () => {
+describe("latestStep reports the run's last step", () => {
   test("the latest call wins, not the first or the most frequent", () => {
     const s = shape([
       tool("a", "files_read_file", "src/a.ts"),
@@ -210,17 +216,11 @@ describe("the header's reason and the row beneath it", () => {
   test("a run nobody explained has no reason rather than a made-up one", () => {
     expect(reason([tool("a", "web_search", "q")])).toBeUndefined();
   });
-
-  test("latestId follows the newest step, so its row can replay its arrival", () => {
-    expect(
-      shape([tool("a", "web_search"), tool("b", "web_search")]).latestId,
-    ).toBe("b");
-  });
 });
 
 describe("workTicks marks every step of a run", () => {
   const states = (blocks: AssistantBlock[]) =>
-    workTicks(groupBlocks(blocks), true).map(({ state }) => state);
+    ticksOf(blocks).map(({ state }) => state);
 
   test("a failure the run got past is hollow, and one it ended on is red", () => {
     const failed = tool("a", "mail_send", "to Dana", "error");
@@ -266,8 +266,8 @@ describe("workTicks marks every step of a run", () => {
   });
 
   test("a call cut off with its turn is hollow, and is no failure", () => {
-    const ticks = workTicks(
-      groupBlocks([think("t"), tool("a", "web_search", "q", "running")]),
+    const ticks = ticksOf(
+      [think("t"), tool("a", "web_search", "q", "running")],
       false,
     );
     expect(ticks[1]).toEqual({
@@ -279,13 +279,7 @@ describe("workTicks marks every step of a run", () => {
 
   test("commands decided together name the one that failed, red only if it was the last", () => {
     const batch = (...phases: [HostCommandPhase, HostCommandPhase]) =>
-      workTicks(
-        groupBlocks([
-          host("a", phases[0], "npm test"),
-          host("b", phases[1], "ls"),
-        ]),
-        true,
-      );
+      ticksOf([host("a", phases[0], "npm test"), host("b", phases[1], "ls")]);
     expect(batch("error", "ok")).toEqual([
       { state: "passed", label: "Shell · npm test · failed", failed: true },
     ]);
@@ -298,14 +292,11 @@ describe("workTicks marks every step of a run", () => {
   });
 
   test("a mark names its step, and the strip says how many failed", () => {
-    const ticks = workTicks(
-      groupBlocks([
-        tool("a", "files_read_file", "a.ts", "error"),
-        think("b"),
-        { kind: "view_version", id: "v", snapshotId: "s1", title: "Chart" },
-      ]),
-      true,
-    );
+    const ticks = ticksOf([
+      tool("a", "files_read_file", "a.ts", "error"),
+      think("b"),
+      { kind: "view_version", id: "v", snapshotId: "s1", title: "Chart" },
+    ]);
     expect(ticks.map(({ label }) => label)).toEqual([
       "Read · a.ts · failed",
       "Reasoning",
@@ -313,23 +304,57 @@ describe("workTicks marks every step of a run", () => {
     expect(workTicksLabel(ticks)).toBe("2 steps, 1 failed");
     expect(workTicksLabel(ticks.slice(1))).toBe("1 step");
   });
+
+  test("a stretch is set apart from the one before it, and the first from nothing", () => {
+    const ticks = workTicks(
+      [groupBlocks([think("a"), think("b")]), groupBlocks([think("c")])],
+      { live: false },
+    );
+    expect(ticks.map(({ gap }) => gap)).toEqual([undefined, undefined, true]);
+  });
+
+  test("reasoning still arriving is live, by the id the turn gives", () => {
+    const groups = groupBlocks([tool("a", "web_search"), think("t")]);
+    const progress = { live: true, thinkingId: "t" };
+    expect(workTicks([groups], progress).map(({ state }) => state)).toEqual([
+      "done",
+      "live",
+    ]);
+    expect(liveSteps(groups, progress).map(({ id }) => id)).toEqual(["t"]);
+    expect(liveSteps(groups, { ...progress, live: false })).toEqual([]);
+  });
 });
 
-describe("workShape reports how much is folded", () => {
-  test("steps counts the rows expanding would reveal, one per group", () => {
-    expect(shape([think("a"), tool("b", "web_search"), think("c")]).steps).toBe(
-      3,
+describe("marks joined to fit a height", () => {
+  const many = (n: number, ...failed: number[]) =>
+    ticksOf(
+      Array.from({ length: n }, (_, i) =>
+        tool(`${i}`, "web_search", "q", failed.includes(i) ? "error" : "ok"),
+      ),
+      false,
     );
+
+  test("a joined mark says how many it stands for and keeps a failure", () => {
+    const joined = mergeTicks(many(7, 2), 3);
+    expect(joined.map(({ state, label }) => [state, label])).toEqual([
+      ["passed", "3 steps, 1 failed"],
+      ["done", "3 steps"],
+      ["done", "Web search · q"],
+    ]);
   });
 
-  test("batched host commands are one group and so one step", () => {
-    // `groupBlocks` batches consecutive host commands into a single card, so
-    // counting blocks here would promise two rows and open onto one.
-    const s = shape([host("a", "ok"), host("b", "ok")]);
-    expect(s.steps).toBe(1);
+  test("they are left alone while they fit, the spaces between stretches counted", () => {
+    const ticks = workTicks(
+      [groupBlocks([think("a"), think("b")]), groupBlocks([think("c")])],
+      { live: false },
+    );
+    expect(fitTicks(ticks, 24)).toBe(ticks);
+    expect(fitTicks(ticks, 23)).toHaveLength(3);
+    expect(fitTicks(ticks, 12)).toHaveLength(2);
   });
 
-  test("an empty run has no latest step and no size", () => {
-    expect(shape([])).toEqual({ steps: 0 });
+  test("a turn of any length fits under a one-line answer", () => {
+    for (const n of [5, 60, 400])
+      expect(fitTicks(many(n), 24).length).toBeLessThanOrEqual(4);
   });
 });

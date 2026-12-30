@@ -288,6 +288,8 @@ export {
   type StatusFieldProps,
 } from "./components/StatusBar";
 export {
+  FloatingPanel,
+  type FloatingPanelProps,
   Popover,
   type PopoverProps,
   type PopoverApi,

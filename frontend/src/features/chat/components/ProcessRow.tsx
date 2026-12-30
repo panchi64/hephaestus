@@ -60,8 +60,8 @@ export function createAdoptedOpen(
  *  tool call, reasoning, a review, injected context) speaks it without each
  *  card threading a prop through. In it the glyph sits in a framed `Socket`
  *  that a `Branch` elbow lands on, the label is the machine's `meta` at the dim
- *  tone, and the chevron moves to the row's far end. Everywhere else — the
- *  log's own header, the panel surfaces — rows keep the ordinary voice. */
+ *  tone, and the chevron moves to the row's far end. Everywhere else, such as the
+ *  panel surfaces, rows keep the ordinary voice. */
 export const SchematicContext = createContext(false);
 
 /** The `·` between segments of one row. Quiet enough to read as punctuation
@@ -78,13 +78,8 @@ export function Sep(): JSX.Element {
  *  cluster pinned right — or, inside a work log (`SchematicContext`),
  *  `[glyph] LABEL · … chevron`, with the chevron moved to make room for the elbow.
  *
- *  Every kind of work in a turn renders through this — a tool call, a settled
- *  reasoning trace, the work log's own header — because they sit in one column on
+ *  Every kind of work in a turn renders through this, because they sit in one column on
  *  one trunk and a column only reads as a sequence if its rows share an anatomy.
- *  They used to be three separate idioms: the tool row had a glyph, a detail and
- *  a right cluster; the reasoning accordion had a bare chevron and a word; the
- *  work log header had a shouted uppercase string. Three species in one column is
- *  why the turn read as a log rather than as the agent narrating its work.
  *
  *  The truncation rules here are the load-bearing part and are easy to lose.
  *
@@ -125,7 +120,7 @@ export function ProcessRow(props: {
   frame?: Frame;
   /** Dashes the outline: a row the chassis put there rather than the model. */
   dashed?: boolean;
-  /** The row's name, in the interface's voice: "Read", "Reasoning", "Work log". */
+  /** The row's name, in the interface's voice: "Read", "Reasoning". */
   label: string;
   /** Everything between the label and the right cluster. Segments supply their
    *  own `Sep`, since only the caller knows which of them are present. */
@@ -150,11 +145,8 @@ export function ProcessRow(props: {
   );
   return (
     <div
-      /* No hover fill here by default: a row that sits on a card wants one, and a
-         row that is ambient chrome on the page does not (§10.2 — a card is a
-         claim on attention, and the work log's own header is the least
-         attention-worthy thing in a turn). Callers that own a surface pass
-         `hover:bg-raised` themselves. */
+      /* No hover fill by default: callers that own a surface pass `hover:bg-raised`
+         themselves (§10.2). */
       class={cx(
         "flex w-full items-center justify-between gap-2 pr-1.5 transition-colors",
         arrival.body,
@@ -176,8 +168,7 @@ export function ProcessRow(props: {
           props.onToggle();
         }}
         class={cx(
-          /* `py-1`: a 24px row, the composer's status-cell height. The geometry
-             that meets this row — `Branch`'s elbow, `WorkLog`'s trunk stub — is
+          /* `py-1`: a 24px row, the composer's status-cell height. `Branch`'s elbow is
              derived from it and moves with it. */
           "flex min-w-0 flex-1 items-center gap-2 py-1 text-left",
           /* Flush left in a schematic, so the branch's elbow lands on the socket. */
@@ -218,9 +209,8 @@ export function ProcessRow(props: {
         </Show>
         <Text
           variant={schematic ? "meta" : "label"}
-          /* A schematic label is telemetry, so it recedes to the ambient tone:
-             the sentence it serves (the work log's reason, a call's narration) is
-             what should be read first, and a bright uppercase word would win that. */
+          /* A schematic label is telemetry, so it recedes: a call's narration is what
+             should be read first, and a bright uppercase word would win that. */
           tone={schematic ? "dim" : "bright"}
           class="max-w-2/5 shrink-0 truncate"
         >
