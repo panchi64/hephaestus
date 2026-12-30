@@ -2,7 +2,7 @@ import { choose, confirm } from "~/ui";
 import { RewindRestoreBody } from "./components/RewindRestoreBody";
 import type { TurnChanges } from "./data/putBack";
 import type { RewindPreview } from "./data/rewind";
-import { putBackRows } from "./putBack";
+import { putBackNote, putBackRows } from "./putBack";
 import { rewindRows, type RestoreChoice } from "./rewindRestore";
 import { whileShown } from "./whileShown";
 
@@ -48,7 +48,7 @@ export function askPutBack(
     content: () => (
       <RewindRestoreBody
         rows={putBackRows(changes)}
-        note="A file changed again since this turn is left as it is. Files over 4 MiB and regenerable folders such as node_modules are not kept."
+        note={putBackNote(changes)}
       />
     ),
   });

@@ -20,7 +20,9 @@ import smol
 from .errors import MachineUnavailableError
 from .spec import Bind, Cover
 
-STAGING = "/run/hm"
+#: Not under `/run`: the guest's runtime copies what is there into a 64 MB tmpfs at boot, so a
+#: larger folder would keep the machine from starting.
+STAGING = "/srv/hm"
 #: What a covered file says in the machine.
 COVER_NOTE = "The shell doesn't reach this file; read it with files_read_file."
 
@@ -79,7 +81,8 @@ class Layout:
                 f"too many folders to mount: this conversation needs {len(self.shares)} "
                 + f"separate folder shares, and a VM {network} holds at most {cap}. Each "
                 + "project it may write takes two, one of them for its git folder; "
-                + "releasing the write lease on a project it no longer needs frees them"
+                + "releasing the write lease on a project it no longer needs, or the operator "
+                + "removing a folder they added, frees them"
             )
         if self.line_length(online=online, name=name) >= CMDLINE_MAX:
             raise MachineUnavailableError(
@@ -127,6 +130,27 @@ class Layout:
                 )
             lines.append(f"mount -o remount,bind,ro {target}")
         return ["sh", "-c", "\n".join(lines)]
+
+
+#: Paths one lock command takes, so its script stays under the kernel's limit on an argument.
+_LOCKS_PER_COMMAND = 100
+
+
+def lock_commands(paths: Sequence[str]) -> list[list[str]]:
+    """The root commands that make each guest path read-only where it is, without a share of
+    its own. A lock follows its folder through a rename, and holds against an agent without
+    root."""
+    commands: list[list[str]] = []
+    for start in range(0, len(paths), _LOCKS_PER_COMMAND):
+        lines = [
+            "set -eu",
+            'lock() { [ "$(realpath -e -- "$1")" = "$1" ] || '
+            + '{ echo "$1 is reached through a link" >&2; exit 1; }; '
+            + 'mount --bind "$1" "$1"; mount -o remount,bind,ro "$1"; }',
+            *(f"lock {shlex.quote(p)}" for p in paths[start : start + _LOCKS_PER_COMMAND]),
+        ]
+        commands.append(["sh", "-c", "\n".join(lines)])
+    return commands
 
 
 def plan(binds: Sequence[Bind], covers: Sequence[Cover] = ()) -> Layout:

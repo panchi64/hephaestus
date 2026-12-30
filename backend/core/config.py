@@ -399,11 +399,12 @@ class Settings(BaseSettings):
     work_summary_max_tokens: int = 4096
 
     # Uploads: stored encrypted, text extracted off the request path. `upload_max_bytes`
-    # caps one file. Rate limit is a per-operator token bucket of `upload_rate_burst`
-    # tokens refilling at `upload_rate_per_minute`. `upload_extract_max_pages` bounds
+    # caps one file, which is held in memory whole while it is stored. API tokens share a
+    # rate limit, a bucket of `upload_rate_burst` refilling at `upload_rate_per_minute`; the
+    # operator's own session has none. `upload_extract_max_pages` bounds
     # extraction (vision OCR is a model call per scanned page); pages beyond it are
     # recorded as skipped. `upload_ocr_timeout_s` bounds one page's vision call.
-    upload_max_bytes: int = 50_000_000
+    upload_max_bytes: int = 200_000_000
     upload_rate_per_minute: float = 30.0
     upload_rate_burst: int = 10
     upload_extract_max_pages: int = 50

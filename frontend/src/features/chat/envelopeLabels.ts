@@ -47,6 +47,8 @@ export function noticeLabel(
     return { label: "Reply check", detail: "sent back to be completed" };
   if (kind === "report-due")
     return { label: "Report due", detail: "its parent still waits on it" };
+  if (kind === "folder-added")
+    return { label: "Folder added", detail: "to this thread" };
   if (kind === "turn-interrupted")
     return { label: "Turn interrupted", detail: "by a restart" };
   if (kind === "command-finished") {

@@ -794,6 +794,37 @@ source = "tools.files._delegate_read_only"
 kind = "fact"
 
 [[boundary]]
+id = "B-807"
+text = "the operator added {place.path} as read only"
+source = "tools.files._clear_write"
+kind = "fact"
+
+[[boundary]]
+id = "B-808"
+text = "only they can change that, from the folder's chip in the composer"
+source = "tools.files._clear_write"
+kind = "fact"
+
+[[boundary]]
+id = "B-811"
+text = "the folders the operator added leave no room to mount {place.path}"
+source = "tools.files._clear_write"
+kind = "fact"
+
+[[boundary]]
+id = "B-809"
+text = "They are the real files on the operator's computer, and changes there can't be put back: move or rename freely when the task calls for it, but delete or overwrite a file only when they asked for that."
+source = "tools.projects._FOLDERS_PREAMBLE"
+kind = "safety"
+why = "An added folder is never snapshotted, so a deleted or overwritten file is gone."
+
+[[boundary]]
+id = "B-810"
+text = "the operator added folders to this conversation, and a worktree leaves no room to mount them"
+source = "tools.projects.open_worktree"
+kind = "fact"
+
+[[boundary]]
 id = "B-732"
 text = "{path} has not been read in this conversation"
 source = "tools.files._unseen"

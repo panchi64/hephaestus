@@ -124,10 +124,11 @@ def store_key(store: Checkpoints, mount: Mount) -> str:
 
 
 async def snapshot(store: Checkpoints, mounts: Iterable[Mount]) -> Trees:
-    """Every writable place as it is now; one that can't be snapshotted is left out."""
+    """Every writable place as it is now, but the folders added to the thread; one that can't
+    be snapshotted is left out."""
     trees: Trees = {}
     for mount in mounts:
-        if not mount.writable or not mount.root.is_dir():
+        if mount.added or not mount.writable or not mount.root.is_dir():
             continue
         try:
             trees[mount.root] = await store.tree(store_key(store, mount), mount.root)

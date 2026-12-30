@@ -16,6 +16,7 @@ import {
   setStagedPrivate,
 } from "~/features/private";
 import { setThreadTitle } from "~/lib/stores/threadTitle";
+import { setStagedFolders } from "~/lib/stores/stagedFolders";
 import {
   setStagedProjectId,
   stagedProjectId,
@@ -126,12 +127,15 @@ export function followThreadRoute(navigator: ThreadNavigator): void {
         if (!prev?.now) return;
         setStagedPrivate(false);
         setStagedProjectId(undefined);
+        setStagedFolders([]);
         return;
       }
       const arrived = now !== prev?.now;
       if (arrived) {
         setStagedPrivate(now.private);
         setStagedProjectId(now.projectId);
+        // Only for another new thread: a change of project arrives here too.
+        if (prev?.now && prev.now.visit !== now.visit) setStagedFolders([]);
       }
       const state = arrived ? now : { ...now, projectId };
       if (sameVisit(state, now) && (held || now.visit === null)) return;
@@ -187,6 +191,7 @@ export function followThreadRoute(navigator: ThreadNavigator): void {
       const message = ready ? takeFirstMessage() : null;
       if (!message) return;
       if (message.permissionLevel) chat.setPermission(message.permissionLevel);
+      if (message.folders) setStagedFolders(message.folders);
       const { stream } = chat;
       // After this flush, in which the stream lets go of the thread before.
       queueMicrotask(() => {

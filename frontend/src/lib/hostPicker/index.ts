@@ -39,15 +39,33 @@ async function pickPath(input: {
   return dto.path;
 }
 
+/** Opens the chooser. One that can't open (a macOS host with no GUI session advertises
+ *  osascript but can't show a dialog) says so, and reads as cancelled. */
+const openPicker: PathPicker = async (opts) => {
+  try {
+    return await pickPath(opts);
+  } catch (err) {
+    toast.error(
+      (err as { detail?: string })?.detail ??
+        "Couldn't open a file chooser — type the path instead",
+    );
+    return null;
+  }
+};
+
+/** Open the computer's folder window. Null when the operator cancelled; rejects with the
+ *  reason when no window could be opened. */
+export const chooseFolder = (): Promise<string | null> =>
+  pickPath({ mode: "directory", title: "Choose a folder" });
+
+/** Close the window {@link chooseFolder} opened, which then resolves to null. */
+export const closeChooser = (): void =>
+  void api.del("/host/file-picker").catch(() => undefined);
+
 /**
  * A `PathInput`'s BROWSE handler, or `undefined` when this host has no native
  * chooser — the control hides itself and the typed field carries on working. The
  * availability probe is cheap and answers once per mount.
- *
- * It lived in the model-serving module, because picking a models directory was
- * the first thing that needed it. Serving is gone and this is not about models
- * at all: it is how any field that wants an absolute host path gets one, and
- * Projects has always been its other caller.
  */
 export function usePathPicker(): Accessor<PathPicker | undefined> {
   // A plain signal rather than an async read: the control renders at once and the
@@ -59,21 +77,5 @@ export function usePathPicker(): Accessor<PathPicker | undefined> {
       () => undefined,
     );
   });
-  return () => {
-    if (!available()) return undefined;
-    return async (opts) => {
-      try {
-        return await pickPath(opts);
-      } catch (err) {
-        // A chooser that can't open (a macOS host with no GUI session advertises
-        // osascript but can't show a dialog) has to say so — a BROWSE button that
-        // silently does nothing is worse than not offering one.
-        toast.error(
-          (err as { detail?: string })?.detail ??
-            "Couldn't open a file chooser — type the path instead",
-        );
-        return null;
-      }
-    };
-  };
+  return () => (available() ? openPicker : undefined);
 }

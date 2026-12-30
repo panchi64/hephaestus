@@ -17,7 +17,7 @@ import type { BrowserState } from "./browserState";
 import type { ChatMessage } from "./model";
 import { askPutBack } from "./askRestore";
 import { fetchTurnChanges, putBackTurn } from "./data/putBack";
-import { putBackSummary } from "./putBack";
+import { nothingToPutBack, putBackSummary } from "./putBack";
 import { threadToast } from "./whileShown";
 
 function confirmDelete(title: string, detail: string): Promise<boolean> {
@@ -199,7 +199,7 @@ export function createConversationActions(
     try {
       const changes = await fetchTurnChanges(id, messageId);
       if (changes.projects.length === 0) {
-        toast.info("This turn changed no files in your projects.");
+        toast.info(nothingToPutBack(changes));
         return;
       }
       if (!(await askPutBack(id, changes))) return;

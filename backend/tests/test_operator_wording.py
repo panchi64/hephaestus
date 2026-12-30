@@ -53,7 +53,8 @@ _ALLOWED: dict[str, str] = {
     "the conversation's machine did not answer: ": _MODEL_TOO,
     "too many folders to mount: this conversation needs  separate folder shares, and a VM "
     + " holds at most . Each project it may write takes two, one of them for its git folder; "
-    + "releasing the write lease on a project it no longer needs frees them": _MODEL_TOO,
+    + "releasing the write lease on a project it no longer needs, or the operator removing a "
+    + "folder they added, frees them": _MODEL_TOO,
     "too many folders to mount: the  folder shares this conversation needs don't fit the "
     + "VM's boot settings ": _MODEL_TOO,
 }

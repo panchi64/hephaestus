@@ -11,11 +11,12 @@
 
 import { createSignal, type Accessor } from "solid-js";
 import { toast } from "~/ui";
-import { usePathPicker } from "~/lib/hostPicker";
+import { chooseFolder } from "~/lib/hostPicker";
 import { pathLabel, plural } from "~/lib/format";
 import { ensureProjectForPath, type Project } from "~/lib/stores/projects";
 import { setStagedProjectId } from "~/lib/stores/stagedProject";
 import { couldnt } from "./couldnt";
+import { askFolderPath, offerTyping } from "./folderDialogs";
 
 /** What to call a directory, wherever it is named.
  *
@@ -31,50 +32,33 @@ export function directoryLabel(project: Project): string {
 }
 
 export interface AddDirectory {
-  /** Open the chooser, file what comes back, and stage it as the project of the next thread.
-   *  Resolves to null when the operator cancelled, when this host has no chooser, or
-   *  when the backend refused the path. */
+  /** Open the computer's folder window, file what comes back, and stage it as the project of
+   *  the next thread. Resolves to null when the operator cancelled, the window couldn't open
+   *  or the backend refused the path. */
   add: () => Promise<Project | null>;
   busy: Accessor<boolean>;
 }
 
 export function useAddDirectory(): AddDirectory {
-  const picker = usePathPicker();
   const [busy, setBusy] = createSignal(false);
+  let asking = false;
 
-  const add = async (): Promise<Project | null> => {
+  const from = async (
+    ask: () => Promise<string | null>,
+  ): Promise<Project | null> => {
     // Guarded here rather than by each caller disabling its own control: `busy` is
     // offered for the paint, but two choosers open from one double-click would both
     // resolve, and the second would overwrite the directory the operator picked first.
-    if (busy()) return null;
-    const pick = picker();
-    if (!pick) {
-      // No native chooser on this host. The projects section still takes a typed path,
-      // so say where to go rather than leaving a dead button.
-      toast.error(
-        "This computer has no folder chooser. Add the folder in Settings → Projects.",
-      );
-      return null;
-    }
+    if (asking) return null;
+    asking = true;
     setBusy(true);
     try {
-      const path = await pick({
-        mode: "directory",
-        title: "Choose a folder",
-      });
+      const path = await ask();
       if (!path) return null;
       const project = await ensureProjectForPath(path);
       setStagedProjectId(project.id);
-      // Said once, here, rather than discovered halfway through a session: a worktree
-      // is cut from the project's base ref, so work the operator has not committed in
-      // their own checkout is invisible to the agent. The rail's heading carries the
-      // same two facts as a marker, since a toast is gone in seconds and this is a
-      // property of the directory rather than of the moment it was added.
-      if (!project.repo.isGitRepo)
-        toast.info(
-          `${project.name} isn't a git repository, so Talos can't use a worktree there. Create one in Settings → Projects.`,
-        );
-      else if ((project.repo.uncommittedChanges ?? 0) > 0)
+      // A worktree is cut from the project's base ref, so uncommitted work isn't in it.
+      if ((project.repo.uncommittedChanges ?? 0) > 0)
         toast.info(
           `Talos won't see ${plural(project.repo.uncommittedChanges ?? 0, "uncommitted change")} in ${project.name} when it works in a worktree.`,
         );
@@ -83,9 +67,20 @@ export function useAddDirectory(): AddDirectory {
       toast.error(couldnt("open that folder", err));
       return null;
     } finally {
+      asking = false;
       setBusy(false);
     }
   };
+
+  const add = (): Promise<Project | null> =>
+    from(async () => {
+      try {
+        return await chooseFolder();
+      } catch (err) {
+        offerTyping(err, () => void from(askFolderPath));
+        return null;
+      }
+    });
 
   return { add, busy };
 }

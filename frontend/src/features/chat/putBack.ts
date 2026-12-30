@@ -16,6 +16,21 @@ export function putBackRows(changes: TurnChanges): RewindRow[] {
   );
 }
 
+/** What putting a turn back leaves as it is. */
+export function putBackNote(changes: TurnChanges): string {
+  const kept =
+    "A file changed again since this turn is left as it is. Files over 4 MiB and regenerable folders such as node_modules are not kept.";
+  if (changes.notCovered.length === 0) return kept;
+  return `${kept} Changes in ${changes.notCovered.join(", ")} can't be put back.`;
+}
+
+/** Said in place of the confirmation when there is nothing to put back. */
+export function nothingToPutBack(changes: TurnChanges): string {
+  return changes.notCovered.length === 0
+    ? "This turn changed no files in your projects."
+    : `This turn changed no files that can be put back. Changes in ${changes.notCovered.join(", ")} aren't kept.`;
+}
+
 /** What putting one file back does to it, for the confirmation. */
 export function putBackDetail(status: TurnFile["status"]): string {
   const effect = {

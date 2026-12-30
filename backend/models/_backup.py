@@ -67,6 +67,9 @@ class BackupSpec:
     ``scratch_flag`` is a boolean column: a row with it set is left out, unless it sits under
     a row that is in, and is never counted.
 
+    ``claims`` names the columns a file's row gives the scratch row that is its twin here,
+    which stops being scratch: the file knows the record as a real one.
+
     ``private_flag`` is a boolean column: a row with it set is backed up but never counted,
     since a count would say how much the Private area holds.
 
@@ -94,6 +97,7 @@ class BackupSpec:
     part_of: BackupRef | None = None
     nested_by: str | None = None
     scratch_flag: str | None = None
+    claims: tuple[str, ...] = ()
     private_flag: str | None = None
     size_column: str | None = None
     sealed: tuple[str, ...] = ()

@@ -10,6 +10,7 @@ import {
   toast,
 } from "~/ui";
 import { SettingsPageHeader } from "~/app/settings-dialog/SettingsPageHeader";
+import { folderNotice, setFolderNotice } from "~/lib/stores/folderNotice";
 import {
   refreshChatSettings,
   saveChatSettings,
@@ -170,6 +171,19 @@ function ChatForm(props: { settings: ChatSettings }): JSX.Element {
           noun="Sub-agent limit"
           save={saveSubagentCap}
         />
+      </SettingList>
+
+      <SettingList label="Folders">
+        <SettingRow
+          label="Warn before adding a folder"
+          description="Says that Talos works on the real files, before you choose a folder for a thread. Kept for this browser."
+        >
+          <Toggle
+            aria-label="Warn before adding a folder"
+            checked={folderNotice()}
+            onChange={setFolderNotice}
+          />
+        </SettingRow>
       </SettingList>
 
       <SettingList label="Recap">

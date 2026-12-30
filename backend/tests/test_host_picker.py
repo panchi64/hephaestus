@@ -14,6 +14,7 @@ import platform
 import shutil
 import sys
 from collections.abc import Callable
+from pathlib import Path
 from typing import Literal
 
 import pytest
@@ -79,6 +80,31 @@ def test_resolution_finds_a_linux_chooser_in_order(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(shutil, "which", _which_only("kdialog"))
     helper = host_picker.resolve()
     assert helper is not None and helper.name == "kdialog"
+
+
+@pytest.mark.parametrize(
+    ("desktop", "expected"), [("KDE", "kdialog"), ("GNOME", "zenity"), ("", "zenity")]
+)
+def test_the_desktops_own_chooser_comes_first(
+    monkeypatch: pytest.MonkeyPatch, desktop: str, expected: str
+):
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
+    monkeypatch.setattr(shutil, "which", _which_everything)
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", desktop)
+    helper = host_picker.resolve()
+    assert helper is not None and helper.name == expected
+
+
+async def test_a_chooser_starts_in_the_home_folder(monkeypatch: pytest.MonkeyPatch):
+    ran: list[list[str]] = []
+
+    async def record(argv: list[str]) -> None:
+        ran.append(argv)
+
+    _helper(monkeypatch, "kdialog", "kdialog")
+    monkeypatch.setattr(host_picker, "_run", record)
+    assert await host_picker.pick("directory") is None
+    assert str(Path.home()) in ran[0]
 
 
 def test_a_linux_server_with_no_desktop_chooser_resolves_to_nothing(
@@ -217,6 +243,16 @@ async def test_a_dialog_nobody_answers_is_killed_rather_than_held(monkeypatch: p
     monkeypatch.setattr(host_picker, "_DIALOG_TIMEOUT_S", 0.2)
     _script_helper(monkeypatch, "import time; time.sleep(30)")
     assert await host_picker.pick("file") is None
+
+
+async def test_a_dialog_given_up_on_reads_as_cancelled(monkeypatch: pytest.MonkeyPatch):
+    _script_helper(monkeypatch, "import time; time.sleep(30)")
+    picking = asyncio.create_task(host_picker.pick("directory"))
+    async with asyncio.timeout(5):
+        while not picking.done():
+            host_picker.close()
+            await asyncio.sleep(0.02)
+    assert picking.result() is None
 
 
 async def test_only_one_dialog_opens_at_a_time(monkeypatch: pytest.MonkeyPatch):

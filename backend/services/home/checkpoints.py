@@ -52,6 +52,8 @@ SHARED_STORES: dict[Place, str] = {MEMORY: "home-memory", DRAFTS: "home-drafts"}
 
 def turn_store(mount: Mount) -> str | None:
     """The store a turn's writes to ``mount`` are snapshotted in, or None when they aren't."""
+    if mount.added:
+        return None
     if mount.place in SHARED_STORES:
         return SHARED_STORES[mount.place] if mount.writable else None
     return mount.project_id if ChangeLog.records(mount) else None

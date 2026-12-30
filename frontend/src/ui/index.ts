@@ -168,6 +168,8 @@ export { Composer } from "./components/composer/Composer";
 export type {
   ComposerProps,
   ComposerAttachmentsApi,
+  ComposerFolder,
+  ComposerFoldersApi,
   ComposerMenuApi,
   ComposerRecallApi,
   PickMode,

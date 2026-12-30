@@ -26,11 +26,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import platform
 import shutil
 import weakref
 from contextlib import suppress
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel
@@ -101,6 +103,8 @@ def resolve() -> Helper | None:
         ("kdialog", "kdialog"),
         ("qarma", "zenity"),
     )
+    if "KDE" in os.environ.get("XDG_CURRENT_DESKTOP", "").upper():
+        candidates = tuple(sorted(candidates, key=lambda c: c[1] != "kdialog"))
     for name, kind in candidates:
         if shutil.which(name):
             return Helper(name, kind)
@@ -143,7 +147,8 @@ async def pick(
     helper = resolve()
     if helper is None:
         raise RuntimeError(probe().reason or "There's no file chooser on this machine.")
-    argv = build_argv(helper, mode, title, start_dir, extensions)
+    # Without one, a dialog starts in the server's working directory.
+    argv = build_argv(helper, mode, title, start_dir or str(Path.home()), extensions)
     async with _dialog_lock():
         path = await _run(argv)
     if not path:
@@ -241,6 +246,18 @@ _CANCEL_EXIT = 1
 _OSASCRIPT_CANCEL = "-128"
 
 
+#: The dialog on screen, if any; one taken out of here by :func:`close` reads as cancelled.
+_open: set[asyncio.subprocess.Process] = set()
+
+
+def close() -> None:
+    """Close the dialog on screen, for an operator who gave up on it from another device."""
+    for proc in list(_open):
+        _open.discard(proc)
+        with suppress(ProcessLookupError):
+            proc.terminate()
+
+
 async def _run(argv: list[str]) -> str | None:
     """Run a chooser and return the path it printed, or ``None`` when the operator
     cancelled. Raises ``RuntimeError`` when the chooser itself failed, so the caller can
@@ -257,6 +274,7 @@ async def _run(argv: list[str]) -> str | None:
         )
     except OSError as exc:
         raise RuntimeError(f"Couldn't open a file chooser. {exc}") from exc
+    _open.add(proc)
     try:
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=_DIALOG_TIMEOUT_S)
     except TimeoutError:
@@ -266,6 +284,11 @@ async def _run(argv: list[str]) -> str | None:
         with suppress(Exception):
             _ = await proc.wait()
         logger.info("host picker: the file chooser timed out with no selection")
+        return None
+    finally:
+        closed = proc not in _open
+        _open.discard(proc)
+    if closed:
         return None
     if proc.returncode != 0:
         detail = stderr.decode(errors="replace").strip()

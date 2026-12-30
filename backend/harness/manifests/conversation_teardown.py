@@ -15,6 +15,7 @@ from services.home.checkpoints import Checkpoints
 from services.home.command_changes import CommandBaselines
 from services.home.git_watch import NestedRepoGuard
 from services.home.scratch import ScratchDirs
+from services.home.thread_folders import ThreadFolders
 from services.notifications import NotificationService
 from services.plan_mode import PlanMode
 from services.private_uploads import UploadPrivacy
@@ -55,6 +56,9 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     baselines = services.get_optional(CommandBaselines)
     if baselines is not None:
         teardown.on_deleted(baselines.threads_deleted)
+    folders = services.get_optional(ThreadFolders)
+    if folders is not None:
+        teardown.on_deleted(folders.threads_deleted)
     dispatcher = services.get_optional(InboxDispatcher)
     if dispatcher is not None:
         teardown.on_deleted(dispatcher.threads_deleted)

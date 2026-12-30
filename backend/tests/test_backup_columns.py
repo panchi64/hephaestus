@@ -88,7 +88,7 @@ SET: dict[str, dict[str, object]] = {
         "compacted_through": MESSAGE,
     },
     "ModelRole": {"endpoint_ids": [_id("ModelEndpoint")]},
-    "Project": {"slug": "site"},
+    "Project": {"slug": "site", "one_off": False},
     "SearchProvider": {"engines": ["brave"], "params": {"safe": 1}},
     "Skill": {
         "name": "fill-forms",

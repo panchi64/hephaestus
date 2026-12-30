@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -77,6 +77,7 @@ async def thread_mounts(
     worktree_root: Path | None = None,
     worktree_name: str | None = None,
     child_worktrees: Sequence[tuple[str, str, Path]] = (),
+    added: Mapping[str, bool] | None = None,
 ) -> ThreadMounts:
     """The thread's session folder, writable, the ``shared`` folders every thread has (its
     memory, the published library, the drafts), then its filed project and any project its
@@ -88,6 +89,8 @@ async def thread_mounts(
     files. A leased project is writable, and the filed project when ``filed_writable`` says
     so: starting a thread in a project is the operator saying the agent works there. A
     worktree is a branch of the thread's own or of its sub-agent's, so it is always writable.
+    ``added`` is the folders the operator gave the thread, by project id, and whether each is
+    writable; a lease never widens one.
     """
     mounts = [] if session is None else [Mount(SESSION, session, writable=True)]
     mounts.extend(shared)
@@ -95,6 +98,9 @@ async def thread_mounts(
     if projects is None:
         return ThreadMounts(mounts, frozenset())
     slugs = await projects.slugs(owner_id)
+    if added:
+        everything = await projects.slugs(owner_id, include_archived=True)
+        slugs |= {pid: everything[pid] for pid in added if pid in everything}
     roots = await projects.workspace_roots(owner_id)
     held = (
         await leases.held(owner_id, lease_holder)
@@ -107,6 +113,10 @@ async def thread_mounts(
             continue
         place = Place("projects", slug)
         filed = project_id == filed_project_id
+        given = (added or {}).get(project_id)
+        if given is not None and not filed:
+            mounts.append(Mount(place, root, given, project_id=project_id, added=True))
+            continue
         leased = place_key(place) in held
         if not filed and not leased:
             continue

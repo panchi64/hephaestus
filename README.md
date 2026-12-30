@@ -39,7 +39,8 @@ A self-hosted agent platform: you hand it work, agents plan it, split it between
 - **`platform_search`** reaches other conversations, memory, your files, reports and routine outputs on demand, so a chat's context holds only that chat.
 - **Memory, Knowledge Base, compaction.** Durable facts, retrieval over your folders, and long threads folded into summaries.
 - **Projects.** A chat works in your folder under your permission level, or on its own git worktree that merges back only when you say.
-- **The platform VM** runs the sandbox, project shell, browser and SearXNG. Nothing is mounted into it, and its only network exit is an allowlist.
+- **Any folder, one thread.** Give a chat a folder of your computer from the composer, pictures or documents as well as code, and take it back when you like. Keep a copy: changes there can't be undone.
+- **The platform VM** runs the sandbox, project shell, browser and SearXNG. It mounts only the folders a chat works in, and its only network exit is an allowlist.
 
 **Reach and controls**
 

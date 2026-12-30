@@ -12,6 +12,8 @@ class Bind:
     source: str
     target: str
     read_only: bool
+    #: A folder the operator added to the thread, which may hold repositories of their own.
+    added: bool = False
 
 
 @dataclass(frozen=True, slots=True)

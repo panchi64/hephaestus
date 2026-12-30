@@ -39,6 +39,7 @@ import {
   selectedModelLabel,
   sendBlockedReason,
 } from "~/lib/stores/models";
+import { setStagedFolders, stagedFolders } from "~/lib/stores/stagedFolders";
 import {
   setStagedProjectId,
   stagedProjectId,
@@ -47,6 +48,7 @@ import { stagedPrivate } from "~/features/private";
 import { projectById, projectsListing } from "~/lib/stores/projects";
 import { createSettled } from "~/lib/settled";
 import { directoryLabel } from "../addDirectory";
+import { createThreadFolders } from "../threadFolders";
 import { ChatRoomHeader } from "../components/ChatRoomHeader";
 import { ChatViewportMounts } from "../components/ChatViewportMounts";
 import { AgentDirectoryContext, type AgentDirectory } from "../agentDirectory";
@@ -337,6 +339,14 @@ function ChatRoom(): JSX.Element {
   });
 
   const { attachments, receive, noteSend } = createRoomAttachments(mainChat());
+  const folders = createThreadFolders({
+    conversationId: currentId,
+    visit: () => mainChat().visit().visit,
+    projectId: stagedProjectId,
+    staged: stagedFolders,
+    setStaged: setStagedFolders,
+    working: () => route() !== "none",
+  });
 
   /** Text on its way into the composer: a command picked on the empty thread's plate, or a
    *  refused message coming back. */
@@ -718,6 +728,8 @@ function ChatRoom(): JSX.Element {
                   // The backend's context-window refusal, surfaced before the send.
                   sendBlocked={sendBlockedReason()}
                   attachments={attachments}
+                  // A sub-agent works in the folders of the thread that started it.
+                  folders={currentSummary()?.parentId ? undefined : folders}
                   storageKey={draftKey()}
                   prefill={prefill()}
                   onPrefillConsumed={() => setPrefill(null)}

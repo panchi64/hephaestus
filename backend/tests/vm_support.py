@@ -32,7 +32,16 @@ class FakeMachine(smol.AsyncMachine):
         self.published: list[int] = []
         self.delete_error: smol.SmolError | None = None
         self.streamed: list[list[str]] = []
-        self._watch_lines: asyncio.Queue[str] = asyncio.Queue()
+        #: What each write watch running in it is yet to say.
+        self._watches: list[asyncio.Queue[str]] = []
+
+    def report(self, guest_path: str) -> None:
+        """Say a process in the machine wrote ``guest_path``, as its write watch would."""
+        self._say({"w": guest_path, "ino": 0})
+
+    def _say(self, line: dict[str, object]) -> None:
+        for watch in self._watches:
+            watch.put_nowait(json.dumps(line) + "\n")
 
     @property
     @override
@@ -52,7 +61,7 @@ class FakeMachine(smol.AsyncMachine):
         self.options.append(opts)
         if command[-1].startswith(": > /run/hephaestus/watch/b-"):
             number = int(command[-1].rsplit("b-", 1)[1])
-            self._watch_lines.put_nowait(json.dumps({"barrier": number, "open": []}))
+            self._say({"barrier": number, "open": []})
         return smol.ExecResult(exit_code=self.exit_code, stdout="", stderr="")
 
     @override
@@ -61,9 +70,11 @@ class FakeMachine(smol.AsyncMachine):
     ) -> AsyncIterator[dict[str, object]]:
         """The write watch: ready at once, then each barrier answered in order."""
         self.streamed.append(command)
+        lines: asyncio.Queue[str] = asyncio.Queue()
+        self._watches.append(lines)
         yield {"kind": "stdout", "data": json.dumps({"ready": True}) + "\n"}
         while True:
-            yield {"kind": "stdout", "data": await self._watch_lines.get() + "\n"}
+            yield {"kind": "stdout", "data": await lines.get()}
 
     @override
     async def write_file(self, path: str, data: bytes | str, mode: int | None = None) -> None:

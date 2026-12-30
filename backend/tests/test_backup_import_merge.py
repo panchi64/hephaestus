@@ -319,6 +319,23 @@ async def test_agents_and_preferences_follow_the_endpoint_and_project_already_he
     assert [m.endpoint_id for m in await target_models.choosable(OWNER)] == [ours.id]
 
 
+async def test_a_restored_project_takes_over_a_folder_one_thread_was_given(tmp_path: Path):
+    folder = tmp_path / "site"
+    folder.mkdir()
+    source_engine, source_vault, source = await _host(tmp_path, "source")
+    target_engine, target_vault, target = await _host(tmp_path, "target")
+    theirs = ProjectStore(source_engine, source_vault, SettingsStore(source_engine))
+    ours = ProjectStore(target_engine, target_vault, SettingsStore(target_engine))
+    _ = await theirs.create(OWNER, "The site", str(folder))
+    given = await ours.ensure_folder(OWNER, folder.resolve(), private=True)
+    assert await ours.list(OWNER) == []
+
+    _ = await target.import_backup(OWNER, BACKUP_SECRET, await saved(source, OWNER))
+
+    [project] = await ours.list(OWNER)
+    assert (project.id, project.name, project.one_off) == (given, "The site", False)
+
+
 def test_sections_import_after_the_ones_they_require():
     order = sections()
     for entity in discover_entities():

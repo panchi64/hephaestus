@@ -32,6 +32,7 @@ from fastapi import (
 )
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from core.auth import via_api_token
 from core.config import get_settings
 from core.exceptions import NotFoundError, PrivateAreaLocked, RateLimitedError, gone
 from routes import deps
@@ -157,16 +158,17 @@ async def create_upload(
 ) -> UploadOut:
     """Store a file. ``private`` is set by a private chat's composer. The bytes of a
     private file are refused, without its metadata, to a caller who may not see it."""
-    # UP-4: rate-limit the endpoint to protect the service before doing any work.
-    try:
-        deps.upload_rate_limiter(request).check(OPERATOR_ID)
-    except RateLimitedError as exc:
-        retry_after = exc.retry_after_s if math.isfinite(exc.retry_after_s) else 60.0
-        raise HTTPException(
-            status_code=429,
-            detail="Too many uploads at once. Try again shortly.",
-            headers={"Retry-After": str(int(retry_after) + 1)},
-        ) from None
+    # A token holder can be a client stuck in a loop; the operator can drop a whole album.
+    if via_api_token(request.state):
+        try:
+            deps.upload_rate_limiter(request).check(OPERATOR_ID)
+        except RateLimitedError as exc:
+            retry_after = exc.retry_after_s if math.isfinite(exc.retry_after_s) else 60.0
+            raise HTTPException(
+                status_code=429,
+                detail="Too many uploads at once. Try again shortly.",
+                headers={"Retry-After": str(int(retry_after) + 1)},
+            ) from None
 
     content = await file.read()
     if not content:
@@ -175,7 +177,8 @@ async def create_upload(
     if len(content) > settings.upload_max_bytes:
         raise HTTPException(
             status_code=413,
-            detail=f"That file is over the {settings.upload_max_bytes / 1_000_000:g} MB limit.",
+            detail=f"That file is over the {settings.upload_max_bytes / 1_000_000:g} MB limit. "
+            + "Add its folder instead.",
         )
     visible = deps.private_visible(request)
     if private and not visible:

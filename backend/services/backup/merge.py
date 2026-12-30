@@ -25,7 +25,7 @@ from collections import defaultdict
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 
-from sqlalchemy import Engine, delete, select
+from sqlalchemy import Engine, delete, select, update
 from sqlalchemy.exc import OperationalError, StatementError
 from sqlmodel import Session
 
@@ -92,6 +92,9 @@ class _Here:
     private: set[str]
     #: For each key the entity declares, the local id behind each value of it.
     keys: list[tuple[tuple[str, ...], dict[tuple[object, ...], str]]]
+    #: The scratch rows a file's row turns into real ones, and what each took from the file.
+    scratch: set[str]
+    claimed: dict[str, dict[str, object]] = field(default_factory=dict[str, dict[str, object]])
     #: How its rows nest here, for an entity whose rows do.
     threads: LocalThreads | None = None
 
@@ -146,6 +149,8 @@ class Merger:
             )
             if units:
                 await self._write(entity, units, [part.entity for part in parts])
+        if here.claimed:
+            await in_session(self._engine, lambda session: _claim(session, entity, here.claimed))
 
     def _read(self, session: Session, entity: BackupEntity, parts: list[BackupEntity]) -> _Here:
         connection = session.connection()
@@ -157,7 +162,11 @@ class Merger:
 
         keys = [key for key in (entity.spec.natural_key, *entity.spec.alternate_keys) if key]
         ids, flag = select(table.c["id"]), entity.spec.private_flag
+        scratch = entity.spec.scratch_flag if entity.spec.claims else None
         here = _Here(
+            scratch=set(connection.execute(ids.where(table.c[scratch])).scalars())
+            if scratch
+            else set(),
             ids=set(connection.execute(ids).scalars()),
             private=set(connection.execute(ids.where(table.c[flag])).scalars()) if flag else set(),
             keys=[(key, {}) for key in keys],
@@ -240,6 +249,11 @@ class Merger:
         local_id = here.twin(entity, head)
         if local_id is not None:
             self._remap[file_id] = local_id
+            if local_id in here.scratch:
+                # Decoded as a whole row is, so a value of the wrong shape refuses the row.
+                row = self._codec(entity).decode(head)
+                taken = [name for name in entity.spec.claims if name in head]
+                here.claimed[local_id] = {name: getattr(row, name) for name in taken}
             return local_id
         if entity.spec.fresh_ids:
             head["id"] = self._remap[file_id] = new_id()
@@ -373,6 +387,18 @@ class Merger:
         if entity.name not in self._codecs:
             self._codecs[entity.name] = RowCodec(entity, self._vault)
         return self._codecs[entity.name]
+
+
+def _claim(
+    session: Session, entity: BackupEntity, claimed: Mapping[str, dict[str, object]]
+) -> None:
+    """Make each scratch row a real one, with what the file's row gave it."""
+    table, flag = entity.model.__table__, entity.spec.scratch_flag
+    assert flag is not None  # only an entity with one has scratch rows to claim
+    for local_id, values in claimed.items():
+        _ = session.connection().execute(
+            update(table).where(table.c["id"] == local_id).values({**values, flag: False})
+        )
 
 
 def _key(

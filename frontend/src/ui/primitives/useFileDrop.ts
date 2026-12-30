@@ -22,6 +22,20 @@ export interface FileDropApi {
   openPicker: () => void;
 }
 
+/** The files of a drop, and whether a folder was among them. */
+export function dropped(data: DataTransfer | null): {
+  files: File[];
+  folder: boolean;
+} {
+  const all = Array.from(data?.files ?? []);
+  const entries = Array.from(data?.items ?? [])
+    .filter((item) => item.kind === "file")
+    .map((item) => item.webkitGetAsEntry());
+  // Both lists hold the dropped things in one order.
+  const files = all.filter((_, i) => !entries[i]?.isDirectory);
+  return { files, folder: files.length < all.length };
+}
+
 /**
  * The single drag/drop/pick/paste implementation behind the Composer's attach
  * affordance. Owns the drag-highlight state and funnels
@@ -33,10 +47,14 @@ export interface FileDropApi {
  * disable). While it is false nothing is emitted and `isDragging` stays false, but
  * the drop is still *prevented* — an unhandled drop makes the browser navigate to
  * the file, which would take the whole app down with the draft in it.
+ *
+ * `onFolder` hears that a folder was dropped. The browser won't say where a folder is, so
+ * there is nothing to hand over, and a folder is never emitted as a file.
  */
 export function useFileDrop(
   onFiles: (files: File[]) => void,
   accepting: () => boolean = () => true,
+  onFolder?: () => void,
 ): FileDropApi {
   const [isDragging, setIsDragging] = createSignal(false);
   let input: HTMLInputElement | undefined;
@@ -70,7 +88,10 @@ export function useFileDrop(
         e.preventDefault();
         depth = 0;
         setIsDragging(false);
-        if (accepting()) emit(Array.from(e.dataTransfer?.files ?? []));
+        if (!accepting()) return;
+        const { files, folder } = dropped(e.dataTransfer);
+        emit(files);
+        if (folder) onFolder?.();
       },
     },
     pasteHandlers: {

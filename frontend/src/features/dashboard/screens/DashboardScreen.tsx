@@ -28,6 +28,8 @@ import {
   parsePermissionLevel,
   type PermissionLevel,
 } from "~/features/chat/model";
+import { createThreadFolders } from "~/features/chat/threadFolders";
+import type { StagedFolder } from "~/lib/stores/stagedFolders";
 import { stagedProjectId } from "~/lib/stores/stagedProject";
 import { weekdayDate } from "~/lib/format";
 import { createSettled } from "~/lib/settled";
@@ -47,6 +49,14 @@ export function DashboardScreen(): JSX.Element {
   const sessionsError = useChatSessionsError();
   // Files attached on the launchpad ride into the thread's first turn.
   const attachments = createComposerAttachments();
+  const [staged, setStaged] = createSignal<readonly StagedFolder[]>([]);
+  const folders = createThreadFolders({
+    conversationId: () => null,
+    projectId: stagedProjectId,
+    staged,
+    setStaged,
+    working: () => false,
+  });
 
   // A minute is fine enough for the date, the time of day and the failure window, and
   // keeps a page left open overnight from showing yesterday.
@@ -135,6 +145,7 @@ export function DashboardScreen(): JSX.Element {
         model: effectiveSelection(),
         attachmentIds,
         attachments: attachments.snapshot(),
+        folders: staged(),
         command: intent.command,
         permissionLevel: pendingLevel(),
       },
@@ -163,6 +174,7 @@ export function DashboardScreen(): JSX.Element {
             placeholder="Ask anything, request a summary, or describe a task…"
             onSend={handleStart}
             attachments={attachments}
+            folders={folders}
             menu={commands}
             sendBlocked={sendBlockedReason()}
             trailing={<ModelPicker />}

@@ -139,6 +139,29 @@ function toAttachmentStatus(
   return "extracting";
 }
 
+/** The backend holds each file in memory while it stores it, so an album goes a few at a time. */
+const UPLOADS_AT_ONCE = 4;
+
+/** Runs what it is given at most `most` at a time, the rest in the order they came. */
+export function limited(
+  most: number,
+): <T>(work: () => Promise<T>) => Promise<T> {
+  const waiting: (() => void)[] = [];
+  let running = 0;
+  return async (work) => {
+    if (running >= most)
+      await new Promise<void>((resolve) => waiting.push(resolve));
+    else running += 1;
+    try {
+      return await work();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else running -= 1;
+    }
+  };
+}
+
 /** The backend's own words for a failure, when an error carries any. */
 function failureReason(err: unknown): string | undefined {
   return isApiError(err) ? err.detail : undefined;
@@ -214,10 +237,12 @@ export function createComposerAttachments(
   // A chip whose POST never landed has no server row to retry, so the file itself is
   // kept against its provisional id until the upload succeeds.
   const unsent = new Map<string, File>();
+  const inTurn = limited(UPLOADS_AT_ONCE);
 
   const startUpload = (tempId: string, file: File): void => {
     unsent.set(tempId, file);
-    void uploadFile(file, isPrivate())
+    const filedPrivate = isPrivate();
+    void inTurn(() => uploadFile(file, filedPrivate))
       .then((u) => {
         unsent.delete(tempId);
         patch(tempId, (x) => {

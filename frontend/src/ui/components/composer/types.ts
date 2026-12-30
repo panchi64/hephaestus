@@ -28,6 +28,29 @@ export interface ComposerAttachmentsApi {
   retry: (id: string) => void;
 }
 
+/** A folder of the operator's computer the thread may work in, as its chip shows it. */
+export interface ComposerFolder {
+  id: string;
+  name: string;
+  path: string;
+  writable: boolean;
+}
+
+/** Folder controller injected by the feature layer, which owns the dialogs and the requests. */
+export interface ComposerFoldersApi {
+  items: Accessor<ComposerFolder[]>;
+  /** Start adding one: a notice, then the computer's own chooser. */
+  add: () => void;
+  /** The chooser is open on the computer Hephaestus runs on. */
+  choosing: Accessor<boolean>;
+  /** Give up on the open chooser and ask for a path. */
+  typeInstead: () => void;
+  setWritable: (folder: ComposerFolder, writable: boolean) => void;
+  remove: (folder: ComposerFolder) => void;
+  /** Taking access away stops the work in progress. */
+  stops: Accessor<boolean>;
+}
+
 /** How a row was chosen: Enter or a click picks it, Tab only completes its token. */
 export type PickMode = "pick" | "complete";
 
@@ -174,6 +197,9 @@ export interface ComposerProps {
   /** File-attachment controller. When supplied, the Composer shows an attach
    *  button + drag-drop and renders the attachment chips; omit to hide them. */
   attachments?: ComposerAttachmentsApi;
+  /** Folder controller. When supplied, the strip has a folder button and the thread's folders
+   *  show as chips; a folder dropped on the composer starts adding one. */
+  folders?: ComposerFoldersApi;
   /** `/` and `@` menu controller. Omit and neither character is special (compare bench, approval dock). */
   menu?: ComposerMenuApi;
   /** ArrowUp-to-edit controller. Omit and the arrows are the field's own. */

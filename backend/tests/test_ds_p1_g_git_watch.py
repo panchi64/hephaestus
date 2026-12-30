@@ -119,7 +119,7 @@ async def test_a_watch_that_died_is_started_again(tmp_path: Path, monkeypatch: p
 
     guard = NestedRepoGuard(tmp_path / "quarantine", notify, debounce_ms=50)
     with monkeypatch.context() as patched:
-        patched.setattr("services.home.git_watch.awatch", broken)
+        patched.setattr("services.home.git_watch.RustNotify", broken)
         guard.watch("conv-1", [root])
         await _until(lambda: died)
         await asyncio.sleep(0.05)

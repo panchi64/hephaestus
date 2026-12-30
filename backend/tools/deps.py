@@ -75,6 +75,8 @@ class RunDeps:
     workspace: RunWorkspace | None = field(default=None, repr=False, compare=False)
     # Memoised by `tools/home.py` and replaced when a write lease widens it.
     home: RunHome | None = field(default=None, repr=False, compare=False)
+    # The `ThreadFolders.revision` the memoised home was read at.
+    home_revision: int = field(default=0, repr=False, compare=False)
     # Queries searched and pages fetched this run, so the web tools refuse a repeat. Per
     # run, not per conversation: "I already read this" is about the investigation in flight.
     web_dedupe: DedupeSets = field(default_factory=DedupeSets, repr=False, compare=False)

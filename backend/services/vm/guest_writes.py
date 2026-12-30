@@ -115,6 +115,11 @@ class _HostCall:
     until: int | None = None
 
 
+def _added(key: str) -> str:
+    """The key of the watch over a machine's added folders, which no machine's own key is."""
+    return f"{key}\0added"
+
+
 def _covers(roots: Iterable[Path], host: Path) -> bool:
     return any(root == host or root in host.parents for root in roots)
 
@@ -174,7 +179,17 @@ class GuestWrites:
     async def watch(self, key: str, machine: Guest, binds: Iterable[Bind]) -> None:
         """Start the watch in ``key``'s new machine and return once it reports ready. A
         watch that doesn't start leaves the machine's writes unknown; it never fails the
-        machine."""
+        machine.
+
+        The folders the operator added have a watch of their own: they can be too large to
+        follow, which must not lose track of the thread's projects."""
+        held = list(binds)
+        added = [b for b in held if b.added and not b.read_only]
+        await self._start(key, machine, [b for b in held if not b.added])
+        if added:
+            await self._start(_added(key), machine, added)
+
+    async def _start(self, key: str, machine: Guest, binds: Iterable[Bind]) -> None:
         watch = self._watches.setdefault(key, _Watch())
         watch.machine = machine
         watch.hosts = _writable_binds(binds)
@@ -201,6 +216,10 @@ class GuestWrites:
     async def ending(self, key: str) -> None:
         """``key``'s machine is about to be deleted: stop every process of the agent's, so
         nothing writes after the last report, take that report, and stop following it."""
+        for each in (key, _added(key)):
+            await self._end(each)
+
+    async def _end(self, key: str) -> None:
         watch = self._watches.get(key)
         if watch is None or watch.machine is None:
             return
@@ -224,6 +243,11 @@ class GuestWrites:
     def ended(self, key: str, *, deleted: bool) -> None:
         """``key``'s machine was deleted, so nothing of it writes any more; or it was not
         confirmed deleted, so it may write unreported for good."""
+        self._ended(key, deleted=deleted)
+        if _added(key) in self._watches:
+            self._ended(_added(key), deleted=deleted)
+
+    def _ended(self, key: str, *, deleted: bool) -> None:
         watch = self._watches.setdefault(key, _Watch())
         if not deleted:
             watch.escaped = True

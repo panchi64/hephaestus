@@ -18,9 +18,10 @@ import asyncio
 import logging
 import re
 import time
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Sequence
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field, replace
+from typing import Protocol
 
 import smol
 from pydantic_ai_harness.smol_sandbox import SmolSandboxBackend
@@ -34,7 +35,7 @@ from .egress import EgressGate, EgressRules
 from .errors import MachineUnavailableError
 from .guest import GUEST_ENV, AgentBackend, GuestOwner, account_setup
 from .guest_writes import GuestWrites
-from .mounts import Layout, plan
+from .mounts import Layout, lock_commands, plan
 from .platform import Platform
 from .spec import MachineSpec
 from .target import LOCAL
@@ -69,6 +70,23 @@ class _Slot:
         return backend
 
 
+class RepositoryGuard(Protocol):
+    """What keeps a machine's agent off the operator's repositories
+    (``services/home/git_watch.py``)."""
+
+    async def prepare(self, key: str, spec: MachineSpec) -> list[str]:
+        """The guest paths to lock before the machine runs any command."""
+        ...
+
+    async def ready(self, key: str) -> None:
+        """Wait until the machine's folders are watched."""
+        ...
+
+    async def settle(self, key: str, spec: MachineSpec) -> None:
+        """Deal with what the machine left, once nothing runs in it any more."""
+        ...
+
+
 class ConversationMachines:
     """Each conversation's machine, created on first use and reaped when idle."""
 
@@ -90,6 +108,7 @@ class ConversationMachines:
         self._owner: GuestOwner = owner or GuestOwner.of_this_process()
         self._gate: EgressGate | None = gate
         self._writes: GuestWrites | None = writes
+        self._guard: RepositoryGuard | None = None
         self._prefix: str = prefix
         self._cpus: int = cpus
         self._memory_mb: int = memory_mb
@@ -99,6 +118,8 @@ class ConversationMachines:
         self._locks: KeyedLocks[str] = KeyedLocks()
         self._end_hooks: Callbacks[str] = Callbacks("vm end hooks", describe=str)
         self._undeleted: set[str] = set()
+        #: What each ended machine mounted, until the guard has checked what it left there.
+        self._unsettled: dict[str, MachineSpec] = {}
         self._start_hooks: Callbacks[str, MachineSpec] = Callbacks(
             "vm start hooks", describe=lambda key, _spec: key
         )
@@ -109,6 +130,24 @@ class ConversationMachines:
     @property
     def platform(self) -> Platform:
         return self._platform
+
+    @property
+    def writes(self) -> GuestWrites | None:
+        """The log of what processes in the machines wrote."""
+        return self._writes
+
+    async def as_root(self, key: str, commands: Sequence[list[str]]) -> bool:
+        """Run the platform's own ``commands`` in ``key``'s running machine as root; whether
+        there is one and all of them succeeded."""
+        machine = self.machine(key)
+        if machine is None:
+            return False
+        for command in commands:
+            failure = await _run_setup(machine, command)
+            if failure is not None:
+                logger.warning("vm: a root step failed in %s: %s", key, failure)
+                return False
+        return True
 
     def running(self, key: str) -> bool:
         return key in self._slots
@@ -129,6 +168,10 @@ class ConversationMachines:
         slot = self._slots.get(key)
         if slot is not None:
             slot.kept_until = max(slot.kept_until, time.monotonic() + seconds)
+
+    def guard_with(self, guard: RepositoryGuard) -> None:
+        """Have ``guard`` see every machine before its first command and after its last."""
+        self._guard = guard
 
     def on_end(self, hook: Callable[[str], None]) -> None:
         """Call ``hook`` with the key of every machine that is deleted or restarted."""
@@ -241,6 +284,8 @@ class ConversationMachines:
             slot.idle.set()
             self._slots[key] = slot
             self._start_hooks.fire(key, spec)
+            if self._guard is not None:
+                await self._guard.ready(key)
             return slot
 
     async def _make_room(self) -> None:
@@ -262,6 +307,7 @@ class ConversationMachines:
     async def _end(self, key: str, slot: _Slot) -> None:
         if self._writes is not None:
             await self._writes.ending(key)
+        self._unsettled[key] = slot.spec
         try:
             _ = await slot.machine.delete()
             self._undeleted.discard(key)
@@ -270,11 +316,24 @@ class ConversationMachines:
             self._undeleted.add(key)
             deleted = False
             logger.warning("vm: could not delete the machine for %s", key, exc_info=True)
+        if deleted:
+            try:
+                await self._settle(key)
+            except OSError:
+                logger.warning("vm: could not check what %s left", key, exc_info=True)
         if self._writes is not None:
             self._writes.ended(key, deleted=deleted)
         if self._gate is not None:
             await self._gate.close(key)
         self._end_hooks.fire(key)
+
+    async def _settle(self, key: str) -> None:
+        """Have the guard check what ``key``'s last machine left. Only once that machine is
+        gone: one still running could add to it after the check."""
+        spec = self._unsettled.get(key)
+        if spec is not None and self._guard is not None:
+            await self._guard.settle(key, spec)
+        _ = self._unsettled.pop(key, None)
 
     async def _delete_orphans(self) -> None:
         """Delete this installation's machines a previous process left running."""
@@ -329,9 +388,26 @@ class ConversationMachines:
                 await self._gate.close(key)
             raise MachineUnavailableError(f"the VM did not start: {exc}") from exc
         ca = self._gate.ca_pem if binding is not None and self._gate is not None else None
+        try:
+            # Settled first, or what the last machine left would be taken for the operator's.
+            # It is gone by now: this one has its name.
+            await self._settle(key)
+            locks = await self._guard.prepare(key, spec) if self._guard is not None else []
+        except OSError as exc:
+            with suppress(smol.SmolError):
+                _ = await machine.delete()
+            if self._gate is not None:
+                await self._gate.close(key)
+            raise MachineUnavailableError(
+                f"the VM could not check the git repositories in an added folder: {exc}"
+            ) from exc
         for setup, what in (
             (account_setup(self._owner, ca), "the VM's agent account could not be made"),
             (layout.script(), "the VM could not mount the conversation's folders"),
+            *(
+                (command, "the VM could not protect the git repositories in an added folder")
+                for command in lock_commands(locks)
+            ),
         ):
             failure = await _run_setup(machine, setup)
             if failure is not None:

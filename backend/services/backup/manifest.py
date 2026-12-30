@@ -108,7 +108,7 @@ LEFT_OUT = (
     LeftOut(
         "standing approvals and allowed sites",
         "permission given on one host isn't given on another",
-        ("approval_grants", "egress_grants", "write_leases"),
+        ("approval_grants", "egress_grants", "write_leases", "thread_folders"),
     ),
     LeftOut(
         "permissions set for external tools",

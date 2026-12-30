@@ -127,8 +127,9 @@ async def list_changes(request: Request, conversation_id: str) -> ChangesOut:
         raise gone("thread")
     changes = await _changes(request).list(OPERATOR_ID, conversation_id)
     projects = deps.projects(request)
-    names = {view.id: view.name for view in await projects.list(OPERATOR_ID, include_archived=True)}
-    slugs = await projects.slugs(OPERATOR_ID)
+    views = await projects.list(OPERATOR_ID, include_archived=True, include_one_off=True)
+    names = {view.id: view.label for view in views}
+    slugs = await projects.slugs(OPERATOR_ID, include_archived=True)
     grouped: dict[str, list[ChangedFileOut]] = {}
     for change in changes:
         grouped.setdefault(change.project_id, []).append(

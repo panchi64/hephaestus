@@ -19,8 +19,6 @@ logger = logging.getLogger(__name__)
 
 async def home_of(deps: RunDeps) -> RunHome | None:
     """This run's home, or None when it has none or cannot be opened."""
-    if deps.home is not None:
-        return deps.home
     try:
         return await resolve_run_home(deps)
     except Exception:  # a caller that raised here would abort the operator's turn

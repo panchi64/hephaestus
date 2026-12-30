@@ -71,6 +71,7 @@ from .harness_events import attributable
 from .home import (
     change_log,
     checkpoint,
+    fits,
     lease,
     may_lease,
     reads_key,
@@ -488,8 +489,19 @@ async def _clear_write(
     place = home.place_of(path) or await unmounted_project(ctx.deps, home, path)
     if place is None or home.writable(place):
         return False
+    mount = home.mount(place)
+    if mount is not None and mount.added:
+        raise refused(
+            f"the operator added {place.path} as read only",
+            hints=["only they can change that, from the folder's chip in the composer"],
+        )
     if not may_lease(ctx.deps):
         raise _delegate_read_only(place.path)
+    if mount is None and not await fits(ctx.deps, home, place):
+        raise refused(
+            f"the folders the operator added leave no room to mount {place.path}",
+            hints=["ask them to remove one from the composer, then write again"],
+        )
     if not ctx.tool_call_approved:
         # The lease is the standing approval, for this place alone; a grant on the tool
         # would cover writes to every other place too. One approval answers both asks, so

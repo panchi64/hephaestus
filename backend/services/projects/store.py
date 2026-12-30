@@ -38,25 +38,23 @@ from models._discovery import import_all_models
 from models._fields import utcnow
 from models.project import Project
 from models.thread_change import ThreadChange
+from models.thread_folder import ThreadFolder
 from models.thread_worktree import ThreadWorktree
 from services.projects.repo import run_git
 from services.settings_store import ACTIVE_PROJECT_KEY, SettingsStore
 
+from .folder_policy import nests
 from .slugs import slug_for
 
 #: How many times a registration picks a slug before a clash is reported.
 _SLUG_ATTEMPTS = 3
 
-#: Rows of a deleted project that go with it rather than being unfiled: neither a worktree
-#: nor a recorded change of a gone project is usable.
-_DROPPED_WITH_PROJECT = (ThreadWorktree, ThreadChange)
+#: Rows of a deleted project that go with it rather than being unfiled: a worktree, a
+#: recorded change or a thread's access to a gone project is of no use.
+_DROPPED_WITH_PROJECT = (ThreadWorktree, ThreadChange, ThreadFolder)
 
-
-def _nests(inner: Path, outer: Path) -> bool:
-    """Whether ``inner`` is ``outer`` or inside it, ignoring case: the operator's disk is
-    case-insensitive, so a differently cased spelling is the same folder."""
-    parts, prefix = [p.casefold() for p in inner.parts], [p.casefold() for p in outer.parts]
-    return parts[: len(prefix)] == prefix
+#: What a one-off folder added from a private thread is called, since a name is not sealed.
+_NEUTRAL_NAME = "folder"
 
 
 def scoped_tables() -> list[Table]:
@@ -121,6 +119,13 @@ class ProjectView:
     created_at: datetime
     last_opened_at: datetime
     probe: RepoProbe
+    #: A folder given to single threads, which no project listing shows.
+    one_off: bool = False
+
+    @property
+    def label(self) -> str:
+        """What to call it: a one-off's row may carry a neutral name."""
+        return Path(self.root_path).name if self.one_off else self.name
 
 
 async def probe_repo(root: Path) -> RepoProbe:
@@ -162,8 +167,8 @@ class ProjectStore:
         # never outlive the key.
         self._roots: dict[str, dict[str, Path]] = {}
         vault.register_on_lock(self._roots.clear)
-        # owner -> {project id: slug}, cleared by the same writes and on lock.
-        self._slugs: dict[str, dict[str, str]] = {}
+        # owner -> {project id: (slug, archived)}, cleared by the same writes and on lock.
+        self._slugs: dict[str, dict[str, tuple[str, bool]]] = {}
         vault.register_on_lock(self._slugs.clear)
         # owner -> the count of `_forget` calls, so a read one overtook is not memoised.
         self._generations: dict[str, int] = {}
@@ -196,11 +201,19 @@ class ProjectStore:
             created_at=row.created_at,
             last_opened_at=row.last_opened_at,
             probe=await probe_repo(root),
+            one_off=row.one_off,
         )
 
-    async def list(self, owner_id: str, *, include_archived: bool = False) -> list[ProjectView]:
+    async def list(
+        self, owner_id: str, *, include_archived: bool = False, include_one_off: bool = False
+    ) -> list[ProjectView]:
+        """The operator's projects, most recently opened first. ``include_one_off`` adds the
+        folders given to single threads, for a caller naming where a change landed."""
+
         def work(session: Session) -> list[Project]:
             query = select(Project).where(Project.owner_id == owner_id)
+            if not include_one_off:
+                query = query.where(col(Project.one_off).is_(False))
             if not include_archived:
                 query = query.where(col(Project.archived).is_(False))
             return list(session.exec(query.order_by(col(Project.last_opened_at).desc())).all())
@@ -223,7 +236,16 @@ class ProjectStore:
         return row
 
     async def create(self, owner_id: str, name: str, root_path: str) -> ProjectView:
-        resolved = self._resolve_root(root_path)
+        resolved = self.resolve_root(root_path)
+        existing = await self._row_at(owner_id, resolved)
+        if existing is not None and existing.one_off:
+            label = name.strip() or resolved.name
+            return await self.update(owner_id, existing.id, name=label, one_off=False)
+        return await self._insert(owner_id, name, resolved)
+
+    async def _insert(
+        self, owner_id: str, name: str, resolved: Path, *, one_off: bool = False
+    ) -> ProjectView:
         sealed = self._vault.encrypt_str(str(resolved))
 
         def work(session: Session) -> Project:
@@ -234,6 +256,7 @@ class ProjectStore:
                 name=label,
                 slug=slug_for(label, set(taken)),
                 root_path_enc=sealed,
+                one_off=one_off,
             )
             session.add(row)
             session.commit()
@@ -251,7 +274,7 @@ class ProjectStore:
         self._forget(owner_id)
         return await self._view(created)
 
-    def _resolve_root(self, root_path: str) -> Path:
+    def resolve_root(self, root_path: str) -> Path:
         """The absolute, symlink-resolved directory a caller named, or a refusal.
 
         Shared with :meth:`ensure_for_path` so two spellings of one directory (symlink,
@@ -260,16 +283,14 @@ class ProjectStore:
         root = Path(root_path).expanduser()
         if not root.is_absolute():
             # A relative path would resolve against the server's cwd.
-            raise InvalidInputError("Enter the project's full path.")
+            raise InvalidInputError("Enter the folder's full path.")
         if not root.is_dir():
             raise InvalidInputError(f"There's no folder at {root}.")
         resolved = root.resolve()
         data = self._data_dir
-        if data is not None and (_nests(resolved, data) or _nests(data, resolved)):
+        if data is not None and (nests(resolved, data) or nests(data, resolved)):
             # Its files would reach the agent's computer, the vault and Private area with them.
-            raise InvalidInputError(
-                f"{resolved} holds Hephaestus's own data, so it can't be a project."
-            )
+            raise InvalidInputError(f"{resolved} holds Hephaestus's own data, so it can't be used.")
         return resolved
 
     async def ensure_for_path(self, owner_id: str, root_path: str) -> ProjectView:
@@ -286,10 +307,41 @@ class ProjectStore:
         their listing hides.
 
         Creating a row is all this does to the directory; whether it is a repository is read
-        (:func:`probe_repo`), and ``git init`` stays a separate confirmed act.
+        (:func:`probe_repo`), and ``git init`` stays a separate confirmed act. A one-off
+        folder pointed at here becomes an ordinary project.
         """
-        resolved = self._resolve_root(root_path)
+        resolved = self.resolve_root(root_path)
+        existing = await self._row_at(owner_id, resolved)
+        if existing is None:
+            return await self._insert(owner_id, resolved.name, resolved)
+        if existing.one_off:
+            return await self.update(
+                owner_id, existing.id, name=resolved.name, archived=False, one_off=False
+            )
+        if existing.archived:
+            return await self.update(owner_id, existing.id, archived=False)
+        return await self._view(existing)
 
+    async def ensure_folder(self, owner_id: str, resolved: Path, *, private: bool) -> str:
+        """The id of the project row for a folder given to one thread: the one already there,
+        or a one-off that no listing shows. ``private`` keeps the folder's name out of the
+        row, whose name and slug are not sealed."""
+        existing = await self._row_at(owner_id, resolved)
+        if existing is not None:
+            return existing.id
+        name = _NEUTRAL_NAME if private else resolved.name
+        return (await self._insert(owner_id, name, resolved, one_off=True)).id
+
+    async def one_off_ids(self, owner_id: str) -> set[str]:
+        """The rows that are folders of single threads rather than projects."""
+
+        def work(session: Session) -> set[str]:
+            query = select(Project.id).where(Project.owner_id == owner_id)
+            return set(session.exec(query.where(col(Project.one_off).is_(True))).all())
+
+        return await in_session(self._db, work)
+
+    async def _row_at(self, owner_id: str, resolved: Path) -> Project | None:
         def find(session: Session) -> Project | None:
             rows = session.exec(select(Project).where(Project.owner_id == owner_id)).all()
             target = str(resolved)
@@ -297,13 +349,7 @@ class ProjectStore:
                 (r for r in rows if self._vault.decrypt_str(r.root_path_enc) == target), None
             )
 
-        existing = await in_session(self._db, find)
-        if existing is not None:
-            if not existing.archived:
-                return await self._view(existing)
-            return await self.update(owner_id, existing.id, archived=False)
-
-        return await self.create(owner_id, resolved.name, str(resolved))
+        return await in_session(self._db, find)
 
     async def workspace_roots(self, owner_id: str) -> dict[str, Path]:
         """Each project id mapped to its directory, most recently opened first.
@@ -333,26 +379,22 @@ class ProjectStore:
             self._roots[owner_id] = roots
         return dict(roots)
 
-    async def slugs(self, owner_id: str) -> dict[str, str]:
+    async def slugs(self, owner_id: str, *, include_archived: bool = False) -> dict[str, str]:
         """Each live project's id mapped to its folder name in the agent's home,
-        ``~/projects/<slug>``. Archived projects are not in the home."""
+        ``~/projects/<slug>``. An archived project is in the home only of a thread the
+        operator added its folder to, which is what ``include_archived`` is for."""
         cached = self._slugs.get(owner_id)
-        if cached is not None:
-            return dict(cached)
+        if cached is None:
 
-        def work(session: Session) -> list[tuple[str, str]]:
-            query = (
-                select(Project.id, Project.slug)
-                .where(Project.owner_id == owner_id)
-                .where(col(Project.archived).is_(False))
-            )
-            return list(session.exec(query).all())
+            def work(session: Session) -> list[tuple[str, str, bool]]:
+                query = select(Project.id, Project.slug, Project.archived)
+                return list(session.exec(query.where(Project.owner_id == owner_id)).all())
 
-        generation = self._generations.get(owner_id, 0)
-        slugs = dict(await in_session(self._db, work))
-        if self._generations.get(owner_id, 0) == generation:
-            self._slugs[owner_id] = slugs
-        return dict(slugs)
+            generation = self._generations.get(owner_id, 0)
+            cached = {pid: (slug, gone) for pid, slug, gone in await in_session(self._db, work)}
+            if self._generations.get(owner_id, 0) == generation:
+                self._slugs[owner_id] = cached
+        return {pid: slug for pid, (slug, gone) in cached.items() if include_archived or not gone}
 
     def _forget(self, owner_id: str) -> None:
         """Drop this owner's memoised roots and slugs; called by every write that can change
@@ -378,6 +420,7 @@ class ProjectStore:
         base_ref: str | None = None,
         archived: bool | None = None,
         git_initialized: bool | None = None,
+        one_off: bool | None = None,
     ) -> ProjectView:
         row = await self._row(owner_id, project_id)
 
@@ -392,6 +435,8 @@ class ProjectStore:
                 stored.archived = archived
             if git_initialized is not None:
                 stored.git_initialized = git_initialized
+            if one_off is not None:
+                stored.one_off = one_off
             session.add(stored)
             session.commit()
             session.refresh(stored)

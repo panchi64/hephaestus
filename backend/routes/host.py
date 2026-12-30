@@ -63,6 +63,12 @@ async def open_file_picker(body: PickRequest) -> PickResult:
     return PickResult(path=path)
 
 
+@router.delete("/file-picker", status_code=204)
+async def close_file_picker() -> None:
+    """Close the dialog on the host's screen; whoever asked for it hears it was cancelled."""
+    host_picker.close()
+
+
 class OpenRequest(BaseModel):
     #: Absolute, or relative to a workspace — the two ways the model spells a file.
     path: str
@@ -112,7 +118,7 @@ async def _home_project(request: Request, path: str) -> tuple[list[Path], str] |
     if target.place.kind not in ("projects", "worktrees") or not target.rel:
         return None
     projects = deps.projects(request)
-    slugs = await projects.slugs(OPERATOR_ID)
+    slugs = await projects.slugs(OPERATOR_ID, include_archived=True)
     project_id = next((pid for pid, slug in slugs.items() if slug == target.place.name), None)
     if project_id is None:
         return None

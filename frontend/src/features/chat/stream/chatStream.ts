@@ -17,6 +17,7 @@ import {
   setSelectedModel,
   type ModelSelection,
 } from "~/lib/stores/models";
+import type { StagedFolder } from "~/lib/stores/stagedFolders";
 import type { PluginWindowOpened, TaskItem } from "~/lib/stream";
 import { toast } from "~/ui";
 import type { PlanDocument } from "../model";
@@ -84,6 +85,8 @@ export interface ChatStreamOptions {
   ephemeral?: boolean;
   /** Project for the next new conversation; read only on the send that creates it. */
   projectId?: () => string | undefined;
+  /** Folders the new conversation is given; read only on the creating send. */
+  folders?: () => readonly StagedFolder[];
   /** Files the new conversation in the Private area; read only on the creating send. */
   private?: () => boolean;
   /** Sent on every send: the backend persists the latest level named. */
@@ -405,6 +408,7 @@ export function createChatStream(
 
     let created: ChatSendDTO;
     const agent = options.agent?.(wasNew);
+    const folders = wasNew ? options.folders?.() : undefined;
     const body = {
       prompt: text.trim(),
       conversation_id: activeConversationId ?? undefined,
@@ -413,6 +417,9 @@ export function createChatStream(
       attachment_ids: attachmentIds,
       ephemeral: wasNew && options.ephemeral ? true : undefined,
       project_id: wasNew ? options.projectId?.() : undefined,
+      folders: folders?.length
+        ? folders.map(({ path, writable }) => ({ path, writable }))
+        : undefined,
       private: wasNew && options.private?.() ? true : undefined,
       permission_level: options.permission?.(),
       effort: options.effort?.(),

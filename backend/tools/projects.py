@@ -23,11 +23,13 @@ from pydantic_ai import FunctionToolset, ModelRetry, RunContext, ToolFailed
 from core.diagnostics import render_tool_error
 from services.home.git_watch import NestedRepoGuard
 from services.home.paths import Place, parse
+from services.home.thread_folders import ThreadFolders
 from services.projects import ProjectStore
 from services.projects.commit import commit_checkout
 from services.projects.hooks import HookError, write_hook
 from services.projects.repo import WorktreeError, agent_made_repository
 from services.projects.worktree import WorktreeBusyError
+from services.workspace import split_workspace_key
 from services.worktree_switch import WorktreeSwitch
 from tools.deps import PromptContextRequest, RunDeps
 from tools.failures import failed, refused, unavailable
@@ -39,13 +41,41 @@ _PREAMBLE = (
     "can't be read; writing a file at its path asks the operator to mount it."
 )
 
+_FOLDERS_PREAMBLE = (
+    "Folders the operator added to this conversation. They are the real files on the "
+    "operator's computer, and changes there can't be put back: move or rename freely when the "
+    "task calls for it, but delete or overwrite a file only when they asked for that."
+)
+
 
 async def projects_context(req: PromptContextRequest) -> str:
-    """The operator's projects and the one this conversation works in, for the tail of
-    this turn's prompt."""
+    """The operator's projects, the one this conversation works in and the folders added to
+    it, for the tail of this turn's prompt."""
     store = req.caps.get_optional(ProjectStore)
     if store is None:
         return ""
+    blocks = (await _projects_block(req, store), await _folders_block(req))
+    return "\n\n".join(block for block in blocks if block)
+
+
+async def _folders_block(req: PromptContextRequest) -> str:
+    """The folders the operator added to the thread this run's files belong to."""
+    folders = req.caps.get_optional(ThreadFolders)
+    thread = split_workspace_key(req.workspace_key)[0] or req.conversation_id
+    if folders is None or not thread or req.worktree:
+        return ""
+    views = await folders.list(req.owner_id, thread)
+    if not views:
+        return ""
+    lines = [
+        f"- {Place('projects', view.slug).path} — {view.root.name!r}, "
+        + ("you may change it" if view.writable else "read only")
+        for view in views
+    ]
+    return "\n".join([_FOLDERS_PREAMBLE, "", *lines])
+
+
+async def _projects_block(req: PromptContextRequest, store: ProjectStore) -> str:
     views = await store.list(req.owner_id)
     if not views:
         return ""
@@ -99,6 +129,13 @@ def project_toolset() -> FunctionToolset[RunDeps]:
             )
         if deps.workspace_key != deps.conversation_id:
             raise refused("a delegated agent works in its parent's workspace and cannot move it")
+        folders = deps.caps.get_optional(ThreadFolders)
+        if folders is not None and await folders.access(deps.owner_id, deps.conversation_id):
+            raise refused(
+                "the operator added folders to this conversation, and a worktree leaves no "
+                "room to mount them",
+                hints=["work in the project's folder, or ask them to remove the added folders"],
+            )
         switch = deps.caps.get_optional(WorktreeSwitch)
         if switch is None or not await switch.open(deps.conversation_id):
             raise unavailable("worktrees are unavailable in this deployment")

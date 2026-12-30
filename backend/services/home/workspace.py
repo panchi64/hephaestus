@@ -44,7 +44,8 @@ def machine_spec(home: RunHome, allow_hosts: tuple[str, ...] | None) -> MachineS
     only the file tools reach, at its path, read-only where the thread may not write it.
 
     A writable project checkout gets its `.git` bound read-only over it, unless the agent
-    made that repository (the backend's git never runs on one). The session folder's
+    made that repository (the backend's git never runs on one). An added folder's
+    repositories are locked at boot instead (``git_watch.py``). The session folder's
     `.history`, which the platform writes, is covered: the shell finds only a note that the
     file tools read the transcript. A worktree's git directory is bound read-only at
     its host path, where the worktree's `.git` file points, except what a commit in that
@@ -62,9 +63,10 @@ def machine_spec(home: RunHome, allow_hosts: tuple[str, ...] | None) -> MachineS
     for m in home.mounts:
         if m.place in home.host_only:
             continue
-        binds.append(Bind(str(m.root), m.place.path, read_only=not m.writable))
+        binds.append(Bind(str(m.root), m.place.path, read_only=not m.writable, added=m.added))
         if (
             m.writable
+            and not m.added
             and m.place.kind == "projects"
             and (m.root / ".git").is_dir()
             and not agent_made_repository(m.root)

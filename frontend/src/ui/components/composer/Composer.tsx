@@ -12,6 +12,7 @@ import {
   UploadNote,
 } from "./ComposerAttachments";
 import { ComposerField } from "./ComposerField";
+import { FolderButton, FolderChips, FolderMenuCell } from "./ComposerFolders";
 import { ComposerHeader } from "./ComposerHeader";
 import { ComposerMenu } from "./ComposerMenu";
 import { ComposerOverflow } from "./ComposerOverflow";
@@ -57,6 +58,7 @@ export function Composer(props: ComposerProps): JSX.Element {
   const drop = useFileDrop(
     (files) => props.attachments?.attach(files),
     () => !props.disabled && !recalling(),
+    () => props.folders?.add(),
   );
 
   const { announcement, announce } = createComposerAnnouncer(props, recalling);
@@ -167,6 +169,7 @@ export function Composer(props: ComposerProps): JSX.Element {
         onBlur={menuCtl.dismiss}
         onPaste={props.attachments ? drop.pasteHandlers.onPaste : undefined}
       />
+      <FolderChips folders={props.folders} recalling={recalling()} lg={lg()} />
       <AttachmentChips
         attachments={props.attachments}
         items={items()}
@@ -184,9 +187,26 @@ export function Composer(props: ComposerProps): JSX.Element {
               drop={drop}
               disabled={Boolean(props.disabled || recalling())}
             />
+            <FolderButton
+              folders={props.folders}
+              disabled={Boolean(props.disabled || recalling())}
+              folds={props.overflow !== undefined}
+            />
             {controls()}
             <Show when={props.overflow}>
-              {(cells) => <ComposerOverflow cells={cells()} />}
+              {(cells) => (
+                <ComposerOverflow
+                  cells={() => (
+                    <>
+                      {cells()()}
+                      <FolderMenuCell
+                        folders={props.folders}
+                        disabled={Boolean(props.disabled || recalling())}
+                      />
+                    </>
+                  )}
+                />
+              )}
             </Show>
           </>
         }

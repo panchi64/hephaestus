@@ -11,11 +11,13 @@ import logging
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import replace
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
 
 from agent.injections import LEDGER
-from core.exceptions import NotFoundError, gone
+from core.auth import via_api_token
+from core.exceptions import InvalidInputError, NotFoundError, gone
 from models.notification import NotificationKind
 from routes import deps
 from routes.changes import rewind_files
@@ -29,6 +31,7 @@ from routes.chat.schemas import (
 from routes.chat.submit import resolve_models, submit_turn, thread_agent, thread_models
 from routes.chat.turn import resolve_choice
 from routes.deps import OPERATOR_ID
+from routes.thread_folders import filed_folder, folders_of
 from runs import ConversationBusyError, RunRegistry, TurnPayload
 from services.agents import DEFAULT_AGENT
 from services.agents.thread import thread_choice
@@ -171,6 +174,23 @@ async def _validate_new_thread_binding(request: Request, body: ChatCreate) -> No
         raise gone("project") from None
 
 
+async def _vet_folders(
+    request: Request, body: ChatCreate, project_id: str | None
+) -> list[tuple[Path, bool]]:
+    """Refuse a new thread's folders before it is created, so none is left behind empty.
+    Returns the folders it has without them."""
+    if not body.folders:
+        return []
+    if via_api_token(request.state) or body.ephemeral:
+        raise HTTPException(status_code=403, detail="Folders can't be added here.")
+    held = await filed_folder(request, project_id)
+    try:
+        _ = folders_of(request).vet([(f.path, f.writable) for f in body.folders], held)
+    except InvalidInputError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return held
+
+
 @router.post("", status_code=202, response_model=ChatCreated | ChatQueued)
 async def create_chat(body: ChatCreate, request: Request) -> ChatCreated | ChatQueued:
     return await send_chat(body, request)
@@ -194,6 +214,7 @@ async def send_chat(
     store = deps.store(request)
     agent_name = None if body.agent == DEFAULT_AGENT else body.agent
     stored: ConversationBinding | None = None
+    held: list[tuple[Path, bool]] = []
     if body.conversation_id is not None:
         # An unknown id must not silently spawn orphan messages.
         if not await store.exists(body.conversation_id, OPERATOR_ID):
@@ -211,6 +232,7 @@ async def send_chat(
             project_id=None if body.ephemeral else project_id,
             agent_name=agent_name,
         )
+        held = await _vet_folders(request, body, binding.project_id)
     applied = await thread_agent(request, binding, body.conversation_id)
     if agent_name is not None and applied.agent.name != agent_name:
         raise HTTPException(
@@ -238,6 +260,15 @@ async def send_chat(
             agent_name=agent_name,
             private=body.private and not body.ephemeral,
         )
+        for folder in body.folders:
+            _ = await folders_of(request).attach(
+                OPERATOR_ID,
+                conversation_id,
+                folder.path,
+                writable=folder.writable,
+                private=body.private,
+                held=held,
+            )
 
     # Claimed before the remaining awaits and the `submit`: a live-run check alone leaves a
     # gap a concurrent regenerate/edit/delete could occupy without registering a run. A new

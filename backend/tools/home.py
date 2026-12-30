@@ -31,6 +31,7 @@ from services.home.paths import (
 )
 from services.home.scratch import ScratchDirs
 from services.home.table import RunHome, default_place, thread_mounts
+from services.home.thread_folders import ThreadFolders, leaves_room
 from services.library import LibraryFolders
 from services.memory import MemoryStore
 from services.private_area import PrivateArea
@@ -45,12 +46,17 @@ logger = logging.getLogger(__name__)
 
 
 async def resolve_run_home(deps: RunDeps) -> RunHome | None:
-    """This run's home, or None when it holds no place at all.
+    """This run's home, or None when it holds no place at all. Read again once the operator
+    has changed the thread's folders, by every run sharing its machine, so they agree on what
+    it mounts.
 
     Raises ``WorktreeBusyError`` when the thread's worktree is held elsewhere, which the
     operator has to be told rather than given a home without the project.
     """
-    if deps.home is not None:
+    folders = deps.caps.get_optional(ThreadFolders)
+    holder = lease_holder(deps)
+    revision = folders.revision(holder) if folders is not None and holder else 0
+    if deps.home is not None and deps.home_revision == revision:
         return deps.home
     projects = deps.caps.get_optional(ProjectStore)
     scratch_dirs = deps.caps.get_optional(ScratchDirs)
@@ -76,7 +82,7 @@ async def resolve_run_home(deps: RunDeps) -> RunHome | None:
         shared=await _shared_mounts(deps),
         projects=projects,
         leases=deps.caps.get_optional(WriteLeases),
-        lease_holder=lease_holder(deps),
+        lease_holder=holder,
         filed_project_id=deps.project_id,
         # A thread on a worktree leaves the operator's working copy alone, and so does a
         # spawned agent whose parent works on one.
@@ -84,10 +90,17 @@ async def resolve_run_home(deps: RunDeps) -> RunHome | None:
         worktree_root=worktree_root,
         worktree_name=worktree_name,
         child_worktrees=await _child_worktrees(deps),
+        # A worktree's machine already boots with every folder share it may have.
+        added=(
+            await folders.access(deps.owner_id, holder)
+            if folders is not None and holder and not deps.worktree
+            else None
+        ),
     )
     default = default_place(held.mounts, slug, worktree_name)
     if default is None:
         return None
+    deps.home_revision = revision
     deps.home = RunHome(
         mounts=tuple(held.mounts),
         default=default,
@@ -219,9 +232,25 @@ async def unmounted_project(deps: RunDeps, home: RunHome, path: str) -> Place | 
     if place.kind != "projects" or home.mount(place) is not None:
         return None
     projects = deps.caps.get_optional(ProjectStore)
-    if projects is None or place.name not in (await projects.slugs(deps.owner_id)).values():
+    if projects is None:
+        return None
+    slugs = await projects.slugs(deps.owner_id)
+    project_id = next((pid for pid, slug in slugs.items() if slug == place.name), None)
+    # A folder given to another thread is not this one's to ask for.
+    if project_id is None or project_id in await projects.one_off_ids(deps.owner_id):
         return None
     return place
+
+
+async def fits(deps: RunDeps, home: RunHome, place: Place) -> bool:
+    """Whether the thread's machine could also mount the project at ``place``."""
+    projects = deps.caps.get_optional(ProjectStore)
+    if projects is None:
+        return True
+    slugs = await projects.slugs(deps.owner_id)
+    roots = await projects.workspace_roots(deps.owner_id)
+    root = next((roots.get(pid) for pid, slug in slugs.items() if slug == place.name), None)
+    return root is None or leaves_room(home.mounts, root)
 
 
 async def lease(deps: RunDeps, home: RunHome, place: Place) -> RunHome:

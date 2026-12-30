@@ -5,6 +5,7 @@
 
 import { createSignal } from "solid-js";
 import type { ModelSelection } from "~/lib/stores/models";
+import type { StagedFolder } from "~/lib/stores/stagedFolders";
 import type { ComposerAttachment } from "~/ui";
 import type { PermissionLevel } from "../model";
 import type { CommandInvocation } from "../commands/model";
@@ -16,6 +17,7 @@ export interface FirstMessage {
   attachmentIds?: string[];
   /** The same files as the sending composer showed them, for its return if it is refused. */
   attachments?: ComposerAttachment[];
+  folders?: readonly StagedFolder[];
   /** The `/` command `text` starts with; the literal token alone wouldn't mark it as one. */
   command?: CommandInvocation | null;
   /** Applied before the thread is created, so its first turn runs at this level. */

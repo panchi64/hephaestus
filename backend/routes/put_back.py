@@ -19,6 +19,7 @@ from core.exceptions import gone
 from routes import deps
 from routes.camel import CamelModel
 from routes.deps import OPERATOR_ID
+from routes.thread_folders import folders_of
 from services.home.checkpoints import SHARED_STORES, ChangeStatus, Checkpoints, Turn
 from services.home.paths import DRAFTS, MEMORY
 from services.library import LibraryFolders
@@ -42,6 +43,8 @@ class TurnProjectOut(CamelModel):
 
 class TurnChangesOut(CamelModel):
     projects: list[TurnProjectOut]
+    #: The added folders the thread may write, by name: they are never snapshotted.
+    not_covered: list[str] = []
 
 
 class PutBackIn(CamelModel):
@@ -105,6 +108,7 @@ async def preview_put_back(
     turn = await _turn(request, conversation_id, message_id)
     changed = await _changed(request, turn)
     projects = await deps.projects(request).list(OPERATOR_ID, include_archived=True)
+    added = await folders_of(request).list(OPERATOR_ID, conversation_id)
     names = {
         SHARED_STORES[MEMORY]: "Memory",
         SHARED_STORES[DRAFTS]: "Drafts",
@@ -114,7 +118,8 @@ async def preview_put_back(
         projects=[
             TurnProjectOut(project_id=pid, name=names.get(pid, pid), files=files)
             for pid, files in changed.items()
-        ]
+        ],
+        not_covered=[view.root.name for view in added if view.writable],
     )
 
 

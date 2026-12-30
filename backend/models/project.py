@@ -37,7 +37,11 @@ class Project(Table, table=True):
     # values, so a re-seal on another host still matches. A restored path may not exist
     # on the new machine — losing the project list would be worse than a path to fix.
     __backup__: ClassVar[BackupSpec] = BackupSpec(
-        section="settings", natural_key=("root_path_enc",), order=3
+        section="settings",
+        natural_key=("root_path_enc",),
+        order=3,
+        scratch_flag="one_off",
+        claims=("name", "base_ref", "git_initialized", "archived"),
     )
 
     id: str = Field(default_factory=new_id, primary_key=True)
@@ -57,6 +61,10 @@ class Project(Table, table=True):
     git_initialized: bool = False
     # What a code conversation's branch is cut from, and what a merge lands back on.
     base_ref: str = "HEAD"
+
+    # A folder given to a thread from its composer (`models/thread_folder.py`), which no
+    # project listing shows until the operator adds it as a project.
+    one_off: bool = Field(default=False, sa_column_kwargs={"server_default": "0"})
 
     archived: bool = False
     created_at: datetime = Field(default_factory=utcnow)

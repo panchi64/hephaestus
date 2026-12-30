@@ -30,7 +30,18 @@ import pytest
 #: here: it lives in ``services/sandbox/base`` with the rest of the containment, is what
 #: the file tools already use, and answering "does this path stay inside this root" is the
 #: opposite of a way out of one.
-_FORBIDDEN = ("host_picker", "PickerAvailability", "host_open", "projects.listing")
+#:
+#: The agent reads which folders the operator added to its thread, and must not change that.
+_FORBIDDEN = (
+    "host_picker",
+    "PickerAvailability",
+    "host_open",
+    "projects.listing",
+    "ensure_folder",
+    "folders.attach",
+    "folders.detach",
+    "folders.set_writable",
+)
 _SCAN_DIRS = ("tools", "agent")
 
 

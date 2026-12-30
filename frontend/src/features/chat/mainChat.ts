@@ -33,6 +33,7 @@ import {
   stagedPrivate,
 } from "~/features/private";
 import { markLocked, pinRequest } from "~/features/private/store";
+import { stagedFolders } from "~/lib/stores/stagedFolders";
 import { stagedProjectId } from "~/lib/stores/stagedProject";
 import { couldnt } from "./couldnt";
 import {
@@ -271,6 +272,7 @@ export function mainChat(): MainChat {
         untitled: fromLoaded((s) => s.untitled),
         initialSnapshots: fromLoaded((s) => s.snapshots),
         projectId: stagedProjectId,
+        folders: stagedFolders,
         private: stagedPrivate,
         permission,
         effort: () =>

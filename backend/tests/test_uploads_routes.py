@@ -7,6 +7,7 @@ the HTTP surface end to end."""
 from __future__ import annotations
 
 from fastapi import FastAPI
+from httpx2 import Response
 
 from core.ratelimit import RateLimiter
 from routes.deps import app_state
@@ -78,13 +79,24 @@ async def test_empty_file_rejected():
         assert resp.status_code == 422
 
 
-async def test_rate_limited_returns_429():
-    async with client_app() as (client, app):
-        # A 1-token bucket that never refills ⇒ the second upload is throttled.
+async def test_a_token_is_rate_limited_and_the_operator_is_not():
+    async with client_app(auth_enabled=True, passphrase=None) as (client, app):
+        _ = await client.post("/setup", json={"password": "the-password"})
+        # A 1-token bucket that never refills ⇒ a token's second upload is throttled.
         app_state(app).upload_rate_limiter = RateLimiter(rate_per_second=0.0, burst=1)
-        ok = await client.post("/uploads", files={"file": ("a.txt", b"one", "text/plain")})
-        throttled = await client.post("/uploads", files={"file": ("b.txt", b"two", "text/plain")})
-        assert ok.status_code == 201 and throttled.status_code == 429
+        issued = await client.post("/tokens", json={"label": "cli", "scopes": ["knowledge"]})
+        assert issued.status_code == 201, issued.text
+        headers = {"Authorization": f"Bearer {s(json_body(issued)['token'])}"}
+
+        async def upload(name: str, headers: dict[str, str] | None = None) -> Response:
+            files = {"file": (name, name.encode(), "text/plain")}
+            return await client.post("/uploads", files=files, headers=headers)
+
+        assert [(await upload(f"{i}.txt")).status_code for i in range(40)] == [201] * 40
+        client.cookies.clear()
+        assert (await upload("a.txt", headers)).status_code == 201
+        throttled = await upload("b.txt", headers)
+        assert throttled.status_code == 429
         assert "retry-after" in throttled.headers
 
 

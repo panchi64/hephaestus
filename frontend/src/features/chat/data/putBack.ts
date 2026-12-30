@@ -14,6 +14,8 @@ export interface TurnProjectChanges {
 
 export interface TurnChanges {
   projects: TurnProjectChanges[];
+  /** Added folders the thread may write, whose changes are never kept. */
+  notCovered: string[];
 }
 
 export interface PutBackResult {

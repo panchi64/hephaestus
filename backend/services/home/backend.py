@@ -26,7 +26,7 @@ from pydantic_ai.workspaces.protocol import WorkspaceReadOnlyError
 from core.diagnostics import render_tool_error
 from core.keyed_locks import KeyedLocks
 
-from .git_watch import is_git_dir_name
+from .git_watch import is_bare_repo, is_git_dir_name
 from .paths import GROUPS, HOME, SESSION, SINGLE, HomePath, HomePathError, Place, absolute, parse
 from .within import (
     exists_within,
@@ -54,6 +54,9 @@ class Mount:
     #: A worktree's project's common git directory, found from the project's root. It holds
     #: what the worktree's `.git` file names, and the machine binds it read-only there.
     git_dir: Path | None = None
+    #: A folder the operator gave this thread (``thread_folders.py``). It can be any size, so
+    #: it is never snapshotted, and only the operator changes what the thread may do there.
+    added: bool = False
 
 
 class HomeBackend:
@@ -140,6 +143,15 @@ class HomeBackend:
                 f"{target.path} is git's own state, which the file tools don't change; "
                 + "change it with `git` in the shell"
             )
+        # A bare repository's config runs commands too, and its folder can have any name. The
+        # machine's own lock on it doesn't hold for a write made from the host.
+        inside = mount.root
+        for part in target.rel.split("/"):
+            inside = inside / part
+            if is_bare_repo(inside):
+                raise WorkspaceReadOnlyError(
+                    f"{target.path} is in a bare git repository, which the file tools don't change"
+                )
         return mount, target
 
     def _file_lock(self, mount: Mount, rel: str) -> AbstractAsyncContextManager[None]:

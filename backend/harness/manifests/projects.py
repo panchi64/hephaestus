@@ -21,14 +21,16 @@ from routes import changes as change_routes
 from routes import host as host_routes
 from routes import projects as project_routes
 from routes import put_back as put_back_routes
+from routes import thread_folders as folder_routes
 from routes import worktrees as worktree_routes
 from routes.deps import OPERATOR_ID
-from runs import Run
+from runs import Run, RunRegistry
 from services.home.changes import ThreadChanges
 from services.home.checkpoints import Checkpoints, PrivateStores
 from services.home.command_changes import CommandBaselines
 from services.home.leases import WriteLeases
 from services.home.reads import FileReads
+from services.home.thread_folders import FOLDER_NOTICE, ThreadFolders
 from services.projects import ProjectStore, WorktreeManager
 from services.projects.legacy_branches import rename_legacy_branches
 from services.settings_store import SettingsStore
@@ -45,16 +47,25 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     # cutting real worktrees into the operator's own home directory.
     worktrees = WorktreeManager(ctx.settings.worktrees_dir)
     leases = WriteLeases(ctx.engine, ttl_s=ctx.settings.approval_grant_ttl_s)
+    folders = ThreadFolders(ctx.engine, store, leases)
     changes = ThreadChanges(ctx.engine, ctx.vault)
     checkpoints = Checkpoints(
         ctx.settings.volume_dir / "checkpoints",
         private=PrivateStores(ctx.settings.private_volume_dir, ctx.settings.private_sessions_dir),
     )
+    runs = ctx.services.get(RunRegistry)
     reads = FileReads()
     baselines = CommandBaselines()
 
     def turn_ended(run: Run) -> None:
         checkpoints.mark_ended(run.id)
+        # The next turn's prompt lists the folders, so a notice this one didn't reach would
+        # only start a turn to say so.
+        if run.conversation_id is not None:
+            inbox = runs.inbox(run.conversation_id, run.owner_id)
+            for message in inbox.messages:
+                if message.notice == FOLDER_NOTICE:
+                    _ = inbox.withdraw(message.id)
 
     async def finish_turn(run: Run, _watched: bool) -> None:
         await checkpoints.finish(run.id)
@@ -62,8 +73,8 @@ async def _build(ctx: HarnessContext) -> FeatureRuntime:
     _ = ctx.lifecycle.track("projects.legacy_branches", _rename_branches(store, ctx.vault))
     _ = ctx.lifecycle.track("projects.orphan_snapshots", checkpoints.drop_orphans())
     return FeatureRuntime(
-        services=(store, worktrees, leases, changes, checkpoints, reads, baselines),
-        capabilities=(store, worktrees, leases, changes, checkpoints, reads, baselines),
+        services=(store, worktrees, leases, folders, changes, checkpoints, reads, baselines),
+        capabilities=(store, worktrees, leases, folders, changes, checkpoints, reads, baselines),
         state={"projects": store, "worktrees": worktrees},
         # Marked inline, before the run's stream closes: a put-back sent the moment the
         # stream ends then takes the snapshot `finish_turn` has not reached yet.
@@ -87,11 +98,11 @@ MANIFEST = FeatureManifest(
         host_routes.router,
         change_routes.router,
         put_back_routes.router,
+        folder_routes.router,
     ),
-    # `/host` is deliberately unclaimed: opening a native dialog on the operator's
-    # machine — reading back an arbitrary absolute path, or launching an application on
-    # one — is not something an inbound token should be able to do, so it stays denied
-    # by default.
+    # `/host` and the folder routes' `/operator` are deliberately unclaimed: opening a dialog
+    # on the operator's machine, launching an application there, or handing a thread any
+    # folder of it is not something an inbound token should be able to do.
     api_scopes=(ScopeClaim("projects", ("/projects", "/worktrees")),),
     toolsets=(("project", project_toolset),),
     instructions=(project_instructions,),

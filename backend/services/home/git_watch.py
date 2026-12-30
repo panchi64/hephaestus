@@ -7,6 +7,11 @@ it has no root), but it can create a `.git` anywhere it can write, or a bare rep
 git discovers without one. So each writable checkout or worktree a conversation machine
 mounts is watched while that machine runs, and a new nested repository is moved out to a
 quarantine folder outside every mount, never deleted.
+
+A folder the operator added to a thread can hold repositories of their own. Those there when
+the machine boots, and any they make later by the write log's account, are locked read-only
+inside it and left where they are; each is known by its inode, so one the agent moves along
+with its folder is still theirs.
 """
 
 from __future__ import annotations
@@ -17,18 +22,21 @@ import os
 import stat
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Collection, Iterable
-from contextlib import suppress
-from dataclasses import dataclass
+from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Iterable
+from contextlib import aclosing, suppress
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 
-from watchfiles import Change, awatch
+from anyio import to_thread
+from watchfiles import Change
+from watchfiles._rust_notify import RustNotify
 
 from core.tasks import STOP_TIMEOUT_S, cancel_and_wait
 from services.projects.own_git import OWN_GITS
 from services.vm.machines import ConversationMachines
-from services.vm.spec import MachineSpec
+from services.vm.mounts import lock_commands
+from services.vm.spec import Bind, MachineSpec
 from services.workspace import DELEGATION_SEP
 
 from .paths import HOME
@@ -137,8 +145,13 @@ def nested_below(root: Path, added: Path) -> list[Path]:
         return []
     if not parts or is_git_dir_name(parts[0]) or added.is_symlink() or not added.is_dir():
         return []
+    return repositories_in(added, root=root)
+
+
+def repositories_in(folder: Path, *, root: Path | None = None) -> list[Path]:
+    """Every repository in ``folder``: each `.git`, and each bare repository but ``root``."""
     found: list[Path] = []
-    for current, dirs, files in added.walk():
+    for current, dirs, files in folder.walk():
         if current != root and is_bare_repo(current):
             found.append(current)
             dirs.clear()
@@ -212,6 +225,19 @@ def admin_dirs(spec: MachineSpec) -> list[Path]:
     ]
 
 
+def _identity(path: Path) -> tuple[int, int] | None:
+    try:
+        info = path.lstat()
+    except OSError:
+        return None
+    return info.st_dev, info.st_ino
+
+
+def _added_binds(spec: MachineSpec) -> list[Bind]:
+    """The folders the operator added that the machine may write."""
+    return [bind for bind in spec.binds if bind.added and not bind.read_only]
+
+
 def _safe_key(key: str) -> str:
     return "".join(c if c.isalnum() or c in "-_" else "_" for c in key)
 
@@ -229,6 +255,75 @@ class _Watch:
     admins: frozenset[Path]
     stop: asyncio.Event
     task: asyncio.Task[None]
+    #: Set once changes are being reported, or the watch has failed.
+    ready: asyncio.Event = field(default_factory=asyncio.Event)
+
+
+@dataclass
+class _Added:
+    """The writable folders added to a conversation, as its machine booted with them."""
+
+    #: Where the machine has each.
+    targets: dict[Path, str]
+    #: The write log's number at boot.
+    since: int
+    #: The operator's own repositories there, by inode.
+    theirs: set[tuple[int, int]] = field(default_factory=set[tuple[int, int]])
+
+
+def _added_slot(key: str) -> str:
+    """The name of the watch over a conversation's added folders."""
+    return f"{key}\0added"
+
+
+#: How long a repository that has just appeared may take to be whole, as a clone's is.
+_FINISH_S = 3.0
+#: What of a repository holds only data, which git neither runs nor obeys.
+_DATA_DIRS = frozenset({"objects", "refs", "logs", "lfs"})
+
+
+async def _finished(nested: Path) -> bool:
+    """Wait until ``nested`` is a link file, or a repository with a ``HEAD`` and a
+    ``config``; False when it isn't either in time."""
+
+    def whole() -> bool:
+        return nested.is_file() or all((nested / name).is_file() for name in ("HEAD", "config"))
+
+    with suppress(TimeoutError):
+        async with asyncio.timeout(_FINISH_S):
+            while not await asyncio.to_thread(whole):
+                await asyncio.sleep(0.05)
+            return True
+    return False
+
+
+def _seen_command(path: str) -> list[str]:
+    """Waits in a machine until it sees ``path``: it reads what the host makes a moment late."""
+    wait = 'for _ in $(seq 40); do [ -e "$1" ] && exit 0; sleep 0.05; done; exit 1'
+    return ["sh", "-c", wait, "sh", path]
+
+
+def _obeyed_files(nested: Path) -> list[tuple[Path, int]] | None:
+    """Every file of ``nested`` that git may run or take settings from, with its inode, or
+    None when one is a link of either kind: its content was written somewhere else."""
+    if nested.is_symlink():
+        return None
+    paths = [nested] if nested.is_file() else []
+    for current, dirs, files in nested.walk():
+        if any((current / name).is_symlink() for name in (*dirs, *files)):
+            return None
+        dirs[:] = [name for name in dirs if name not in _DATA_DIRS]
+        paths.extend(current / name for name in files)
+    found: list[tuple[Path, int]] = []
+    for path in paths:
+        try:
+            info = path.lstat()
+        except OSError:  # a lock file git has since removed
+            continue
+        if info.st_nlink > 1:
+            return None
+        found.append((path, info.st_ino))
+    return found
 
 
 class NestedRepoGuard:
@@ -253,17 +348,114 @@ class NestedRepoGuard:
         self._kept: dict[str, set[Path]] = {}
         #: Each watched admin folder's pointer files as they were at mount.
         self._pointers: dict[Path, dict[str, bytes | None]] = {}
+        #: What is known of the folders added to each conversation, since its machine booted.
+        self._added: dict[str, _Added] = {}
         self._machines: ConversationMachines | None = None
 
     def attach(self, machines: ConversationMachines) -> None:
         """Follow ``machines``: watch what each one mounts while it runs."""
         self._machines = machines
-        machines.on_start(lambda key, spec: self.watch(key, shared_roots(spec), admin_dirs(spec)))
+        machines.on_start(self._machine_started)
         machines.on_end(self.unwatch)
+        machines.guard_with(self)
 
-    def watch(self, key: str, roots: Iterable[Path], admins: Iterable[Path] = ()) -> None:
-        """Watch ``roots`` and worktree ``admins`` for ``key``'s machine, replacing what it
-        watched before.
+    def _machine_started(self, key: str, spec: MachineSpec) -> None:
+        added = {Path(bind.source) for bind in _added_binds(spec)}
+        projects = [root for root in shared_roots(spec) if root not in added]
+        self.watch(key, projects, admin_dirs(spec), added=added)
+
+    async def prepare(self, key: str, spec: MachineSpec) -> list[str]:
+        """Record the repositories already in the folders added to ``key``, as the operator's,
+        and return where the machine has each, for it to lock. One the operator let the
+        conversation keep is the agent's to work in."""
+        writes = self._machines.writes if self._machines is not None else None
+        added = _Added(
+            targets={Path(bind.source): bind.target for bind in _added_binds(spec)},
+            since=writes.seq() if writes is not None else 0,
+        )
+        paths: list[str] = []
+        for root, target in added.targets.items():
+            for found in await asyncio.to_thread(repositories_in, root, root=root):
+                identity = _identity(found)
+                if identity is None or self.is_kept(key, found):
+                    continue
+                added.theirs.add(identity)
+                # A link can't be locked, but one put in its place has another inode, and
+                # the repository it leads to is locked where it is.
+                if not found.is_symlink():
+                    paths.append(f"{target}/{found.relative_to(root).as_posix()}")
+        self._added[key] = added
+        return paths
+
+    async def _made_by_operator(self, key: str, root: Path, nested: Path) -> bool:
+        """Whether a repository new in an added folder came from the operator's own side, and
+        is now locked against the agent: nothing in it that git runs or obeys was written in
+        a machine. Anything that can't be told counts as the agent's."""
+        machines, added = self._machines, self._added.get(key)
+        writes = machines.writes if machines is not None else None
+        if machines is None or writes is None or added is None or root not in added.targets:
+            return False
+        if not await _finished(nested):
+            return False
+        running, identity = machines.running(key), _identity(nested)
+        guest = f"{added.targets[root]}/{nested.relative_to(root).as_posix()}"
+        # Locked before it is judged, so the agent can't change it after.
+        lock = [_seen_command(guest), *lock_commands([guest])]
+        if running and not await machines.as_root(key, lock):
+            return False
+        found = await asyncio.to_thread(_obeyed_files, nested)
+        until = await writes.settle([nested]) if running else writes.seq()
+        theirs = found is not None and all(
+            writes.wrote(path, added.since, until, inode=inode, replaced=False) is False
+            for path, inode in found
+        )
+        # The path is the agent's to re-point. Moving the folder away and back is in the write
+        # log, and anything else left there is another inode. For the same reason a lock is
+        # never taken off by path: that could take one off a repository of the operator's.
+        return theirs and _identity(nested) == identity and nested.resolve() == nested
+
+    async def ready(self, key: str) -> None:
+        """Wait until ``key``'s folders are watched, or a watch has failed."""
+        for slot in (key, _added_slot(key)):
+            watch = self._watches.get(slot)
+            if watch is not None:
+                _ = await watch.ready.wait()
+
+    async def settle(self, key: str, spec: MachineSpec) -> None:
+        """Move out what the ended machine left in the added folders that the watch had not
+        reached, which the next boot would take for the operator's."""
+        for bind in _added_binds(spec):
+            root = Path(bind.source)
+            for found in await asyncio.to_thread(repositories_in, root, root=root):
+                if found.parent != root or not is_git_dir_name(found.name):
+                    _ = await self._quarantine(key, root, found)
+
+    def watch(
+        self,
+        key: str,
+        roots: Iterable[Path],
+        admins: Iterable[Path] = (),
+        *,
+        added: Iterable[Path] = (),
+    ) -> None:
+        """Watch ``roots``, worktree ``admins`` and the folders ``added`` to the thread for
+        ``key``'s machine, replacing what it watched before.
+
+        The added folders have a watcher of their own, started second: one can hold more
+        folders than the host may watch, which must not cost the projects their watch."""
+        self._start(key, key, roots, admins)
+        first = self._watches.get(key)
+        self._start(_added_slot(key), key, added, (), after=first.ready if first else None)
+
+    def _start(
+        self,
+        slot: str,
+        key: str,
+        roots: Iterable[Path],
+        admins: Iterable[Path],
+        after: asyncio.Event | None = None,
+    ) -> None:
+        """Watch for ``key`` under ``slot``, once ``after`` is set.
 
         Each one's own `.git` and pointers are recorded as they are now, before the machine
         has run anything, unless a record is still held: another machine watches the
@@ -271,14 +463,14 @@ class NestedRepoGuard:
         settles first rather than trusting."""
         resolved = frozenset(root.resolve() for root in roots if root.is_dir())
         admin_set = frozenset(admin.resolve() for admin in admins if admin.is_dir())
-        current = self._watches.get(key)
+        current = self._watches.get(slot)
         if (
             current is not None
             and not current.task.done()
             and (current.roots, current.admins) == (resolved, admin_set)
         ):
             return
-        self.unwatch(key)
+        self._unwatch(slot, key)
         for root in resolved:
             if OWN_GITS.recorded(root) is None:
                 _ = OWN_GITS.record(root)
@@ -287,17 +479,21 @@ class NestedRepoGuard:
                 self._pointers[admin] = {n: _pointer(admin, n) for n in _ADMIN_POINTERS}
         if not resolved and not admin_set:
             return
-        stop = asyncio.Event()
+        stop, ready = asyncio.Event(), asyncio.Event()
         task = asyncio.create_task(
-            self._run(key, resolved, admin_set, stop), name=f"git-watch:{key}"
+            self._run(key, resolved, admin_set, stop, ready, after), name=f"git-watch:{slot!r}"
         )
-        self._watches[key] = _Watch(resolved, admin_set, stop, task)
+        self._watches[slot] = _Watch(resolved, admin_set, stop, task, ready)
 
     def unwatch(self, key: str) -> None:
         """Stop ``key``'s watch. A folder no other machine mounts drops its record when it
         is as recorded and the machine is confirmed gone, so the next mount takes the
         operator's own changes in between as the baseline; otherwise the record stays."""
-        watch = self._watches.pop(key, None)
+        for slot in (key, _added_slot(key)):
+            self._unwatch(slot, key)
+
+    def _unwatch(self, slot: str, key: str) -> None:
+        watch = self._watches.pop(slot, None)
         if watch is None:
             return
         watch.stop.set()
@@ -318,8 +514,8 @@ class NestedRepoGuard:
         return all(_pointer(admin, name) == was for name, was in recorded.items())
 
     def watching(self, key: str) -> frozenset[Path]:
-        watch = self._watches.get(key)
-        return watch.roots if watch is not None else frozenset()
+        held = (self._watches.get(slot) for slot in (key, _added_slot(key)))
+        return frozenset(root for watch in held if watch is not None for root in watch.roots)
 
     async def keep(self, key: str, nested: Path) -> Quarantined | None:
         """Let ``key``'s conversation keep the repository at ``nested`` (a host path): it is
@@ -382,6 +578,7 @@ class NestedRepoGuard:
 
         self._pending = {key: held for key, held in self._pending.items() if not deleted(key)}
         self._kept = {key: kept for key, kept in self._kept.items() if not deleted(key)}
+        self._added = {key: held for key, held in self._added.items() if not deleted(key)}
         self._moved = {at: held for at, held in self._moved.items() if not deleted(at[0])}
 
     async def stop(self) -> None:
@@ -393,9 +590,17 @@ class NestedRepoGuard:
             await cancel_and_wait(watch.task, STOP_TIMEOUT_S)
 
     async def _run(
-        self, key: str, roots: frozenset[Path], admins: frozenset[Path], stop: asyncio.Event
+        self,
+        key: str,
+        roots: frozenset[Path],
+        admins: frozenset[Path],
+        stop: asyncio.Event,
+        ready: asyncio.Event,
+        after: asyncio.Event | None,
     ) -> None:
         try:
+            if after is not None:
+                _ = await after.wait()
             # What a previous machine left changed is settled before any new event.
             for admin in admins:
                 if not self._pointers_intact(admin):
@@ -403,36 +608,35 @@ class NestedRepoGuard:
             for root in roots:
                 if not OWN_GITS.intact(root):
                     await self._settle_root(key, root)
-            async for changes in awatch(
-                *roots,
-                *admins,
-                watch_filter=_watched(admins),
-                stop_event=stop,
-                debounce=self._debounce_ms,
-            ):
-                for admin in admins:
-                    if any(Path(raw).is_relative_to(admin) for _, raw in changes):
-                        await self._settle_admin(key, admin)
-                for root in roots:
-                    if not OWN_GITS.intact(root):
-                        await self._settle_root(key, root)
-                found = {
-                    (root, nested)
-                    for _, raw in changes
-                    for root in roots
-                    if (nested := nested_git(root, Path(raw))) is not None
-                }
-                added = _topmost(Path(raw) for change, raw in changes if change == Change.added)
-                for root in roots:
-                    for top in added:
-                        below = await asyncio.to_thread(nested_below, root, top)
-                        found.update((root, nested) for nested in below)
-                for root, nested in sorted(found):
-                    _ = await self._quarantine(key, root, nested)
+            async with aclosing(
+                _changes([*roots, *admins], _watched(admins), self._debounce_ms, stop, ready)
+            ) as batches:
+                async for changes in batches:
+                    for admin in admins:
+                        if any(Path(raw).is_relative_to(admin) for _, raw in changes):
+                            await self._settle_admin(key, admin)
+                    for root in roots:
+                        if not OWN_GITS.intact(root):
+                            await self._settle_root(key, root)
+                    found = {
+                        (root, nested)
+                        for _, raw in changes
+                        for root in roots
+                        if (nested := nested_git(root, Path(raw))) is not None
+                    }
+                    added = _topmost(Path(raw) for change, raw in changes if change == Change.added)
+                    for root in roots:
+                        for top in added:
+                            below = await asyncio.to_thread(nested_below, root, top)
+                            found.update((root, nested) for nested in below)
+                    for root, nested in sorted(found):
+                        _ = await self._quarantine(key, root, nested)
         except asyncio.CancelledError:
             raise
         except Exception:  # a folder gone mid-watch must not take the machine with it
             logger.exception("git watch: stopped watching %s", key)
+        finally:
+            ready.set()
 
     async def _settle_root(self, key: str, root: Path) -> None:
         """Puts a worktree's gitlink file back as it was, or moves out a `.git` that
@@ -452,6 +656,9 @@ class NestedRepoGuard:
         names = await asyncio.to_thread(_git_names, root)
         for name in names:
             _ = await self._quarantine(key, root, root / name, own=True)
+        added = self._added.get(key)
+        if added is not None and _identity(root / ".git") in added.theirs:
+            _ = OWN_GITS.record(root)
 
     async def _settle_admin(self, key: str, admin: Path) -> None:
         """Puts back a worktree admin folder's pointers and moves out a `config.worktree`."""
@@ -475,6 +682,14 @@ class NestedRepoGuard:
             return None
         if self.is_kept(key, nested) or (not own and is_own_submodule(root, nested)):
             return None
+        added = self._added.get(key)
+        identity = _identity(nested)
+        if added is not None and identity is not None and root in added.targets:
+            if identity in added.theirs:
+                return None
+            if await self._made_by_operator(key, root, nested):
+                added.theirs.add(identity)
+                return None
         stamp = f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
         rel = nested.relative_to(root)
         kept_at = self._dir / _safe_key(key) / stamp / rel
@@ -495,6 +710,41 @@ class NestedRepoGuard:
             except Exception:  # the move stands whether or not the operator heard of it
                 logger.exception("git watch: could not notify about %s", nested)
         return moved
+
+
+#: How often the watching thread looks for a change or a stop, and for how long at a time.
+_STEP_MS = 50
+_WAIT_MS = 5_000
+
+
+async def _changes(
+    paths: list[Path],
+    accept: Callable[[Change, str], bool],
+    debounce_ms: int,
+    stop: asyncio.Event,
+    ready: asyncio.Event,
+) -> AsyncGenerator[set[tuple[Change, str]]]:
+    """Batches of accepted changes below ``paths`` until ``stop``, ``ready`` being set once
+    they are watched. ``watchfiles.awatch`` starts its watcher on the event loop, which
+    stalls the app for seconds on a large folder."""
+    names = [str(path) for path in paths]
+    # Unreadable folders are skipped: the agent, who is the same user, can't write there.
+    watcher = await asyncio.to_thread(RustNotify, names, False, False, 0, True, True)
+    ready.set()
+    try:
+        while not stop.is_set():
+            batch = await to_thread.run_sync(
+                watcher.watch, debounce_ms, _STEP_MS, _WAIT_MS, stop, abandon_on_cancel=False
+            )
+            if isinstance(batch, str):
+                continue
+            changes = {(Change(kind), path) for kind, path in batch}
+            accepted = {(kind, path) for kind, path in changes if accept(kind, path)}
+            if accepted:
+                yield accepted
+    finally:
+        stop.set()
+        await asyncio.to_thread(watcher.close)
 
 
 def _topmost(paths: Iterable[Path]) -> list[Path]:

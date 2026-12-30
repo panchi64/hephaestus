@@ -31,6 +31,11 @@ class CommandInvocation(BaseModel):
         return Invocation(name=self.name, argument=self.argument)
 
 
+class NewFolder(BaseModel):
+    path: str
+    writable: bool = True
+
+
 class ChatCreate(BaseModel):
     prompt: str
     conversation_id: str | None = None  # continue an existing conversation
@@ -51,6 +56,9 @@ class ChatCreate(BaseModel):
     private: bool = False
     # The project a new thread is filed under (it works in that folder); ignored when continuing.
     project_id: str | None = None
+    # Folders of the operator's machine a new thread is given; ignored when continuing one,
+    # which takes them through `routes/thread_folders.py`. Refused to an API token.
+    folders: list[NewFolder] = []
     # How far the model may go, from this turn on. Persisted on the thread so switching is
     # a plain send and a reload keeps it. Absent means the thread's current level (new
     # threads get the default), so a client unaware of levels keeps working.

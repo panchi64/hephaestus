@@ -8,6 +8,7 @@ holding the image the current ``vm/build_image.sh`` builds (a dev instance's
 
 from __future__ import annotations
 
+import asyncio
 import os
 import subprocess
 from collections.abc import AsyncGenerator
@@ -17,6 +18,7 @@ import pytest
 from pydantic_ai.workspaces import CommandResult
 
 from services.home.backend import Mount
+from services.home.git_watch import NestedRepoGuard
 from services.home.paths import (
     AGENTS,
     DRAFTS,
@@ -412,6 +414,129 @@ async def test_the_operators_repository_in_a_networked_machine_stays_read_only(
     for planted in ("git config core.fsmonitor 'touch /tmp/pwned'", "touch .git/hooks/x"):
         denied = await _online_sh(machines, home, project, planted)
         assert "Read-only file system" in denied.stderr, planted
+
+
+def _added_home(tmp_path: Path, *, writable: bool = True) -> tuple[RunHome, Path]:
+    """A thread with one folder the operator added, holding a repository of theirs."""
+    root = (tmp_path / "added").resolve()
+    app = root / "it's an app"
+    app.mkdir(parents=True)
+    _git(app, "init", "-q", "-b", "main")
+    _ = (app / "a.txt").write_text("a\n")
+    _git(app, "add", ".")
+    _git(app, "commit", "-qm", "init")
+    _ = (root / "photo.jpg").write_text("photo\n")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    mounts = (
+        Mount(SESSION, scratch, writable=True),
+        Mount(CHECKOUT, root, writable=writable, project_id="p", added=True),
+    )
+    return RunHome(mounts=mounts, default=CHECKOUT, key="live"), root
+
+
+@pytest.fixture
+async def guard(machines: ConversationMachines, tmp_path: Path) -> AsyncGenerator[NestedRepoGuard]:
+    watching = NestedRepoGuard(tmp_path / "quarantine", debounce_ms=50)
+    watching.attach(machines)
+    yield watching
+    await machines.release_all()
+    await watching.stop()
+
+
+async def test_the_operators_repositories_in_an_added_folder_are_locked_through_a_move(
+    machines: ConversationMachines, guard: NestedRepoGuard, tmp_path: Path
+):
+    home, root = _added_home(tmp_path)
+    sort = 'mkdir sorted && mv "it\'s an app" sorted/app && mv photo.jpg sorted/ && ls sorted'
+    assert _ok(await _sh(machines, home, CHECKOUT, sort)).split() == ["app", "photo.jpg"]
+    git_dir = root / "sorted" / "app" / ".git"
+    for planted in (
+        "git -C sorted/app config core.fsmonitor 'touch /tmp/pwned'",
+        "touch sorted/app/.git/hooks/pre-commit",
+        "echo ../../evil > sorted/app/.git/commondir",
+    ):
+        denied = await _sh(machines, home, CHECKOUT, planted)
+        assert "Read-only file system" in denied.stderr, planted
+    for swapped in ("rm -rf sorted/app/.git", "mv sorted/app/.git sorted/app/old"):
+        assert (await _sh(machines, home, CHECKOUT, swapped)).exit_code != 0, swapped
+    # Theirs to use from the host all the while, and never moved out.
+    _ = (root / "sorted" / "app" / "b.txt").write_text("b\n")
+    _git(root / "sorted" / "app", "add", ".")
+    _git(root / "sorted" / "app", "commit", "-qm", "theirs")
+    log = "git -C sorted/app log --format=%s"
+    async with asyncio.timeout(10):  # the guest reads a host edit a moment late
+        while "theirs" not in _ok(await _sh(machines, home, CHECKOUT, log)):
+            await asyncio.sleep(0.05)
+    assert git_dir.is_dir() and guard.drain("live") == []
+
+
+async def test_a_repository_made_in_an_added_folder_is_moved_out(
+    machines: ConversationMachines, guard: NestedRepoGuard, tmp_path: Path
+):
+    home, root = _added_home(tmp_path)
+    _ = _ok(await _sh(machines, home, CHECKOUT, "git init -q planted"))
+    await machines.release_all()
+    assert not (root / "planted" / ".git").exists()
+    assert (root / "it's an app" / ".git").is_dir()
+    assert [moved.rel for moved in guard.drain("live")] == [Path("planted/.git")]
+
+
+async def test_a_clone_the_operator_makes_beside_a_running_machine_stays_theirs(tmp_path: Path):
+    assert _IMAGE is not None
+    platform = Platform(GuestImage(_IMAGE.parent.parent, override=_IMAGE))
+    await platform.start()
+    assert await platform.wait_ready(60.0), platform.failure
+    pool = ConversationMachines(
+        platform,
+        prefix="heph-live-clone",
+        cpus=1,
+        memory_mb=1024,
+        idle_ttl_s=600.0,
+        reap_interval_s=600.0,
+        max_machines=1,
+        writes=GuestWrites(),
+    )
+    watching = NestedRepoGuard(tmp_path / "quarantine", debounce_ms=50)
+    watching.attach(pool)
+    home, root = _added_home(tmp_path)
+    try:
+        _ = _ok(await _sh(pool, home, CHECKOUT, "true"))
+        _git(root, "clone", "-q", str(root / "it's an app"), "cloned")
+        async with asyncio.timeout(15):
+            # Asked without writing, which would make it the agent's.
+            while (await _sh(pool, home, CHECKOUT, "[ -w cloned/.git ]")).exit_code == 0:
+                await asyncio.sleep(0.1)
+        _ = _ok(await _sh(pool, home, CHECKOUT, "git init -q made && cp -r made copied"))
+        async with asyncio.timeout(15):
+            while (root / "made/.git").exists() or (root / "copied/.git").exists():
+                await asyncio.sleep(0.1)
+        _git(root / "cloned", "commit", "-q", "--allow-empty", "-m", "theirs")
+        await pool.release_all()
+        assert (root / "cloned" / ".git" / "config").is_file()
+    finally:
+        await pool.release_all()
+        await watching.stop()
+
+
+async def test_a_folder_larger_than_the_guests_memory_disk_boots(
+    machines: ConversationMachines, tmp_path: Path
+):
+    home, root = _added_home(tmp_path)
+    with (root / "video.bin").open("wb") as video:
+        for _ in range(100):
+            _ = video.write(b"x" * 1_000_000)
+    assert _ok(await _sh(machines, home, CHECKOUT, "stat -c %s video.bin")) == "100000000"
+
+
+async def test_a_read_only_added_folder_is_read_and_never_written(
+    machines: ConversationMachines, guard: NestedRepoGuard, tmp_path: Path
+):
+    home, root = _added_home(tmp_path, writable=False)
+    assert _ok(await _sh(machines, home, CHECKOUT, "cat photo.jpg")) == "photo"
+    for line in ("rm photo.jpg", "touch new", "mv photo.jpg old.jpg"):
+        assert "Read-only file system" in (await _sh(machines, home, CHECKOUT, line)).stderr, line
+    assert (root / "photo.jpg").is_file() and guard.drain("live") == []
 
 
 @pytest.mark.parametrize(
