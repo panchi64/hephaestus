@@ -159,6 +159,16 @@ def make_engine(url: str, key: bytes | None = None) -> Engine:
     return engine
 
 
+def dispose_engine(engine: Engine) -> None:
+    """Close the engine's connections, once no session is using an in-memory engine's shared
+    one: closing it under a running query crashes the process."""
+    lock = _CONN_LOCKS.get(engine)
+    with ExitStack() as stack:
+        if lock is not None:
+            _ = stack.enter_context(lock)
+        engine.dispose()
+
+
 def init_db(engine: Engine) -> None:
     """Bring the schema to head via Alembic on startup.
 

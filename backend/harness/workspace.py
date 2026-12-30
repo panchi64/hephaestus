@@ -104,7 +104,7 @@ class WorkspaceSession:
         url = self.database_url()
         in_memory = ":memory:" in url
         engine = core.db.make_engine(url, key=None if in_memory else self._vault.subkey("db"))
-        lifecycle.on_stop("db-engine", engine.dispose)
+        lifecycle.on_stop("db-engine", lambda: core.db.dispose_engine(engine))
         # Read through the module so the suite's cached-schema `init_db` applies.
         await asyncio.to_thread(core.db.init_db, engine)
         await wire_workspace(

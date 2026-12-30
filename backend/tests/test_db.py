@@ -15,10 +15,12 @@ from core.db import (
     BUSY_TIMEOUT_MS,
     LOCK_RETRIES,
     DatabaseKeyError,
+    dispose_engine,
     get_owned,
     in_session,
     init_db,
     make_engine,
+    read_session,
 )
 from core.exceptions import NotFoundError
 from models.memory import Memory
@@ -54,7 +56,6 @@ def test_foreign_keys_are_on_per_connection(tmp_path: Path):
         assert _pragma(connection, "foreign_keys") == 1
 
 
-# --- encryption at rest ---------------------------------------------------------
 _KEY = bytes(range(32))
 
 
@@ -102,11 +103,20 @@ def test_temp_storage_stays_in_memory(tmp_path: Path):
         assert _pragma(connection, "temp_store") == 2
 
 
-# --- the owner-scoped single-row read every store shares ----------------------
+def test_an_in_memory_engine_is_closed_only_once_its_session_is_done():
+    engine = make_engine("sqlite:///:memory:")
+    closing = threading.Thread(target=dispose_engine, args=(engine,))
+    with read_session(engine) as session:
+        closing.start()
+        closing.join(timeout=0.2)
+        assert closing.is_alive()
+        assert session.connection().exec_driver_sql("SELECT 1").scalar_one() == 1
+    closing.join(timeout=5)
+    assert not closing.is_alive()
+
+
 async def test_get_owned_answers_identically_for_missing_and_foreign_rows():
-    # The whole point of the ownership check: distinguishing "not yours" from "doesn't
-    # exist" confirms to a caller that an id it guessed is real. Every store's read of a
-    # single row crosses this boundary, so the two must be indistinguishable.
+    # Telling "not yours" from "doesn't exist" would confirm that a guessed id is real.
     engine = make_engine("sqlite:///:memory:")
     init_db(engine)
 
