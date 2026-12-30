@@ -15,9 +15,11 @@ from __future__ import annotations
 import asyncio
 import posixpath
 import stat
-from collections.abc import Iterable, Sequence
+import threading
+from collections.abc import Callable, Iterable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from pydantic_ai.workspaces import FileEntry, WorkspaceRef
@@ -26,14 +28,13 @@ from pydantic_ai.workspaces.protocol import WorkspaceReadOnlyError
 from core.diagnostics import render_tool_error
 from core.keyed_locks import KeyedLocks
 
-from .git_watch import completes_bare_repo, is_bare_repo, is_git_dir_name
+from .git_watch import completes_bare_repo, is_bare_repo, is_git_dir_name, names_bare_part
 from .paths import GROUPS, HOME, SESSION, SINGLE, HomePath, HomePathError, Place, absolute, parse
 from .within import (
     exists_within,
     list_within,
     make_dirs,
     read_file,
-    remove_empty_dirs,
     remove_within,
     stat_within,
     write_file,
@@ -41,6 +42,9 @@ from .within import (
 
 #: The session folder's record the platform rewrites each turn (`home/transcripts.py`).
 HISTORY = ".history"
+
+#: Held while a file or folder named like a part of a bare repository is made.
+_MAKING = threading.Lock()
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,14 +159,22 @@ class HomeBackend:
                 )
         return mount, target
 
-    def _refuse_new_bare_repo(self, mount: Mount, target: HomePath) -> None:
-        """A repository put together file by file from the host is made where no machine's
-        watch may be running to move it out."""
-        if completes_bare_repo(mount.root, target.rel):
-            raise WorkspaceReadOnlyError(
-                f"{target.path} would make its folder a bare git repository, which the file "
-                + "tools don't make"
-            )
+    async def _make(self, mount: Mount, target: HomePath, make: Callable[[], None]) -> None:
+        """Run ``make``, which creates ``target``, unless that would complete a bare git
+        repository: put together from the host, no machine's watch may be running to move it
+        out."""
+
+        def checked() -> None:
+            # One at a time, whichever run it is for: two could each miss the other's part.
+            with _MAKING:
+                if completes_bare_repo(mount.root, target.rel):
+                    raise WorkspaceReadOnlyError(
+                        f"{target.path} would make its folder a bare git repository, which the "
+                        + "file tools don't make"
+                    )
+                make()
+
+        await asyncio.to_thread(checked if names_bare_part(target.rel) else make)
 
     def _file_lock(self, mount: Mount, rel: str) -> AbstractAsyncContextManager[None]:
         """Serialises this backend's reads and writes of one file, so parallel tool calls
@@ -185,16 +197,8 @@ class HomeBackend:
         mount, target = self._writable(path)
         if not target.rel:
             raise IsADirectoryError(path)
-        self._refuse_new_bare_repo(mount, target)
         async with self._file_lock(mount, target.rel):
-            await asyncio.to_thread(write_file, mount.root, target.rel, data)
-        try:
-            # Again after: two writes at once can each find the other's part missing.
-            _ = self._writable(path)
-        except WorkspaceReadOnlyError:
-            await asyncio.to_thread(remove_within, mount.root, target.rel)
-            await asyncio.to_thread(remove_empty_dirs, mount.root, target.rel)
-            raise
+            await self._make(mount, target, partial(write_file, mount.root, target.rel, data))
 
     async def stat(self, path: str) -> FileEntry:
         normal = self.spell(path)
@@ -231,8 +235,7 @@ class HomeBackend:
         if self._virtual_children(self.spell(path)) is not None:
             return
         mount, target = self._writable(path)
-        self._refuse_new_bare_repo(mount, target)
-        await asyncio.to_thread(make_dirs, mount.root, target.rel)
+        await self._make(mount, target, partial(make_dirs, mount.root, target.rel))
 
     async def remove(self, path: str) -> None:
         normal = self.spell(path)

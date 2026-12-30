@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
 import threading
@@ -13,6 +14,7 @@ from pydantic_ai.workspaces.conformance import WorkspaceBackendSuite
 from pydantic_ai.workspaces.protocol import WorkspaceBackend, WorkspaceReadOnlyError
 
 from services.home.backend import HomeBackend, Mount
+from services.home.git_watch import is_bare_repo
 from services.home.paths import HOME, SESSION, Place
 
 API = Place("projects", "api")
@@ -187,6 +189,27 @@ async def test_the_homes_own_folders_cannot_be_removed_or_written(tmp_path: Path
         await backend.write_bytes("~/projects", b"x")
     with pytest.raises(IsADirectoryError):
         _ = await backend.read_bytes(HOME)
+
+
+@pytest.mark.parametrize("folder", ["", "x/"])
+async def test_parts_of_a_bare_repository_made_at_once_never_make_one(
+    tmp_path: Path, folder: str
+) -> None:
+    root = tmp_path / "api"
+    root.mkdir()
+    # Two backends, as a thread and a sub-agent sharing its files have.
+    one, two = (HomeBackend([Mount(API, root, writable=True)], key=k) for k in "ab")
+    for attempt in range(25):
+        at = f"{API.path}/{attempt}/{folder}" if folder else f"{API.path}/"
+        done = await asyncio.gather(
+            one.write_bytes(f"{at}HEAD", b"ref: refs/heads/main\n"),
+            two.make_dir(f"{at}objects"),
+            one.make_dir(f"{at}refs"),
+            return_exceptions=True,
+        )
+        made = root / f"{attempt}/{folder}" if folder else root
+        assert not is_bare_repo(made)
+        assert any(isinstance(each, WorkspaceReadOnlyError) for each in done)
 
 
 async def test_a_path_naming_no_group_lands_in_the_default_place(tmp_path: Path) -> None:

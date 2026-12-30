@@ -111,6 +111,10 @@ def is_bare_repo(path: Path) -> bool:
     return (common / "objects").exists() and (common / "refs").exists()
 
 
+def names_bare_part(rel: str) -> bool:
+    return any(part.lower() in _BARE_ENTRIES for part in rel.split("/"))
+
+
 def completes_bare_repo(root: Path, rel: str) -> bool:
     """Whether making ``rel`` under ``root`` would leave a bare repository on its path, read
     as loosely as :func:`is_bare_repo` does."""
