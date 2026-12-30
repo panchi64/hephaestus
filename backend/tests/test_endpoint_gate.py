@@ -152,6 +152,30 @@ async def test_an_unlimited_endpoint_never_queues_and_a_raised_capacity_admits_w
     _ = await asyncio.gather(holder, waiter)
 
 
+async def test_two_endpoints_on_one_server_share_its_line_and_hosted_ones_do_not():
+    gate = EndpointGate()
+    hold = asyncio.Event()
+
+    async def held(endpoint: Endpoint) -> None:
+        async with gate.lease(endpoint, "chat"):
+            _ = await hold.wait()
+
+    server = "http://localhost:1234"
+    endpoints = [
+        Endpoint(id="big", name="big", capacity=1, server=server),
+        Endpoint(id="small", name="small", capacity=1, server=server),
+        Endpoint(id="cloud", name="cloud", capacity=1),
+        Endpoint(id="cloud2", name="cloud2", capacity=1),
+    ]
+    tasks = [asyncio.create_task(held(endpoint)) for endpoint in endpoints]
+    await _settle()
+    assert gate.snapshot(server) == (1, 1)
+    assert gate.snapshot("cloud") == gate.snapshot("cloud2") == (1, 0)
+    hold.set()
+    _ = await asyncio.gather(*tasks)
+    assert gate.snapshot(server) == (0, 0)
+
+
 async def test_a_request_inside_the_lease_passes_through_and_one_outside_waits():
     gate = EndpointGate()
     ran: list[str] = []

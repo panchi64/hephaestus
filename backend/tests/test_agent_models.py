@@ -21,7 +21,6 @@ from services.subagents import SubagentParent
 from services.subagents.models import (
     OfferedModel,
     UnpickableModelError,
-    is_local,
     offered,
     pick,
     spawn_model,
@@ -119,21 +118,6 @@ class TestSpawnModel:
         parent = ModelChoice(endpoint_id="parent", model="p")
         chosen = spawn_model(EXPLORER, None, role_bound=False, parent=parent)
         assert (chosen.source, chosen.choice) == ("parent", parent)
-
-
-@pytest.mark.parametrize(
-    ("url", "local"),
-    [
-        ("http://127.0.0.1:8080/v1", True),
-        ("http://localhost:1234", True),
-        ("http://192.168.1.20:11434/v1", True),
-        ("http://studio.local:8000", True),
-        ("https://api.anthropic.com", False),
-        ("https://8.8.8.8/v1", False),
-    ],
-)
-def test_local_means_this_machine_or_its_network(url: str, local: bool):
-    assert is_local(url) is local
 
 
 def _offer(endpoint: str, model: str) -> OfferedModel:

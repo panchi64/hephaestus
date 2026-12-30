@@ -43,11 +43,23 @@ class Endpoint:
     id: str
     name: str
     capacity: int | None
+    model: str = ""
+    #: Shared by every endpoint one personal server answers for; empty for a hosted one.
+    server: str = ""
+    #: On this computer or its own network.
+    personal: bool = False
+    #: On this computer.
+    loopback: bool = False
+
+    @property
+    def key(self) -> str:
+        """The line this endpoint's requests wait in."""
+        return self.server or self.id
 
 
 @dataclass
 class _Lease:
-    endpoint_id: str
+    key: str
     rank: int
     active: bool = True
 
@@ -90,9 +102,9 @@ class EndpointGate:
         self._queues: dict[str, _Queue] = {}
         self._seq: itertools.count[int] = itertools.count()
 
-    def snapshot(self, endpoint_id: str) -> tuple[int, int]:
-        """Running and waiting counts for one endpoint."""
-        queue = self._queues.get(endpoint_id)
+    def snapshot(self, key: str) -> tuple[int, int]:
+        """Running and waiting counts for one line (:attr:`Endpoint.key`)."""
+        queue = self._queues.get(key)
         return (queue.running, len(queue.waiters)) if queue else (0, 0)
 
     @asynccontextmanager
@@ -110,21 +122,21 @@ class EndpointGate:
             return
         rank = _RANK[lane_for(kind)]
         await self._acquire(endpoint, rank, on_position)
-        held = _Lease(endpoint.id, rank)
+        held = _Lease(endpoint.key, rank)
         token = _LEASE.set(held)
         try:
             yield
         finally:
             held.active = False
             _LEASE.reset(token)
-            self._release(endpoint.id)
+            self._release(endpoint.key)
 
     @asynccontextmanager
     async def request(self, endpoint: Endpoint) -> AsyncGenerator[None]:
         """Hold one slot of ``endpoint`` for one model request. The block may be exited
         on another task than the one that entered it, as a streamed response is."""
         held = _LEASE.get()
-        if held is not None and held.active and held.endpoint_id == endpoint.id:
+        if held is not None and held.active and held.key == endpoint.key:
             yield
             return
         rank = held.rank if held is not None else _RANK["background"]
@@ -132,12 +144,12 @@ class EndpointGate:
         try:
             yield
         finally:
-            self._release(endpoint.id)
+            self._release(endpoint.key)
 
     async def _acquire(
         self, endpoint: Endpoint, rank: int, on_position: Callable[[int], None] | None
     ) -> None:
-        queue = self._queues.setdefault(endpoint.id, _Queue(endpoint.capacity))
+        queue = self._queues.setdefault(endpoint.key, _Queue(endpoint.capacity))
         if queue.capacity != endpoint.capacity:
             queue.capacity = endpoint.capacity
             self._grant(queue)
@@ -154,14 +166,14 @@ class EndpointGate:
             await waiter.granted
         except asyncio.CancelledError:
             if waiter.granted.done() and not waiter.granted.cancelled():
-                self._release(endpoint.id)
+                self._release(endpoint.key)
             elif waiter in queue.waiters:
                 queue.waiters.remove(waiter)
                 self._announce(queue)
             raise
 
-    def _release(self, endpoint_id: str) -> None:
-        queue = self._queues[endpoint_id]
+    def _release(self, key: str) -> None:
+        queue = self._queues[key]
         queue.running -= 1
         self._grant(queue)
 

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pydantic_ai.settings import ThinkingEffort
 
 from runs import Endpoint
+from services.server_identity import server_of
 
 
 @dataclass(frozen=True)
@@ -41,8 +42,14 @@ class EndpointSpec:
         """This endpoint as the run gate sees it, or None when it is not a stored one."""
         if self.endpoint_id is None:
             return None
+        server = server_of(self.base_url)
         return Endpoint(
             id=self.endpoint_id,
             name=self.name,
             capacity=self.max_concurrent_runs or self.parallel_slots,
+            model=self.model,
+            # Hosted rows stay apart even at one address: each key has its own allowance.
+            server=server.origin if server.personal else "",
+            personal=server.personal,
+            loopback=server.loopback,
         )

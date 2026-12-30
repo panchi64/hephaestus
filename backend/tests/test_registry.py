@@ -102,7 +102,9 @@ async def test_a_gated_registry_wraps_the_primary_and_names_its_capacity():
     await reg.set_role(OWNER, "main", [primary.id, backup.id])
 
     resolved = await reg.resolve_detailed("main", owner_id=OWNER)
-    assert resolved.endpoint == Endpoint(id=primary.id, name="a", capacity=2)
+    assert resolved.endpoint == Endpoint(
+        id=primary.id, name="a", capacity=2, model="m1", server="http://a:80", personal=True
+    )
     assert isinstance(resolved.model, FallbackModel)
     head, tail = resolved.model.models
     assert isinstance(head, EndpointGatedModel)
