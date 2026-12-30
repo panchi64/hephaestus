@@ -25,12 +25,8 @@ export interface AdoptedOpen {
 /**
  * A disclosure that is its own, until the turn says otherwise.
  *
- * Every collapsible card in a turn owns its open state *and* yields to the turn's
- * expand-all / collapse-all — with local toggles working freely between two of those
- * presses. Spelled out that is a signal plus an effect, and it was spelled out in five
- * cards: the reasoning trace, the tool call, the host terminal, the injected context and
- * the review row. Five copies of a rule is five chances for one of them to adopt
- * `undefined` and snap shut, or to stop adopting at all.
+ * It yields to the turn's expand-all / collapse-all, with local toggles working freely
+ * between two of those presses.
  *
  * `initial` is the card's own resting state, re-applied when it changes: a failed tool
  * call opens itself so the reason is on screen, a host terminal shows its output, and
@@ -81,28 +77,14 @@ export function Sep(): JSX.Element {
  *  Every kind of work in a turn renders through this, because they sit in one column on
  *  one trunk and a column only reads as a sequence if its rows share an anatomy.
  *
- *  The truncation rules here are the load-bearing part and are easy to lose.
+ *  Every segment carries `truncate`: without its `overflow:hidden` a flex item can't shrink
+ *  below its content, and the segment paints over the cluster to its right.
  *
- *  Every segment carries `truncate`, because `overflow:hidden` is what lets a flex
- *  item shrink below its content at all — without it the row does not truncate, it
- *  overflows, and a `shrink-0` segment inside this `min-w-0 flex-1` button escapes
- *  the button's box and paints over the cluster to its right.
+ *  The label is `shrink-0` up to `max-w-2/5`, so a narrow row loses its detail first: a
+ *  truncated path is still recognizable, a truncated verb is not.
  *
- *  **The label is the exception, and it is bounded rather than pinned.** Leaving it
- *  to plain flex was the old rule, on the theory that flex shrinks the longest
- *  segment hardest so the shortest survives. It does not survive: at 375px a row
- *  read `R… · backend/ap… · 412 li…`, and the *label* is the one segment that must
- *  not go — glyph plus label is how a column of rows is parsed before a word of
- *  detail is read. So it takes `shrink-0` to opt out of the squeeze, and
- *  `max-w-2/5` so a long label ("Host command", a humanized `external_*` name)
- *  still cannot run past its share and out of the box. The detail beside it absorbs
- *  the loss instead, which is the right place for it: a truncated path is still
- *  recognizable, a truncated verb is not.
- *
- *  **The trailing cluster is capped at half the row and wraps inside that half.** It
- *  used to be `shrink-0`, so in a narrow pane three flags took the whole row and the
- *  detail — the command, the topic — truncated to nothing. The flags wrap onto a second
- *  line instead, and the half they leave is the floor the label and detail read in. */
+ *  The trailing cluster wraps within half the row, or three flags in a narrow pane would
+ *  leave the label and detail nothing. */
 export function ProcessRow(props: {
   open: boolean;
   /** Whether there is anything behind the chevron. Defaults to true.

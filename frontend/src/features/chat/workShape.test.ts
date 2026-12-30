@@ -349,7 +349,12 @@ describe("marks joined to fit a height", () => {
       { live: false },
     );
     expect(fitTicks(ticks, 24)).toBe(ticks);
-    expect(fitTicks(ticks, 23)).toHaveLength(3);
+    // Three marks fit in 23px once the space between the stretches is given up.
+    expect(fitTicks(ticks, 23).map(({ gap }) => gap)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
     expect(fitTicks(ticks, 12)).toHaveLength(2);
   });
 

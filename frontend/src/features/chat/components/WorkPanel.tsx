@@ -35,12 +35,19 @@ export function WorkPanel(
     onTrace?: () => void;
   },
 ): JSX.Element {
+  // A live step's row goes when the step ends, and the panel still has to be kept on screen.
+  let last: DOMRect | null = null;
+  const anchor = (): DOMRect | null => {
+    last = (props.target && beside(props.target.from)) ?? last;
+    return last;
+  };
   return (
     <FloatingPanel
       open={() => props.target !== null}
       onClose={() => props.onClose()}
-      anchor={() => props.target && beside(props.target.from)}
-      panelClass="scrollbar-thin max-h-[70vh] w-140 overflow-y-auto"
+      anchor={anchor}
+      // The scroll padding is the sticky header's height.
+      panelClass="scrollbar-thin max-h-[70vh] w-140 scroll-pt-8 overflow-y-auto"
       panel={() => {
         let body: HTMLDivElement | undefined;
         onSettled(() => {
@@ -67,7 +74,7 @@ export function WorkPanel(
                 }
               />
             </div>
-            <div class="scroll-pt-8 px-1 pb-2">
+            <div class="px-1 pb-2">
               <WorkTrail
                 trail={props.trail}
                 activeIds={props.activeIds}

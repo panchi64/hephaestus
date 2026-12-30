@@ -242,6 +242,21 @@ export function isWorkingMessage(text: string): boolean {
   return said.length <= REMARK_CHARS && !STRUCTURED.test(said);
 }
 
+/** Calls a model makes around an answer rather than towards one. */
+const BOOKKEEPING: ReadonlySet<string> = new Set([
+  "memory_remember",
+  "memory_update",
+  "memory_forget",
+  "memory_consolidate",
+  "tasks_write",
+]);
+
+/** Whether a group is a step towards the answer, which thinking alone doesn't show. */
+const isProgress = ({ kind, blocks }: BlockGroup): boolean =>
+  kind === "host_command" ||
+  (kind === "tool" &&
+    blocks.some((b) => b.kind === "tool" && !BOOKKEEPING.has(b.tool.name)));
+
 /** What the log beside the chat holds, in the order it happened. */
 export type TrailEntry =
   | { kind: "note"; id: string; group: BlockGroup }
@@ -255,6 +270,10 @@ export type TrailEntry =
       rows: BlockGroup[];
     };
 
+/** Whether the log has anything to show that the chat doesn't. */
+export const opensOntoSomething = (trail: TrailEntry[]): boolean =>
+  trail.some((entry) => entry.kind === "note" || entry.rows.length > 0);
+
 export interface TurnSplit {
   /** What the chat draws, in block order. */
   main: BlockGroup[];
@@ -264,7 +283,8 @@ export interface TurnSplit {
 }
 
 /** Divides a turn between the chat and the log beside it. A remark leaves the chat when a
- *  newer message replaces it, never when a step follows it, so the chat is never emptied. */
+ *  newer message replaces it, never when a step follows it, so the chat is never emptied.
+ *  Only what is between the two messages decides, so nothing later in the turn moves one. */
 export function splitTurn(
   groups: BlockGroup[],
   opts: { streaming?: boolean } = {},
@@ -274,9 +294,9 @@ export function splitTurn(
     (group, i) =>
       !isBlankText(group) || (opts.streaming && i === groups.length - 1),
   );
-  const latest = shown.findLastIndex(
-    (group) => group.kind === "text" && !isBlankText(group),
-  );
+  const isMessage = (group: BlockGroup): boolean =>
+    group.kind === "text" && !isBlankText(group);
+  const latest = shown.findLastIndex(isMessage);
   const lastWork = shown.findLastIndex(({ kind }) => WORK.has(kind));
 
   const main: BlockGroup[] = [];
@@ -303,9 +323,10 @@ export function splitTurn(
       return;
     }
     endRun();
+    const next = shown.findIndex((later, j) => j > i && isMessage(later));
     const remark =
-      i < latest &&
-      i < lastWork &&
+      next > 0 &&
+      shown.slice(i, next).some(isProgress) &&
       isWorkingMessage((group.blocks[0] as TextBlock).text);
     if (remark) trail.push({ kind: "note", id: group.id, group });
     else main.push(group);

@@ -4,6 +4,7 @@ import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { CodeSpanText, Text } from "~/ui";
 import type { BlockGroup } from "../blocks";
+import { withoutStrong } from "../markdownPreview";
 import type { TextBlock } from "../model";
 import { workTicksLabel, type WorkTick } from "../workShape";
 
@@ -13,7 +14,7 @@ export function WorkNote(props: {
   class?: string;
 }): JSX.Element {
   const said = () =>
-    (props.group.blocks[0] as TextBlock).text.trim().replaceAll("**", "");
+    withoutStrong((props.group.blocks[0] as TextBlock).text.trim());
   return (
     <CodeSpanText variant="caption" tone="dim" class={props.class}>
       {said()}

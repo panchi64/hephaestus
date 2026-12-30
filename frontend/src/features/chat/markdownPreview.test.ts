@@ -1,5 +1,23 @@
 import { describe, expect, test } from "bun:test";
-import { markdownPreview, reportPreview } from "./markdownPreview";
+import {
+  markdownPreview,
+  reportPreview,
+  withoutStrong,
+} from "./markdownPreview";
+
+test.each([
+  ["**Found it:** in **config**.", "Found it: in config."],
+  [
+    "Searching `src/**/*.ts` for `run(**kwargs)`",
+    "Searching `src/**/*.ts` for `run(**kwargs)`",
+  ],
+  [
+    "Reading src/**/*.ts for **all** of it",
+    "Reading src/**/*.ts for all of it",
+  ],
+])("withoutStrong(%j)", (text, plain) => {
+  expect(withoutStrong(text)).toBe(plain);
+});
 
 describe("reportPreview", () => {
   test("leaves out the heading that names the agent", () => {

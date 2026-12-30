@@ -19,8 +19,21 @@ const NEWEST = 8;
 
 type Row =
   | { kind: "note"; id: string; group: BlockGroup }
-  | { kind: "stretch"; id: string; ticks: WorkTick[]; about?: string }
-  | { kind: "live"; id: string; stretch: string; step: WorkStep };
+  | {
+      kind: "stretch";
+      id: string;
+      ticks: WorkTick[];
+      about?: string;
+      /** False when the chat shows every step of it already. */
+      opens: boolean;
+    }
+  | {
+      kind: "live";
+      id: string;
+      stretch: string;
+      step: WorkStep;
+      opens: boolean;
+    };
 
 /** A turn's work written out in the margin: what the model said, how many steps each remark
  *  led to, and what is going on now. */
@@ -43,9 +56,11 @@ export function WorkLane(props: {
         (tick) => tick.state !== "live",
       );
       const step = latestStep(entry.groups);
+      const opens = entry.rows.length > 0;
       const stretch: Row = {
         kind: "stretch",
         id: entry.id,
+        opens,
         ticks: settled,
         about:
           latestReason(entry.groups) ?? agentName(step?.agent) ?? step?.detail,
@@ -58,6 +73,7 @@ export function WorkLane(props: {
             id: `live:${id}`,
             stretch: entry.id,
             step: now,
+            opens,
           }),
         ),
       ];
@@ -131,11 +147,12 @@ export function WorkLane(props: {
                 {(it) => (
                   <button
                     type="button"
+                    disabled={!it().opens}
                     title={it().about}
                     onClick={(e) =>
                       props.onOpenStretch(it().id, e.currentTarget)
                     }
-                    class="flex h-5 w-full items-center gap-1.5 text-left hover:bg-raised"
+                    class="flex h-5 w-full items-center gap-1.5 text-left enabled:hover:bg-raised"
                   >
                     <Icon
                       name="chevron-right"
@@ -157,10 +174,11 @@ export function WorkLane(props: {
                 {(it) => (
                   <button
                     type="button"
+                    disabled={!it().opens}
                     onClick={(e) =>
                       props.onOpenStretch(it().stretch, e.currentTarget)
                     }
-                    class="flex h-5 w-full items-center gap-1.5 text-left hover:bg-raised"
+                    class="flex h-5 w-full items-center gap-1.5 text-left enabled:hover:bg-raised"
                   >
                     <span
                       aria-hidden="true"

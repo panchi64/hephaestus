@@ -15,6 +15,17 @@ function plainLine(line: string): string {
     .trim();
 }
 
+const CODE_SPAN = /(`[^`]+`)/;
+/** Paired, and opening a word, so the `**` of an unquoted glob is left alone. */
+const STRONG = /(?<![\w/*])\*\*(\S(?:.*?\S)?)\*\*/g;
+
+/** A text without its bold marks, its code spans untouched. */
+export const withoutStrong = (markdown: string): string =>
+  markdown
+    .split(CODE_SPAN)
+    .map((part, i) => (i % 2 === 1 ? part : part.replace(STRONG, "$1")))
+    .join("");
+
 /** `report_heading` in `backend/services/subagents/report.py`: who reports, then how it
  *  ended. */
 const REPORT_HEADING = /^`[^`\n]+`(?: \([^\n]*\))?: ([^\n]+)\.(?:\n|$)/;

@@ -756,7 +756,8 @@ The column's strip (§10.3). The thread's name as a `title`, and nothing else on
 **The chat holds what the agent says and what the operator has to see.** That is the latest message, the answer, views, answered questions, sub-agent launches, images, platform failures, and host commands until they are done. Every other step is the work log's, and so are the short remarks made between steps. *Check: `blocks.test.ts` (`splitTurn`).*
 
 - **The latest message stays until a newer one replaces it**, so the chat is never empty. While the turn works on after it, it is `text-dim`; as the last message it returns to the reading colour. Only its colour changes.
-- **A long or structured message never leaves the chat.** A model may write its answer and then make one more call.
+- **A long or structured message never leaves the chat**, nor does a short one followed only by bookkeeping (a memory saved, the task list updated) before the next message. A model may write its answer and then make one more call.
+- **Marks that open onto nothing aren't a control.** When the chat shows every step already, the ribbon and strip are drawn without one.
 
 **The work goes in the margin left of the text, by the room there is** (`workPlacement.ts`), measured from the pane and not the window:
 

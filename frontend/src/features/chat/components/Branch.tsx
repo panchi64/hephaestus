@@ -49,10 +49,8 @@ function trunkSpan(g: Geometry, edge: BranchEdge): string {
  *  takes the elbow on its own edge instead.
  *
  *  `lit` marks the running row: its length of trunk and its elbow turn `info`.
- *  `chassis` dashes the elbow — the trace for a row the chassis put
- *  there (injected context, a review) rather than one the model did, which the
- *  row's own dashed socket repeats; bare rows no longer have a card to refuse, so
- *  this is what tells the two apart at a glance. `trace` is the row's arrival
+ *  `chassis` dashes the elbow of a row the chassis put there (injected context, a review)
+ *  rather than one the model did. `trace` is the row's arrival
  *  (`.heph-trace-*`, §8): the strokes draw in charged and cool to the hairline, and
  *  the `ProcessRow` inside charges its socket and sweeps its summary. */
 export function Branch(props: {

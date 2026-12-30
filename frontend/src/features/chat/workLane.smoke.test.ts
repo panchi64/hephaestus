@@ -284,7 +284,77 @@ describe("the log of a finished turn", () => {
     await open(900);
     await until("the strip", `!!${WORK}`);
     await js(`${WORK}.click()`);
-    await until("the rows", `!!document.querySelector("main [data-stretch]")`);
+    // By the room they take: a shut log is folded flat before it is taken out.
+    const rows = `(() => {
+      const answer = [...document.querySelectorAll("main .heph-prose")].at(-1);
+      return answer.getBoundingClientRect().top - ${WORK}.getBoundingClientRect().bottom > 20;
+    })()`;
+    await until("the rows", rows);
+    await js(`${WORK}.click()`);
+    await until("the rows to go", `!(${rows})`);
+
+    // The turn's own menu opens it too, and the strip still shuts it after.
+    await js(
+      `[...document.querySelectorAll('main [aria-label="Turn actions"]')].at(-1).click()`,
+    );
+    await until("the menu", `!!document.querySelector("[role=menuitem]")`);
+    await js(
+      `[...document.querySelectorAll("[role=menuitem]")].find((b) => b.textContent.includes("Expand all")).click()`,
+    );
+    await until("the rows again", rows);
+    await js(`${WORK}.click()`);
+    await until("the rows to go again", `!(${rows})`);
+  }, 60_000);
+
+  test("opened at a stretch, starts below its own header", async () => {
+    const ids = Array.from({ length: 40 }, (_, i) => `f${i}`);
+    const long = settled(ids.map((id) => call(id, "files_read_file")));
+    messages = [
+      question,
+      {
+        ...long,
+        segments: [
+          ...ids.slice(0, 20).map((id) => ({ kind: "tool", tool_call_id: id })),
+          { kind: "text", text: SECOND },
+          ...ids.slice(20).map((id) => ({ kind: "tool", tool_call_id: id })),
+          { kind: "text", text: ANSWER },
+        ],
+      },
+    ];
+    await open(1920);
+    await js(`${WORK}.click()`);
+    await until("the lane", `!!${LANE}`);
+    await js(
+      `[...${LANE}.querySelectorAll("button")].filter((b) => b.textContent.includes("20 steps")).at(-1).click()`,
+    );
+    await until("the panel", `!!${OPEN}`);
+    await settle();
+    const [header, first] = await js<[number, number]>(`(() => {
+      const panel = document.querySelector(".fixed.z-50:has([data-stretch])");
+      const edge = (el) => el.getBoundingClientRect();
+      return [edge(panel.querySelector(".sticky")).bottom, edge([...panel.querySelectorAll("[data-stretch]")].at(-1)).top].map(Math.round);
+    })()`);
+    expect(first).toBeGreaterThanOrEqual(header);
+    await view.press("Escape");
+  }, 60_000);
+
+  test("isn't offered when the chat shows every step already", async () => {
+    messages = [
+      question,
+      settled([
+        call("p", "files_read_file", {
+          status: "error",
+          error: "The disk went away",
+          platform: true,
+        }),
+      ]),
+    ];
+    await open(1300);
+    await until(
+      "the marks",
+      `!!document.querySelector('main [role=img][aria-label^="1 step"]')`,
+    );
+    expect(await js<boolean>(`!!${WORK}`)).toBe(false);
   }, 60_000);
 });
 
@@ -371,6 +441,22 @@ test("reasoning is a live step, and its text streams once it is opened", async (
     "more of it",
     `document.body.textContent.includes("Then the worker.")`,
   );
+
+  // The row it was opened from goes as the step ends; the panel stays within the window.
+  for (let i = 0; i < 40; i++) {
+    read(`g${i}`);
+    done(`g${i}`);
+  }
+  await until(
+    "the steps",
+    `document.querySelectorAll(".fixed.z-50 [data-stretch] ~ div").length >= 40`,
+  );
+  await settle();
+  expect(
+    await js<number>(
+      `document.querySelector(".fixed.z-50:has([data-stretch])").getBoundingClientRect().bottom - window.innerHeight`,
+    ),
+  ).toBeLessThanOrEqual(0);
   hangUp();
 }, 60_000);
 

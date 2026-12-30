@@ -4,6 +4,7 @@ import {
   liveToolGroupIds,
   groupBlocks,
   isWorkingMessage,
+  opensOntoSomething,
   runningTools,
   splitTurn,
 } from "./blocks";
@@ -43,6 +44,10 @@ function text(id: string, body = "done"): AssistantBlock {
 /** The bare newline a model emits between two batches of tool calls. */
 function blank(id: string, body = "\n\n"): AssistantBlock {
   return text(id, body);
+}
+
+function think(id: string): AssistantBlock {
+  return { kind: "thinking", id, text: "considering" };
 }
 
 /** The chip that points at a captured version. */
@@ -152,6 +157,17 @@ describe("which passages leave the chat", () => {
     ]);
   });
 
+  test("a short answer stays when only bookkeeping comes before the next message", () => {
+    const saved = [text("answer"), think("h"), tool("m", "memory_remember")];
+    expect(chat([...saved, text("t")])).toEqual(["answer", "t"]);
+    expect(chat([...saved, tool("a"), text("t")])).toEqual(["t"]);
+    // Work after the next message doesn't take it away again.
+    expect(chat([...saved, text("s"), tool("a"), text("t")])).toEqual([
+      "answer",
+      "t",
+    ]);
+  });
+
   test("a passage with no work after it is part of the answer", () => {
     expect(chat([tool("a"), text("s"), chip("v"), text("t")])).toEqual([
       "s",
@@ -210,6 +226,14 @@ describe("what stays in the chat as well as counting as a step", () => {
       "a",
       "c",
     ]);
+  });
+
+  test("a log with nothing else in it has nothing to open", () => {
+    const opens = (blocks: AssistantBlock[]) =>
+      opensOntoSomething(split(blocks).trail);
+    expect(opens([shot("a"), text("t")])).toBe(false);
+    expect(opens([shot("a"), tool("b"), text("t")])).toBe(true);
+    expect(opens([text("r"), shot("a"), text("t")])).toBe(true);
   });
 
   test("a running call is the log's alone", () => {

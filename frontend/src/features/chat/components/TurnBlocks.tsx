@@ -2,12 +2,17 @@ import { For, Show, createMemo, createSignal, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Collapse, Reveal } from "~/ui";
 import type { AssistantBlock } from "../model";
-import { groupBlocks, liveToolGroupIds, splitTurn } from "../blocks";
+import {
+  groupBlocks,
+  liveToolGroupIds,
+  opensOntoSomething,
+  splitTurn,
+} from "../blocks";
 import type { ViewItem } from "../viewport/viewItems";
 import { LANE_PX, MARGIN_GAP_PX, useWorkPlacement } from "../workPlacement";
 import { workTicks, type Progress } from "../workShape";
 import { BlockRow, type ChipLookupEntry, type RowHandlers } from "./BlockRow";
-import { SchematicContext } from "./ProcessRow";
+import { SchematicContext, createAdoptedOpen } from "./ProcessRow";
 import { WorkLane } from "./WorkLane";
 import { WorkPanel, type WorkPanelTarget } from "./WorkPanel";
 import { WorkRibbon } from "./WorkRibbon";
@@ -54,25 +59,20 @@ export function TurnBlocks(
     ),
   );
 
-  // One key -> {item, index} lookup for the turn's inline chips, built once per
-  // View-list change (not per chip) — mirrors `ViewTimelineRail`'s own use of
-  // `classifyViewItem`/`viewItemVersionLabel`/`viewItemTimeLabel` for the same
-  // data. `seenIndex` is the "seen through" key's position in that same
-  // chronological list (-1 when unset or no longer present, e.g. a rewind).
   const chipLookup = createMemo(() => {
     const items = props.viewItems?.() ?? [];
     const map = new Map<string, ChipLookupEntry>();
     items.forEach((item, index) => map.set(item.key, { item, index }));
     return map;
   });
+  // -1 when unset, or when a rewind took the item away.
   const seenIndex = createMemo(() => {
     const items = props.viewItems?.() ?? [];
     const key = props.seenKey?.() ?? null;
     return key ? items.findIndex((i) => i.key === key) : -1;
   });
-  // While streaming, the trailing group is live by position and any group with a call
-  // in flight is live by state. Parallel calls make those different groups, so naming
-  // only the tail would un-light the rest of a batch that is still running.
+  // The tail is live by position and a group with a call in flight by state: parallel calls
+  // make those different groups.
   const activeIds = createMemo(() => {
     const gs = groups();
     if (!props.streaming || !gs.length) return new Set<string>();
@@ -87,22 +87,24 @@ export function TurnBlocks(
     setOpen((v) => !v);
   };
   const [panel, setPanel] = createSignal<WorkPanelTarget | null>(null);
-  const [expanded, setExpanded] = createSignal(false);
+  const strip = createAdoptedOpen({
+    get open() {
+      return props.forceOpen;
+    },
+  });
   const hasWork = () => ticks().length > 0;
+  const opens = createMemo(() => opensOntoSomething(split().trail));
   const inLane = () =>
     hasWork() && placement() === "lane" && (props.streaming || open());
   const inRibbon = () => hasWork() && placement() !== "strip" && !inLane();
   const inStrip = () => hasWork() && placement() === "strip";
   const written = () =>
-    hasWork() && (props.forceOpen ?? (inStrip() && expanded()));
+    hasWork() &&
+    opens() &&
+    (inStrip() ? strip.open() : props.forceOpen === true);
 
-  /* Whether a row should materialize as it arrives.
-
-     Latched at mount, so it never changes. A live turn's blocks appear one at a
-     time, and each one popping into place would jolt the reply. A turn read from
-     history mounts all of its rows at once, and animating those would be a whole
-     transcript moving on load, which §8 forbids. Following `streaming`, the
-     wrapper element would change when the run ended and flash the entire turn. */
+  // Whether rows materialize as they arrive, which a turn read from history must not (§8).
+  // Latched: following `streaming`, the wrapper would change as the run ended and flash it all.
   const revealRows = createMemo<boolean | undefined>(
     (latched) => latched ?? Boolean(props.streaming),
   );
@@ -112,10 +114,9 @@ export function TurnBlocks(
       <Show when={inStrip()}>
         <WorkStrip
           ticks={ticks()}
+          opens={opens()}
           open={written()}
-          onToggle={() => {
-            setExpanded((v) => !v);
-          }}
+          onToggle={strip.toggle}
           onTrace={props.onTrace}
         />
       </Show>
@@ -164,6 +165,7 @@ export function TurnBlocks(
           >
             <WorkRibbon
               ticks={ticks()}
+              opens={opens()}
               open={panel() !== null}
               onOpen={(from) => {
                 if (placement() === "lane") setOpen(true);

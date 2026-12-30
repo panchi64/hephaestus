@@ -195,7 +195,7 @@ export function mergeTicks(ticks: WorkTick[], limit: number): WorkTick[] {
       ) ?? "done";
     out.push(
       run.length === 1
-        ? { ...run[0], gap: undefined }
+        ? run[0]
         : {
             state,
             label: workTicksLabel(run),
@@ -211,12 +211,15 @@ export function mergeTicks(ticks: WorkTick[], limit: number): WorkTick[] {
 const MARK_PX = 6;
 const GAP_PX = 6;
 
-/** The marks of a turn, joined where they would stand taller than `height`. */
+/** The marks of a turn, closed up and then joined where they would stand taller than
+ *  `height`. */
 export function fitTicks(ticks: WorkTick[], height: number): WorkTick[] {
   const gaps = ticks.filter((tick) => tick.gap).length;
-  return ticks.length * MARK_PX + gaps * GAP_PX <= height
-    ? ticks
-    : mergeTicks(ticks, Math.floor(height / MARK_PX));
+  if (ticks.length * MARK_PX + gaps * GAP_PX <= height) return ticks;
+  return mergeTicks(ticks, Math.floor(height / MARK_PX)).map((tick) => ({
+    ...tick,
+    gap: undefined,
+  }));
 }
 
 /** What `workTicks` shows, in words. */
