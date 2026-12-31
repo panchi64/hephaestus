@@ -549,6 +549,63 @@ async def test_delete_without_uidplus_leaves_the_message_flagged(monkeypatch: py
     assert client.commands[-1] == ("store", "2", "+FLAGS", "(\\Deleted)")
 
 
+class _GmailFolders(_StubClient):
+    """Gmail with a Trash named in the account's language, or none shown over IMAP."""
+
+    def __init__(self, *, trash: bool = True, takes_moves: bool = True) -> None:
+        super().__init__(capabilities=("MOVE", "UIDPLUS", "X-GM-EXT-1"))
+        self.trash: bool = trash
+        self.takes_moves: bool = takes_moves
+
+    @override
+    async def list(self, _reference: str, _pattern: str) -> _Response:
+        lines: list[object] = [b'(\\HasNoChildren) "/" "INBOX"']
+        if self.trash:
+            lines.append(b'(\\HasNoChildren \\Trash) "/" "[Gmail]/Papelera"')
+        return _Response("OK", lines)
+
+    @override
+    async def uid(self, verb: str, *args: str) -> _Response:
+        self.commands.append((verb, *args))
+        return _Response("OK" if verb != "move" or self.takes_moves else "NO", [])
+
+
+@pytest.mark.parametrize("folder", ["INBOX", "Taxes"])
+async def test_a_gmail_delete_moves_the_message_to_trash(
+    monkeypatch: pytest.MonkeyPatch, folder: str
+):
+    """Expunging from a Gmail folder only takes that label off, so the email would stay in
+    All Mail and under its other labels."""
+    client = _GmailFolders()
+    _install(monkeypatch, client)
+    await ImapTransport(_spec()).delete(folder, "2")
+    assert client.selected == [f'"{folder}"']
+    assert client.commands[1:] == [("move", "2", '"[Gmail]/Papelera"')]
+
+
+async def test_a_gmail_delete_from_trash_expunges(monkeypatch: pytest.MonkeyPatch):
+    client = _GmailFolders()
+    _install(monkeypatch, client)
+    await ImapTransport(_spec()).delete("[Gmail]/Papelera", "2")
+    assert [c[0] for c in client.commands[1:]] == ["store", "expunge"]
+
+
+@pytest.mark.parametrize(
+    ("client", "message"),
+    [
+        (_GmailFolders(trash=False), "Show in IMAP"),
+        (_GmailFolders(takes_moves=False), "refused to move"),
+    ],
+)
+async def test_a_gmail_delete_that_cannot_reach_trash_fails(
+    monkeypatch: pytest.MonkeyPatch, client: _GmailFolders, message: str
+):
+    _install(monkeypatch, client)
+    with pytest.raises(MailError, match=message):
+        await ImapTransport(_spec()).delete("INBOX", "2")
+    assert not {"store", "expunge"} & {c[0] for c in client.commands}
+
+
 async def test_a_missing_folder_is_a_domain_error(monkeypatch: pytest.MonkeyPatch):
     class _NoFolder(_StubClient):
         @override

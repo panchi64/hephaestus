@@ -248,16 +248,14 @@ class JmapTransport(MailTransport):
 
     @override
     async def delete(self, folder: str, uid: str) -> None:
-        # Delete means the message is gone from where it was — the caller drops it from
-        # the cache on return, so a no-op here reads to the operator as a message that
-        # deleted itself and then came back on the next sync. Trashing is the recoverable
-        # default, but a message *already* in Trash has no gentler step left: emptying the
-        # trash is a destroy, exactly as every mail client treats it.
+        # The caller drops every copy from the cache, so the message leaves all its
+        # mailboxes, or it would come back from another one on the next sync. One already in
+        # Trash can only be destroyed.
         trash = await self._role_mailbox(ROLE_TRASH)
         if trash is None or folder == trash:
             _ = await self._call([("Email/set", {"accountId": None, "destroy": [uid]}, "e0")])
             return
-        await self.move(folder, uid, trash)
+        await self._update(uid, {"mailboxIds": {trash: True}})
 
     @override
     async def close(self) -> None:

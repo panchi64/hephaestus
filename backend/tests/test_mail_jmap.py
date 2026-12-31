@@ -229,13 +229,11 @@ async def test_deleting_from_trash_destroys_rather_than_re_trashing():
     assert server.last_calls[0][1]["destroy"] == ["e1"]
 
 
-async def test_deleting_from_elsewhere_still_trashes():
+async def test_deleting_from_elsewhere_leaves_the_message_in_trash_alone():
+    """The whole set is replaced: taking it out of one mailbox would leave it in the rest."""
     server = _Server()
     await _transport(server).delete("mb1", "e1")
-    assert obj(server.last_calls[0][1]["update"])["e1"] == {
-        "mailboxIds/mb1": None,
-        "mailboxIds/mb-trash": True,
-    }
+    assert obj(server.last_calls[0][1]["update"])["e1"] == {"mailboxIds": {"mb-trash": True}}
 
 
 async def test_send_creates_a_draft_and_submits_it():

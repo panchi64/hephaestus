@@ -40,6 +40,7 @@ from .gmail_imap import (
 )
 from .imap_wire import fetched, first_literal, flags_of, parse_list_line, quote, search_uids
 from .models import (
+    ROLE_TRASH,
     AccountSpec,
     MailAddress,
     MailBody,
@@ -198,9 +199,29 @@ class ImapTransport(MailTransport, WatchableTransport):
     async def delete(self, folder: str, uid: str) -> None:
         async with self._lock:
             client = await self._connect()
+            if client.has_capability(GMAIL_CAPABILITY):
+                trash = await self._gmail_trash(client)
+                if folder != trash:
+                    # Expunging an email from a Gmail folder only takes that label off it.
+                    # Trash takes it out of all of them.
+                    await self._select(client, folder)
+                    if not await self._moved(client, uid, trash):
+                        raise MailError("Gmail refused to move that message to its Trash")
+                    return
             await self._select(client, folder)
             _ = await self._command(client.uid("store", uid, "+FLAGS", "(\\Deleted)"))
             await self._expunge(client, uid)
+
+    async def _gmail_trash(self, client: aioimaplib.IMAP4_SSL) -> str:
+        """Gmail's Trash, whose name follows the account's language."""
+        status, lines = await self._command(client.list('""', "*"))
+        found = [parse_list_line(line, by_name=False) for line in lines] if status == "OK" else []
+        trash = next((f.id for f in found if f is not None and f.role == ROLE_TRASH), None)
+        if trash is None:
+            raise MailError(
+                'turn on "Show in IMAP" for Trash in Gmail\'s label settings to delete email here'
+            )
+        return trash
 
     @override
     async def close(self) -> None:
