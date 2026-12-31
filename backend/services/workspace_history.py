@@ -4,7 +4,7 @@ The capability behind git-style View history. After a file-changing turn the
 sandbox workspace's text files are captured as a **snapshot**: bytes are
 content-addressed and encrypted at rest under the vault (deduped by hash across
 snapshots), the manifest (path → hash) records the tree. Reads decrypt on demand
-and compute diffs server-side with :mod:`difflib` — no git binary.
+and compute diffs server-side (``services/unified_diff.py``) — no git binary.
 
 Mirrors :mod:`services.artifacts`: owner-scoped, vault-sealed bytes, clear
 metadata, all DB work through ``core.db.in_session``.
@@ -12,7 +12,6 @@ metadata, all DB work through ``core.db.in_session``.
 
 from __future__ import annotations
 
-import difflib
 import hashlib
 import json
 import re
@@ -28,6 +27,7 @@ from core.db import in_session
 from core.exceptions import NotFoundError
 from core.vault import Vault
 from models.workspace_history import WorkspaceBlob, WorkspaceSnapshot
+from services.unified_diff import unified_diff
 
 _MANIFEST = TypeAdapter(dict[str, str])
 _STATS = TypeAdapter(dict[str, int])
@@ -250,14 +250,7 @@ class WorkspaceHistoryStore:
                 if old_text is None or new_text is None:
                     diffs.append(FileDiff(path=path, status=status, diff=""))  # binary
                     continue
-                body = "".join(
-                    difflib.unified_diff(
-                        old_text.splitlines(keepends=True),
-                        new_text.splitlines(keepends=True),
-                        fromfile=f"a/{path}",
-                        tofile=f"b/{path}",
-                    )
-                )
+                body = unified_diff(old_text, new_text, fromfile=f"a/{path}", tofile=f"b/{path}")
                 diffs.append(FileDiff(path=path, status=status, diff=body))
             return diffs
 

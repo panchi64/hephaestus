@@ -14,7 +14,6 @@ camelCase out, matching the projects surface beside it.
 from __future__ import annotations
 
 import asyncio
-import difflib
 from pathlib import Path
 from typing import Annotated
 
@@ -27,6 +26,7 @@ from routes.deps import OPERATOR_ID
 from services.home.changes import ChangeStatus, ThreadChangeFile, ThreadChanges
 from services.home.rewind import Rewinder, RewindPlan
 from services.home.within import read_within
+from services.unified_diff import unified_diff
 
 router = APIRouter(
     prefix="/conversations", tags=["projects"], dependencies=[Depends(deps.private_gate)]
@@ -190,17 +190,15 @@ async def revert_changes(request: Request, conversation_id: str, body: RevertIn)
 
 def _patch(path: str, before: bytes | None, after: bytes | None) -> str | None:
     try:
-        old = (before or b"").decode("utf-8").splitlines(keepends=True)
-        new = (after or b"").decode("utf-8").splitlines(keepends=True)
+        old, new = (before or b"").decode(), (after or b"").decode()
     except UnicodeDecodeError:
         return None
-    lines = difflib.unified_diff(
+    return unified_diff(
         old,
         new,
         fromfile="/dev/null" if before is None else f"a/{path}",
         tofile="/dev/null" if after is None else f"b/{path}",
     )
-    return "".join(lines)
 
 
 def _rewind_out(plan: RewindPlan) -> RewindOut:

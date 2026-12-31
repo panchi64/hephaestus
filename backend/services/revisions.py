@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import base64
 import contextvars
-import difflib
 import functools
 import hashlib
 import json
@@ -28,6 +27,7 @@ from core.db import in_session
 from core.exceptions import NotFoundError
 from core.vault import Vault
 from models.revision import Revision
+from services.unified_diff import unified_diff
 
 type Bundle = dict[str, bytes]
 
@@ -235,14 +235,7 @@ def unified_patch(path: str, old: bytes, new: bytes) -> str | None:
         before, after = old.decode(), new.decode()
     except UnicodeDecodeError:
         return None
-    return "".join(
-        difflib.unified_diff(
-            before.splitlines(keepends=True),
-            after.splitlines(keepends=True),
-            fromfile=f"a/{path}",
-            tofile=f"b/{path}",
-        )
-    )
+    return unified_diff(before, after, fromfile=f"a/{path}", tofile=f"b/{path}")
 
 
 def _revisions(store: Versioned[Published]) -> RevisionStore:
