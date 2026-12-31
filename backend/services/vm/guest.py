@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import os
 import shlex
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import override
 
@@ -27,20 +27,39 @@ GUEST_USER = "agent"
 _SYSTEM_BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
 _GATE_CA = "/usr/local/share/ca-certificates/hephaestus-egress.crt"
 
+_SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+#: The machine's own environment, which the platform's root commands run with. It names no
+#: folder the agent can write: a program or a Python package found there would run as root.
+ROOT_ENV = (
+    ("HOME", "/root"),
+    ("PATH", _SYSTEM_PATH),
+    ("LANG", "C.UTF-8"),
+)
+
 #: `~` is the agent's home, so its paths mean the same in a command as in a file tool, and
 #: packages install into the session folder, which outlives the machine.
-GUEST_ENV = (
+AGENT_ENV = (
     ("HOME", "/home/agent"),
-    (
-        "PATH",
-        "/home/agent/session/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-    ),
+    ("PATH", f"/home/agent/session/.local/bin:{_SYSTEM_PATH}"),
     ("LANG", "C.UTF-8"),
     ("USER", "agent"),
     ("LOGNAME", "agent"),
     ("PYTHONUSERBASE", "/home/agent/session/.local"),
     ("PIP_USER", "1"),
     ("PIP_BREAK_SYSTEM_PACKAGES", "1"),
+    # A project's `.venv` is built for the operator's machine, and uv would replace it.
+    ("UV_PROJECT_ENVIRONMENT", ".venv-vm"),
+    # The cache and the projects are on different mounts, which a hard link can't cross.
+    ("UV_LINK_MODE", "copy"),
+    ("UV_CACHE_DIR", "/home/agent/session/.cache/uv"),
+    ("UV_PYTHON_INSTALL_DIR", "/home/agent/session/.local/share/uv/python"),
+    ("UV_TOOL_DIR", "/home/agent/session/.local/share/uv/tools"),
+    ("UV_TOOL_BIN_DIR", "/home/agent/session/.local/bin"),
+    ("BUN_INSTALL", "/home/agent/session/.local"),
+    ("BUN_INSTALL_CACHE_DIR", "/home/agent/session/.cache/bun"),
+    ("NPM_CONFIG_PREFIX", "/home/agent/session/.local"),
+    ("NPM_CONFIG_CACHE", "/home/agent/session/.cache/npm"),
     ("GIT_AUTHOR_NAME", COMMIT_NAME),
     ("GIT_AUTHOR_EMAIL", COMMIT_EMAIL),
     ("GIT_COMMITTER_NAME", COMMIT_NAME),
@@ -53,9 +72,22 @@ GUEST_ENV = (
     ("DENO_CERT", _SYSTEM_BUNDLE),
 )
 
-#: Drops from the root that smol execs as to the agent account, keeping the environment.
-#: `MachineConfig.user` sets only the init process's user, not later execs'.
-AS_AGENT = ("setpriv", f"--reuid={GUEST_USER}", f"--regid={GUEST_USER}", "--init-groups", "--")
+#: Drops from the root that smol execs as to the agent account. `MachineConfig.user` sets
+#: only the init process's user, not later execs'.
+_DROP_ROOT = (
+    "/usr/bin/setpriv",
+    f"--reuid={GUEST_USER}",
+    f"--regid={GUEST_USER}",
+    "--init-groups",
+    "--",
+)
+
+
+def as_agent(command: Sequence[str], env: Mapping[str, str] | None) -> list[str]:
+    """``command`` as the agent account, with ``env`` over its own environment. Both are set
+    after root is dropped, so a variable such as ``LD_PRELOAD`` never reaches a root process."""
+    merged = {**dict(AGENT_ENV), **(env or {})}
+    return [*_DROP_ROOT, "/usr/bin/env", *(f"{k}={v}" for k, v in merged.items()), *command]
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +109,9 @@ def account_setup(owner: GuestOwner, ca_pem: str | None = None) -> list[str]:
     folders under it are host mounts. The CA is appended to the bundle as well as placed
     for ``update-ca-certificates``, which a package install may rerun."""
     script = (
+        # Ubuntu's own account has uid 1000, as most Linux operators do, and sudo would take
+        # the agent for it.
+        "if id -u ubuntu >/dev/null 2>&1; then userdel ubuntu; fi && "
         f"groupadd -o -g {owner.gid} {GUEST_USER} && "
         f"useradd -o -u {owner.uid} -g {owner.gid} -d /home/{GUEST_USER} -M -s /bin/bash "
         f"{GUEST_USER} && chown {GUEST_USER}:{GUEST_USER} /home/{GUEST_USER}"
@@ -104,7 +139,7 @@ class AgentBackend(SmolSandboxBackend):
     ) -> CommandResult:
         # A mismatched `shell` and command type is passed through for the library to refuse.
         if isinstance(command, str) and shell:
-            command, shell = [*AS_AGENT, "/bin/sh", "-c", command], False
+            command, shell, env = as_agent(["/bin/sh", "-c", command], env), False, None
         elif not isinstance(command, str | bytes) and not shell:
-            command = [*AS_AGENT, *command]
+            command, env = as_agent(command, env), None
         return await super().run(command, shell=shell, env=env, timeout=timeout)

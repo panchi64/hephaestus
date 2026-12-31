@@ -64,6 +64,7 @@ REGENERABLE = frozenset(
     {
         "node_modules",
         ".venv",
+        ".venv-vm",
         "venv",
         "target",
         "dist",

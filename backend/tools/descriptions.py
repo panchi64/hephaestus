@@ -31,15 +31,18 @@ The working directory carries over between the commands of a turn, so `cd` into 
 project once. Environment variables and shell state do not; set them in the same \
 command.
 
-Use it for anything a terminal does: tests and builds, git, installing packages (`pip \
-install`, `npm install`, `uv add`; system packages through `sudo apt-install <name>`, \
-which takes package names alone), formatting, inspecting processes, one-off scripts. \
+Use it for anything a terminal does: tests and builds, git, installing packages (`uv \
+add`, `bun add`; system packages through `sudo apt-install <name>`, which takes package \
+names alone), formatting, inspecting processes, one-off scripts. \
 A file read or written here is invisible to the file tools: `files_edit_file` takes a \
 read through `files_read_file`, and the operator sees a diff for the file tools' edits.
 
 - Chain dependent steps with `&&`. Independent commands can go out as parallel calls.
-- A command is stopped after `timeout` seconds (default {SHELL_TIMEOUT_S:.0f}). For \
-anything that keeps running (a dev server, a watcher, a long build), use \
+- The call returns as soon as the command exits. At `timeout` seconds (default \
+{SHELL_TIMEOUT_S:.0f}) the command is stopped and its unfinished work is lost, so give a \
+slow build or suite whose result you need next a `timeout` well past what it should take; \
+an hour is fine.
+- A dev server, a watcher, or long work you have something to do beside goes to \
 `shell_start_command`.
 - Output past {SHELL_MAX_OUTPUT_CHARS:,} characters keeps its tail. A long result is saved \
 to a file under `~/session/tool-output`, and you get its start, its end and the path.
@@ -56,16 +59,28 @@ beside. Read its output with `shell_check_command` and end it with `shell_stop_c
 which also removes its logs. A server you start can be shown to the operator with \
 `view_show`. Background commands end when the VM is reclaimed after a long idle stretch.
 
-Its finish is announced to you on its own, with the exit code, so carry on with other \
-work. In the operator's thread you can end your turn and be woken; a sub-agent hears of \
-it while its turn lasts. For its first two hours a command keeps its VM from idling out, \
-and if the VM ends in that time you are told, and woken too.""",
+Its finish is announced to you on its own, with the exit code, at your first step after \
+it. In the operator's thread, end your turn once the rest is done and it wakes you; a \
+message from the operator reaches you then too, and can't during a foreground call. A \
+sub-agent's turn ends its work, so run in the foreground what your report depends on, or \
+wait for it as below before you report. For its first two hours a command keeps its VM \
+from idling out, and if the VM ends in that time you are told, and woken too.
+
+To wait within a turn, make one `shell_run_command` call on the condition itself, with a \
+`timeout` that covers it:
+- the command ending: `while grep -q 'exit_code": null' \
+~/session/.pydantic-ai-harness/shell/<id>/status.json; do sleep 1; done`
+- a line it prints (in `stdout.log` or `stderr.log`), or its end if that comes first: \
+`while grep -q 'exit_code": null' ~/session/.pydantic-ai-harness/shell/<id>/status.json && \
+! grep -q '<text>' ~/session/.pydantic-ai-harness/shell/<id>/stdout.log; do sleep 1; done`
+- a port answering: `curl -s -o /dev/null --retry 60 --retry-delay 1 --retry-connrefused \
+http://localhost:8000`""",
     "shell_check_command": f"""\
 Returns a background command's status, its exit code once it has one, and the last \
 {SHELL_MAX_OUTPUT_CHARS:,} characters of its output.
 
-A finish is announced on its own, so check when you want the output. A wait for a \
-specific line is one `until` loop in `shell_run_command`.""",
+A finish is announced on its own, so check when you want the output. \
+`shell_start_command` says how to wait for an end, a line or a port in one call.""",
     "shell_stop_command": """\
 Stops a background command started with `shell_start_command`, and everything it \
 spawned, and returns its final output.""",
@@ -137,7 +152,10 @@ TOOL_LEAD: Mapping[str, str] = {
 ARG_TEXT: Mapping[str, Mapping[str, str]] = {
     "shell_run_command": {
         "command": "The command, as you would type it in a terminal.",
-        "timeout": f"Seconds before the command is stopped. Default {SHELL_TIMEOUT_S:.0f}.",
+        "timeout": (
+            f"Seconds before the command is stopped. Default {SHELL_TIMEOUT_S:.0f}. "
+            "A longer one is honored."
+        ),
     },
     **{
         f"files_{tool}": {"path": f"Paths: {_PATHS}"}

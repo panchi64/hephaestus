@@ -47,7 +47,7 @@ _MAX_SCANNED = 20_000
 #: no `.gitignore` to read, these are the ones whose absence from a file picker nobody has
 #: ever regretted.
 _SKIP = frozenset(
-    {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".next"}
+    {".git", "node_modules", ".venv", ".venv-vm", "venv", "__pycache__", "dist", "build", ".next"}
 )
 
 

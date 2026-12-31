@@ -116,7 +116,7 @@ _WORKER_BRIEF = (
     "mention in a line; a change to how code behaves that your task didn't ask for, and "
     "anything larger, goes in your report instead.\n\n"
     "Verify before you report: run what the task tells you to run, or the project's own "
-    "tests.\n\n"
+    "tests, linter and type checker.\n\n"
     "Report what you changed, file by file, what you ran to check it and what it printed, "
     "and whatever you could not finish."
 )

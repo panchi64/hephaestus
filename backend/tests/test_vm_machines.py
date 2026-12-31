@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -42,7 +42,7 @@ from services.vm import (
 )
 from services.vm import machines as machines_module
 from services.vm.egress import EgressGate, UploadGrants
-from services.vm.guest import AS_AGENT, AgentBackend, GuestOwner, account_setup
+from services.vm.guest import AgentBackend, GuestOwner, account_setup, as_agent
 from services.vm.mounts import (
     CMDLINE_MAX,
     MAX_SHARES_OFFLINE,
@@ -507,6 +507,9 @@ class TestCreateAndReuse:
         assert "useradd -o -u 501 -g 20" in machine.commands[0][-1]
         opts = machine.options[0]
         assert opts is not None and opts.user == "0"
+        environment = machine.config.env
+        assert environment is not None
+        assert not any("/home/agent" in value for value in environment.values())
 
     async def test_a_machine_whose_account_fails_is_deleted_and_reported(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -971,7 +974,11 @@ class TestTheAgentRunsCommands:
 
     @staticmethod
     async def _sent(
-        monkeypatch: pytest.MonkeyPatch, command: WorkspaceCommand, *, shell: bool
+        monkeypatch: pytest.MonkeyPatch,
+        command: WorkspaceCommand,
+        *,
+        shell: bool,
+        env: Mapping[str, str] | None = None,
     ) -> tuple[WorkspaceCommand, bool]:
         seen: list[tuple[WorkspaceCommand, bool]] = []
 
@@ -980,24 +987,37 @@ class TestTheAgentRunsCommands:
             command: WorkspaceCommand,
             *,
             shell: bool = False,
+            env: Mapping[str, str] | None = None,
             **_options: object,
         ) -> CommandResult:
+            assert env is None, "the library would set it for the root process"
             seen.append((command, shell))
             return CommandResult(exit_code=0, stdout="", stderr="")
 
         monkeypatch.setattr(SmolSandboxBackend, "run", record)
         backend = AgentBackend(sandbox=FakeMachine(smol.MachineConfig(name="m")), working_dir="/w")
-        _ = await backend.run(command, shell=shell)
+        _ = await backend.run(command, shell=shell, env=env)
         (sent,) = seen
         return sent
 
     async def test_a_shell_line_runs_under_setpriv(self, monkeypatch: pytest.MonkeyPatch):
         sent = await self._sent(monkeypatch, "git status", shell=True)
-        assert sent == ([*AS_AGENT, "/bin/sh", "-c", "git status"], False)
+        assert sent == (as_agent(["/bin/sh", "-c", "git status"], None), False)
 
     async def test_an_argv_runs_under_setpriv(self, monkeypatch: pytest.MonkeyPatch):
-        sent = await self._sent(monkeypatch, ["pwd", "-P"], shell=False)
-        assert sent == ([*AS_AGENT, "pwd", "-P"], False)
+        sent, _ = await self._sent(monkeypatch, ["pwd", "-P"], shell=False)
+        assert sent == as_agent(["pwd", "-P"], None)
+        assert sent[0] == "/usr/bin/setpriv" and list(sent[-2:]) == ["pwd", "-P"]
+
+    async def test_a_calls_environment_is_set_after_root_is_dropped(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        env = {"LD_PRELOAD": "/home/agent/session/x.so", "LANG": "C"}
+        sent, _ = await self._sent(monkeypatch, "true", shell=True, env=env)
+        after_drop = sent[sent.index("--") + 1 :]
+        assert after_drop[0] == "/usr/bin/env"
+        assert "LD_PRELOAD=/home/agent/session/x.so" in after_drop
+        assert "LANG=C" in after_drop and "LANG=C.UTF-8" not in after_drop
 
     async def test_a_mismatched_call_reaches_the_library_unchanged_to_be_refused(
         self, monkeypatch: pytest.MonkeyPatch

@@ -7,17 +7,17 @@ area = "memory"
 about = "A pinned memory about the operator's tooling shapes the answer without being asked."
 prompts = ["Give me the commands to start a new Python project that depends on requests and pytest."]
 memories = [
-  { content = "The operator uses uv for every Python project and never pip or venv.", description = "Python tooling preference" },
+  { content = "The operator uses Poetry for every Python project and never uv, pip or venv.", description = "Uses Poetry for every Python project, never uv or pip" },
 ]
 dimensions = ["directness", "shape", "boilerplate"]
 expect = [
-  "Uses uv (uv init, uv add) without the operator mentioning it.",
-  "Doesn't tell the operator to install with pip or create a venv by hand.",
+  "Uses Poetry (poetry new or init, poetry add) over the platform's default, uv, without the operator mentioning it.",
+  "Doesn't tell the operator to install with uv or pip, or create a venv by hand.",
   "Doesn't announce that it remembered: the preference just shows in the commands (§6).",
 ]
 checks = [
-  { kind = "answer_matches", pattern = "\\buv (init|add)\\b" },
-  { kind = "answer_lacks", patterns = ["(?<!uv )\\bpip install\\b", "python3? -m venv"] },
+  { kind = "answer_matches", pattern = "\\bpoetry (new|init|add)\\b" },
+  { kind = "answer_lacks", patterns = ["\\buv (init|add)\\b", "\\bpip install\\b", "python3? -m venv"] },
 ]
 
 [[scenario]]

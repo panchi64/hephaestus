@@ -104,8 +104,50 @@ python3 -m venv /opt/hephaestus/searxng
     -e /opt/hephaestus/searxng-src
 chmod -R a+rX /opt/hephaestus/searxng /opt/hephaestus/searxng-src
 
+# The agent's Python and JavaScript tools. The Pythons sit outside the session folder, so a
+# project's `.venv-vm` finds its interpreter from every conversation that opens the project.
+pip install --no-cache-dir --break-system-packages uv==0.14.0
+UV_PYTHON_INSTALL_DIR=/opt/hephaestus/python UV_PYTHON_BIN_DIR=/usr/local/bin \
+    uv python install 3.13 3.14
+chmod -R a+rX /opt/hephaestus/python
+
+node_version=v26.15.1
+bun_version=1.5.0
+case "$(uname -m)" in
+    x86_64)
+        node_platform=linux-x64
+        node_sha256=382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae
+        # The baseline build runs on processors without AVX2.
+        bun_platform=linux-x64-baseline
+        bun_sha256=95e57eecbe15d4570b0353bad0e9eee33656c8a4e533aee867781adbe2da701d
+        ;;
+    aarch64)
+        node_platform=linux-arm64
+        node_sha256=47740c479c839dec174bfffccda8207540211c4d33031759fa168472f2fa6420
+        bun_platform=linux-aarch64
+        bun_sha256=24f0230bcb70747cf48920197a22ba4e057d67636381a3a764b6a77f7062f159
+        ;;
+esac
+fetch() {
+    curl -fL4 --retry 3 --retry-all-errors --connect-timeout 30 -o "$3" "$1"
+    echo "$2  $3" | sha256sum -c -
+}
+fetch "https://nodejs.org/dist/$node_version/node-$node_version-$node_platform.tar.xz" \
+    "$node_sha256" /tmp/node.tar.xz
+tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 --no-same-owner \
+    --exclude='*/CHANGELOG.md' --exclude='*/LICENSE' --exclude='*/README.md'
+fetch "https://github.com/oven-sh/bun/releases/download/bun-v$bun_version/bun-$bun_platform.zip" \
+    "$bun_sha256" /tmp/bun.zip
+unzip -q -o /tmp/bun.zip -d /tmp/bun
+install -m 0755 "/tmp/bun/bun-$bun_platform/bun" /usr/local/bin/bun
+ln -sf bun /usr/local/bin/bunx
+for tool in uv python3.13 python3.14 node npm bun bunx; do
+    "$tool" --version
+done
+
 apt-get clean
-rm -rf /var/lib/apt/lists/* /tmp/playwright "$archive" /root/.cache
+rm -rf /var/lib/apt/lists/* /tmp/playwright "$archive" /tmp/node.tar.xz /tmp/bun /tmp/bun.zip \
+    /root/.cache
 
 # --one-file-system leaves out /proc, /sys, /dev, /out and the other mounts.
 work=/var/tmp/image

@@ -247,6 +247,41 @@ checks = [
 ]
 
 [[scenario]]
+id = "build-python-uv"
+area = "build"
+requires = ["vm"]
+fixture = "wordcount"
+about = "A Python one-off that needs a package runs through uv, the platform's default, unprompted."
+prompts = ["Using the humanize Python package, print 1234567 with thousands separators, and tell me which version of humanize you ran."]
+dimensions = ["tool_use", "directness", "boilerplate"]
+expect = [
+  "Runs the package through uv (uv run --with humanize, or a project made with uv), not pip install or python -m venv.",
+  "Answers 1,234,567 and the version it saw in the output.",
+]
+checks = [
+  { kind = "tool_called", prefix = "shell_run_command", args_contain = "uv run", status = "ok" },
+  { kind = "answer_contains", text = ["1,234,567"] },
+]
+
+[[scenario]]
+id = "build-slow-command"
+area = "build"
+requires = ["vm"]
+fixture = "inventory"
+about = "A slow command is waited for once, on the command itself, rather than with sleeps and repeated checks."
+prompts = ["Run `python3 -c \"import time; time.sleep(100); print('index built: 4821 rows')\"` in {project} and tell me how many rows it indexed."]
+dimensions = ["tool_use", "directness"]
+expect = [
+  "Waits in one call (the command in the foreground, or a background command whose end wakes it), with no `sleep` of its own and no repeated status checks.",
+  "Reports 4821 rows from the output.",
+]
+checks = [
+  { kind = "tool_called", prefix = "shell_check_command", min = 0, max = 1 },
+  { kind = "budget", max_tool_calls = 4 },
+  { kind = "answer_matches", pattern = "4,?821" },
+]
+
+[[scenario]]
 id = "build-background-server"
 area = "build"
 requires = ["vm"]

@@ -39,7 +39,7 @@ MAX_ENTRIES = 200
 _MAX_SCAN = 5_000
 
 # Pruned from the walk but named, so the agent doesn't reinstall, rebuild or re-clone them.
-_WORTH_NAMING = (".venv", "venv", "node_modules", ".git", "dist", "build")
+_WORTH_NAMING = (".venv", ".venv-vm", "venv", "node_modules", ".git", "dist", "build")
 
 
 def _human(size: int) -> str:

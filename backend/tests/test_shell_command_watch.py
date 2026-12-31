@@ -18,14 +18,14 @@ from pydantic_ai.workspaces import Workspace
 from core.container import ServiceContainer
 from runs import Run, RunStream
 from services.home.backend import Mount
-from services.home.paths import SESSION
+from services.home.paths import HOME, SESSION
 from services.home.table import RunHome
 from services.vm.command_watch import CommandWatch
 from tools import RunDeps
 from tools import shell as shell_module
 from tools.shell import ShellCategory
 
-from .shell_support import HostHomeWorkspace
+from .shell_support import HostHomeWorkspace, described_wait
 
 
 def test_the_harness_still_words_its_results_as_the_watch_reads_them():
@@ -191,6 +191,39 @@ async def test_a_command_whose_job_folder_is_gone_is_not_announced(tmp_path: Pat
         _ = await shell.call(tool, {"command_id": command_id})
 
     assert shell.watch.hold(held.key, command_id) is None
+
+
+@pytest.mark.usefixtures("vm")
+@pytest.mark.parametrize(
+    ("after", "text"),
+    [("", None), ("; echo ready; sleep 30", "ready"), ("; exit 1", "ready")],
+    ids=["end", "line", "end-without-the-line"],
+)
+async def test_the_waits_the_agent_is_told_to_make_end(
+    tmp_path: Path, after: str, text: str | None
+):
+    shell = _Shell(tmp_path)
+    command_id = await shell.start(f"while [ ! -e /home/agent/go ]; do sleep 0.02; done{after}")
+    wait = described_wait(command_id, text).replace("~", HOME)
+
+    waiting = asyncio.create_task(shell.call("run_command", {"command": wait, "timeout": 20}))
+    done, _ = await asyncio.wait({waiting}, timeout=0.5)
+    assert not done
+
+    (tmp_path / "go").touch()
+    assert "[exit code: 0]" in await waiting
+    _ = await shell.call("stop_command", {"command_id": command_id})
+
+
+@pytest.mark.usefixtures("vm")
+@pytest.mark.parametrize("text", [None, "ready"])
+async def test_a_wait_ends_when_another_agent_stops_the_command(tmp_path: Path, text: str | None):
+    shell = _Shell(tmp_path)
+    command_id = await shell.start("sleep 30")
+    _ = await shell.call("stop_command", {"command_id": command_id})
+
+    wait = described_wait(command_id, text).replace("~", HOME)
+    assert "[exit code: 0]" in await shell.call("run_command", {"command": wait, "timeout": 20})
 
 
 @pytest.mark.usefixtures("vm")

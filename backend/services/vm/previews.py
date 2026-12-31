@@ -18,7 +18,7 @@ from core import net
 
 from .egress import EgressRules
 from .errors import VMError
-from .guest import GUEST_USER
+from .guest import AGENT_ENV, GUEST_USER
 from .machines import ConversationMachines
 from .preview import BASE_PLACEHOLDER, PreviewHandle, preview_path
 from .preview_tokens import PreviewTokens
@@ -153,7 +153,7 @@ async def _alive(machine: smol.AsyncMachine) -> bool:
 async def _sh(machine: smol.AsyncMachine, command: str) -> str:
     # As the agent, like its shell: a preview it started is one it can see and stop.
     try:
-        options = smol.ExecOptions(timeout=_EXEC_TIMEOUT_S, user=GUEST_USER)
+        options = smol.ExecOptions(timeout=_EXEC_TIMEOUT_S, user=GUEST_USER, env=dict(AGENT_ENV))
         result = await machine.exec(["sh", "-c", command], options)
     except smol.SmolError as exc:
         raise VMError(f"the conversation's machine did not answer: {exc}") from exc

@@ -8,7 +8,7 @@ import pytest
 
 from core import net
 from services.vm import ConversationMachines
-from services.vm.guest import GUEST_USER
+from services.vm.guest import AGENT_ENV, GUEST_USER
 from services.vm.previews import Previews
 from services.vm.spec import Bind, MachineSpec
 
@@ -58,7 +58,10 @@ async def test_every_preview_command_runs_as_the_agent(
     assert fake.machines == [machine]
     preview_opts = machine.options[booted:]
     assert preview_opts
-    assert all(opts is not None and opts.user == GUEST_USER for opts in preview_opts)
+    assert all(
+        opts is not None and opts.user == GUEST_USER and opts.env == dict(AGENT_ENV)
+        for opts in preview_opts
+    )
 
 
 async def test_a_base_placeholder_becomes_the_preview_path(

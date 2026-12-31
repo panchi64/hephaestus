@@ -149,6 +149,7 @@ class Settings(BaseSettings):
     sandbox_walk_excludes: tuple[str, ...] = (
         ".history",
         ".venv",
+        ".venv-vm",
         "venv",
         "env",
         ".local",
@@ -184,6 +185,9 @@ class Settings(BaseSettings):
         "codeload.github.com",
         "objects.githubusercontent.com",
         "raw.githubusercontent.com",
+        # uv's Python downloads: its own mirror, then the host GitHub releases redirect to.
+        "releases.astral.sh",
+        "release-assets.githubusercontent.com",
         # The guest image is Ubuntu: ports serves arm64, archive and security serve amd64.
         "ports.ubuntu.com",
         "archive.ubuntu.com",

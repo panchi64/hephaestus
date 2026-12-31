@@ -33,7 +33,7 @@ from core.periodic import PeriodicTask
 from .allowlist import set_allowlist
 from .egress import EgressGate, EgressRules
 from .errors import MachineUnavailableError
-from .guest import GUEST_ENV, AgentBackend, GuestOwner, account_setup
+from .guest import ROOT_ENV, AgentBackend, GuestOwner, account_setup
 from .guest_writes import GuestWrites
 from .mounts import Layout, lock_commands, plan
 from .platform import Platform
@@ -378,7 +378,7 @@ class ConversationMachines:
             resources=resources,
             persistent=True,
             workdir="/home/agent",
-            env=dict(GUEST_ENV),
+            env=dict(ROOT_ENV),
             egress_interceptor=binding,
         )
         try:

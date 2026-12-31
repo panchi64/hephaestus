@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from uvicorn.config import Config
 from uvicorn.supervisors.watchfilesreload import FileFilter
 
@@ -22,10 +23,10 @@ def _watches(excludes: list[str], path: Path) -> bool:
 
 
 def _laid_out(tmp_path: Path) -> tuple[Path, list[str]]:
-    """A backend tree as `dev.main` leaves it: data directory created, venv present."""
+    """A backend tree as `dev.main` leaves it: data directory and both environments present."""
     data_dir = tmp_path / "data"
-    data_dir.mkdir()
-    (tmp_path / ".venv").mkdir()
+    for made in (data_dir, tmp_path / ".venv", tmp_path / ".venv-vm"):
+        made.mkdir()
     return data_dir, reload_excludes(data_dir, tmp_path)
 
 
@@ -42,12 +43,13 @@ def test_runtime_writes_do_not_restart_the_server(tmp_path: Path):
     assert not _watches(excludes, written)
 
 
-def test_dependency_installs_do_not_restart_the_server(tmp_path: Path):
+@pytest.mark.parametrize("environment", [".venv", ".venv-vm"])
+def test_dependency_installs_do_not_restart_the_server(tmp_path: Path, environment: str):
     """`uv sync` rewrites the project virtualenv, which uvicorn otherwise watches — its
     default excludes only cover *dot-prefixed filenames*, never a dot-prefixed dir."""
     _, excludes = _laid_out(tmp_path)
 
-    assert not _watches(excludes, tmp_path / ".venv/lib/site-packages/httpx/_client.py")
+    assert not _watches(excludes, tmp_path / environment / "lib/site-packages/httpx/_client.py")
 
 
 def test_source_edits_still_restart_the_server(tmp_path: Path):

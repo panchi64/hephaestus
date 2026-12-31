@@ -7,6 +7,7 @@ A test lays the home out under one host folder (``<root>/session``,
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import override
@@ -16,6 +17,16 @@ from pydantic_ai.workspaces import CommandResult, WorkspaceCommand
 from services.home.paths import HOME
 from services.home.table import RunHome
 from services.home.workspace import HomeWorkspace
+from tools.descriptions import TOOL_TEXT
+
+
+def described_wait(command_id: str, text: str | None = None) -> str:
+    """The line the agent is told to wait for a background command's end with, or for
+    ``text`` in its output."""
+    told: list[str] = re.findall(r"`(while grep .*?; done)`", TOOL_TEXT["shell_start_command"])
+    for_end, for_text = told
+    line = for_end if text is None else for_text.replace("<text>", text)
+    return line.replace("<id>", command_id)
 
 
 class HostHomeWorkspace(HomeWorkspace):

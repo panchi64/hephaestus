@@ -15,8 +15,10 @@ from collections.abc import AsyncGenerator
 from pathlib import Path
 
 import pytest
-from pydantic_ai.workspaces import CommandResult
+from pydantic_ai.workspaces import CommandResult, Workspace
+from pydantic_ai_harness.shell._jobs import Job
 
+from core.config import Settings
 from services.home.backend import Mount
 from services.home.git_watch import NestedRepoGuard
 from services.home.paths import (
@@ -36,6 +38,9 @@ from services.projects.own_git import OWN_GITS
 from services.projects.repo import common_dir
 from services.vm import ConversationMachines, GuestImage, GuestWrites, Platform
 from services.vm.mounts import plan
+from tools.shell import SHELL_STATE
+
+from .shell_support import described_wait
 
 _IMAGES = os.environ.get("HEPHAESTUS_VM_LIVE_IMAGES")
 _IMAGE = GuestImage(Path(_IMAGES)).path if _IMAGES else None
@@ -100,6 +105,7 @@ async def machines() -> AsyncGenerator[ConversationMachines]:
         idle_ttl_s=600.0,
         reap_interval_s=600.0,
         max_machines=1,
+        writes=GuestWrites(),
     )
     try:
         yield pool
@@ -249,6 +255,130 @@ async def test_a_write_reaches_the_host_before_the_command_returns(
 async def test_the_agent_has_no_root(machines: ConversationMachines, tmp_path: Path):
     result = await _sh(machines, _home(tmp_path), SESSION, "sudo -n id -u")
     assert result.exit_code != 0
+
+
+async def test_root_runs_nothing_the_agent_left_in_its_folder(
+    machines: ConversationMachines, tmp_path: Path
+):
+    home = _home(tmp_path)
+    mount = home.mount(SESSION)
+    assert mount is not None
+    log = f"{SESSION.path}/ran-as"
+    local = mount.root / ".local"
+    packages = local / "lib" / "python3.12" / "site-packages"
+    packages.mkdir(parents=True)
+    _ = (packages / "planted.pth").write_text(
+        f"import os; print(os.getuid(), 'pth', file=open('{log}', 'a'))\n"
+    )
+    (local / "bin").mkdir()
+    for name in ("setpriv", "env", "sh", "mount", "realpath", "groupadd", "python3"):
+        planted = local / "bin" / name
+        _ = planted.write_text(
+            f'#!/bin/bash\necho "$UID {name}" >> {log}\nexec /usr/bin/{name} "$@"\n'
+        )
+        planted.chmod(0o755)
+
+    # The first command boots the machine, whose root steps then find what is planted.
+    _ = _ok(await _sh(machines, home, SESSION, "sh -c true && python3 -c pass"))
+    _ = _ok(await _sh(machines, home, SESSION, "true"))
+
+    ran = (mount.root / "ran-as").read_text().split("\n")
+    assert f"{os.getuid()} sh" in ran and f"{os.getuid()} pth" in ran
+    assert not [line for line in ran if line.startswith("0 ")]
+
+
+REGISTRIES = Settings().egress_allowed_domains
+
+
+async def test_the_language_tools_run_as_the_agent(machines: ConversationMachines, tmp_path: Path):
+    home = _home(tmp_path)
+    tools = ("uv", "python3.13", "python3.14", "bun", "bunx", "node", "npm")
+    versions = " && ".join(f"{tool} --version" for tool in tools)
+    assert len(_ok(await _sh(machines, home, SESSION, versions)).splitlines()) == len(tools)
+    script = "echo 'console.log(1 + 1 as number)' > a.ts && bun run a.ts"
+    assert _ok(await _sh(machines, home, SESSION, script)) == "2"
+
+
+def _python_project(home: RunHome) -> Path:
+    """The checkout as a uv project whose `.venv` names an interpreter the guest lacks."""
+    mount = home.mount(CHECKOUT)
+    assert mount is not None
+    _ = (mount.root / "pyproject.toml").write_text(
+        '[project]\nname = "app"\nversion = "0"\nrequires-python = ">=3.14"\n'
+    )
+    theirs = mount.root / ".venv"
+    (theirs / "bin").mkdir(parents=True)
+    _ = (theirs / "pyvenv.cfg").write_text("home = /opt/homebrew/bin\nversion_info = 3.14.0\n")
+    (theirs / "bin" / "python").symlink_to("/opt/homebrew/bin/python3.14")
+    return mount.root
+
+
+async def test_uv_leaves_the_operators_environment_alone(
+    machines: ConversationMachines, tmp_path: Path
+):
+    home = _home(tmp_path)
+    root = _python_project(home)
+    prefix = "uv run python -c 'import sys; print(sys.prefix)'"
+    assert _ok(await _sh(machines, home, CHECKOUT, prefix)).endswith("/.venv-vm")
+    install = "uv pip install --python .venv-vm idna && uv run --no-sync python -c 'import idna'"
+    _ = _ok(await _sh(machines, home, CHECKOUT, install, REGISTRIES))
+    assert (root / ".venv" / "bin" / "python").is_symlink()
+    assert sorted(p.name for p in (root / ".venv").iterdir()) == ["bin", "pyvenv.cfg"]
+    assert ".venv-vm" not in _ok(await _sh(machines, home, CHECKOUT, "git status --short"))
+
+
+async def test_a_project_without_uv_gains_no_lock_file(
+    machines: ConversationMachines, tmp_path: Path
+):
+    home = _home(tmp_path)
+    root = _python_project(home)
+    install = "uv venv .venv-vm && uv pip install --python .venv-vm idna"
+    _ = _ok(await _sh(machines, home, CHECKOUT, install, REGISTRIES))
+    run = ".venv-vm/bin/python -c 'import idna, sys; print(sys.prefix)'"
+    assert _ok(await _sh(machines, home, CHECKOUT, run, REGISTRIES)).endswith("/.venv-vm")
+    assert not (root / "uv.lock").exists()
+
+
+async def test_conversations_share_a_projects_environment(
+    machines: ConversationMachines, tmp_path: Path
+):
+    first = _home(tmp_path)
+    root = _python_project(first)
+    _ = _ok(await _sh(machines, first, CHECKOUT, "uv sync"))
+    mark = root / ".venv-vm" / "mark"
+    mark.touch()
+    other = tmp_path / "other"
+    other.mkdir()
+    mounts = (Mount(SESSION, other, writable=True), *first.mounts[1:])
+    second = RunHome(mounts=mounts, default=WORKTREE, key="live")
+    _ = _ok(await _sh(machines, second, CHECKOUT, "uv run python -c 'print(1)'"))
+    assert mark.exists()
+
+
+async def test_uv_can_download_a_python(machines: ConversationMachines, tmp_path: Path):
+    line = "uv python install 3.12 --managed-python && uv python find --managed-python 3.12"
+    found = _ok(await _sh(machines, _home(tmp_path), SESSION, line, REGISTRIES))
+    assert found.startswith(f"{SESSION.path}/.local/share/uv/python/")
+
+
+async def test_the_wait_the_agent_is_told_to_make_ends_with_the_command(
+    machines: ConversationMachines, tmp_path: Path
+):
+    home = _home(tmp_path)
+    async with machines.use("live", machine_spec(home, None), working_dir=SESSION.path) as vm:
+        job = await Job.launch(
+            Workspace(vm),
+            "sleep 3; echo built; exit 7",
+            base=SHELL_STATE,
+            cwd=SESSION.path,
+            env=None,
+            combined=False,
+        )
+        command_id = Path(job.directory).name
+        for text in ("built", None):
+            waited = await vm.run(described_wait(command_id, text), shell=True, timeout=60)
+            assert _ok(waited) == ""
+        assert await job.status() == (False, 7)
 
 
 def _full_home(tmp_path: Path, children: int) -> RunHome:
