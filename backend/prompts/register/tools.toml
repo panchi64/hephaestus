@@ -820,6 +820,12 @@ source = "tools.files._clear_write"
 kind = "fact"
 
 [[boundary]]
+id = "B-815"
+text = "{place.path} shows what the operator published, and only publishing changes it"
+source = "tools.files._clear_write"
+kind = "fact"
+
+[[boundary]]
 id = "B-811"
 text = "the folders the operator added leave no room to mount {place.path}"
 source = "tools.files._clear_write"

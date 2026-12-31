@@ -51,7 +51,18 @@ from services.approval_grants import NO_GRANT_KEY
 from services.conversation_view import FILE_DIFF_KEY
 from services.home.backend import Mount
 from services.home.command_changes import cap_patch
-from services.home.paths import GROUPS, HOME, SESSION, absolute, climbs_out
+from services.home.paths import (
+    AGENTS,
+    DRAFTS,
+    GROUPS,
+    HOME,
+    PLUGINS,
+    ROUTINES,
+    SESSION,
+    SKILLS,
+    absolute,
+    climbs_out,
+)
 from services.home.reads import FileReads, content_hash
 from services.home.table import RunHome
 from services.home.within import read_within
@@ -90,6 +101,9 @@ FILE_TOOLS = ("read_file", "write_file", "edit_file", "grep", "list_files")
 
 #: The tools that change a file, by their bare names.
 WRITE_TOOLS = frozenset({"write_file", "edit_file"})
+
+#: Written out from the sealed stores, so a write here would be lost at the next publish.
+_PUBLISHED = frozenset({SKILLS, AGENTS, PLUGINS, ROUTINES})
 
 #: How the harness's read and info tools report a path that isn't there.
 _NOT_FOUND = "Path not found: "
@@ -494,6 +508,14 @@ async def _clear_write(
         raise refused(
             f"the operator added {place.path} as read only",
             hints=["only they can change that, from the folder's chip in the composer"],
+        )
+    if place in _PUBLISHED:
+        raise refused(
+            f"{place.path} shows what the operator published, and only publishing changes it",
+            hints=[
+                f"write the changed version under {DRAFTS.path}/{place.kind} and tell the "
+                + "operator it waits for them to publish it"
+            ],
         )
     if not may_lease(ctx.deps):
         raise _delegate_read_only(place.path)
