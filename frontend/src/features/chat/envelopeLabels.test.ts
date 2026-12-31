@@ -56,6 +56,10 @@ describe("noticeLabel", () => {
     expect(noticeLabel("reply-check", "x").label).toBe("Reply check");
   });
 
+  test("a response cut off at the output limit is named as one", () => {
+    expect(noticeLabel("output-limit", "x").label).toBe("Response cut off");
+  });
+
   test("what sets an agent going again is named", () => {
     expect(noticeLabel("report-due", "x").label).toBe("Report due");
     expect(noticeLabel("turn-interrupted", "x").label).toBe("Turn interrupted");

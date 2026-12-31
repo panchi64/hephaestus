@@ -10,6 +10,12 @@ principle = "decision"
 why = "A refused routine run was done by hand in the next call; the line in the principles is far from the moment it applies."
 
 [[boundary]]
+id = "B-813"
+text = "Your last response ran past the model's output limit, so its unfinished part was dropped: only the calls whose results are above ran."
+source = "agent.turn.OUTPUT_LIMIT_NOTICE"
+kind = "fact"
+
+[[boundary]]
 id = "B-401"
 text = "A clash changes nothing and names the files."
 source = "tool.agents_merge"

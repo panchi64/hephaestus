@@ -41,6 +41,7 @@ from pydantic_ai.exceptions import (
     ModelAPIError,
     ModelHTTPError,
     ModelRequestTimeout,
+    OutputTokenLimitExceeded,
     ToolRetriesExceeded,
     UsageLimitExceeded,
 )
@@ -52,6 +53,7 @@ from core.container import ServiceContainer
 from core.exceptions import ModelLoadError
 from runs import AnswerRetracted, LimitNotice, QueuedMessage, Run
 from runs.events.lifecycle import EndCode
+from runs.events.tools import ToolFailed
 from runs.lanes import is_attended
 from runs.stop import StopCause
 from services.conversations import ConversationBinding, ConversationStore
@@ -66,10 +68,11 @@ from tools.standing_files import watch_standing
 
 from .compaction_context import CompactionContext
 from .factory import TurnAgent
+from .flush import tool_outcomes
 from .folding import compact_and_retry
 from .gating import settle_deferred
-from .history import TurnStart, stopped_history
-from .injected import injected_part
+from .history import TurnStart, stopped_history, without_cut_response
+from .injected import framed, injected_part
 from .meta import LoopBreaker, LoopDetected
 from .metrics import turn_metrics
 from .model_errors import (
@@ -166,6 +169,14 @@ REFUSAL_DETAIL = "the model's provider declined the request{policy}"
 REFUSAL_MESSAGE = "The model's provider declined the request{policy}, so nothing was answered."
 #: A provider's category is echoed only when it is a bare word, never its free text.
 _REFUSAL_CATEGORY = re.compile(r"[a-z][a-z_-]{0,31}")
+
+OUTPUT_LIMIT_DETAIL = "stopped: the model's response ran past its output limit twice"
+OUTPUT_LIMIT_NOTICE = (
+    "Your last response ran past the model's output limit, so its unfinished part was dropped: "
+    "only the calls whose results are above ran. Carry on in smaller steps: write a long file in "
+    "parts, and make fewer calls at once."
+)
+OUTPUT_LIMIT_UNRUN = "not run: the model's response was cut off at its output limit"
 
 FIRST_TOKEN_MESSAGE = (
     "the model sent nothing for {waited_s:.0f}s after the request; the server may be stalled, "
@@ -380,6 +391,13 @@ async def drive_turn(
         kept = _stopped_history() if history is None else history
         return TurnResult(answer=None, messages=kept, blocked_reason=detail)
 
+    def _retract(response: ModelResponse) -> None:
+        """Take a dropped response's text off the screen."""
+        text = sum(len(p.content) for p in response.parts if isinstance(p, TextPart))
+        thinking = sum(len(p.content) for p in response.parts if isinstance(p, ThinkingPart))
+        if text or thinking:
+            _ = run.emit(AnswerRetracted(text_chars=text, thinking_chars=thinking))
+
     def _first_token_stop(waited_s: float) -> TurnResult:
         detail = f"stopped: {FIRST_TOKEN_MESSAGE.format(waited_s=waited_s)}"
         return _stop(
@@ -395,10 +413,7 @@ async def drive_turn(
         refused = refused_response(history)
         if refused is not None:
             history = history[:-1]
-            text = sum(len(p.content) for p in refused.parts if isinstance(p, TextPart))
-            thinking = sum(len(p.content) for p in refused.parts if isinstance(p, ThinkingPart))
-            if text or thinking:
-                _ = run.emit(AnswerRetracted(text_chars=text, thinking_chars=thinking))
+            _retract(refused)
         policy = refusal_policy(refused)
         return _stop(
             LimitNotice(limit="refusal", message=REFUSAL_MESSAGE.format(policy=policy)),
@@ -442,6 +457,7 @@ async def drive_turn(
     # thread's memory for nothing.
     compacted = False
     transient_retries = 0
+    output_cut = False
 
     while True:
         # Redundant cancel check at the segment boundary (see `report_progress`).
@@ -513,6 +529,41 @@ async def drive_turn(
             return _stop(
                 LimitNotice(limit="retries", message=detail), detail, "retries", StopCause.error
             )
+        except OutputTokenLimitExceeded as exc:
+            logger.warning("the model's response hit its output limit: %s", exc)
+            cut = without_cut_response(_partial_history(), tool_outcomes(run))
+            if cut is None:
+                raise
+            if cut.dropped is not None:
+                _retract(cut.dropped)
+            for call in cut.unfinished:
+                _ = run.emit(
+                    ToolFailed(
+                        tool_call_id=call.tool_call_id,
+                        name=call.tool_name,
+                        error=OUTPUT_LIMIT_UNRUN,
+                    )
+                )
+            if output_cut:
+                return _stop(
+                    LimitNotice(limit="retries", message=OUTPUT_LIMIT_DETAIL),
+                    OUTPUT_LIMIT_DETAIL,
+                    "retries",
+                    StopCause.error,
+                    cut.settled,
+                )
+            output_cut = True
+            notice = framed(OUTPUT_LIMIT_NOTICE, "system", notice="output-limit")
+            resending = message_history = [*cut.settled, ModelRequest(parts=[notice])]
+            _ = run.emit(
+                LimitNotice(
+                    limit="continue",
+                    message="The model's response ran past its output limit; trying again",
+                )
+            )
+            prompt = None
+            deferred_results = None
+            continue
         except (ModelAPIError, httpx2.TransportError, FallbackExceptionGroup) as caught:
             exc = chain_failure(caught) if isinstance(caught, FallbackExceptionGroup) else caught
             if (waited := first_event_wait_s(exc)) is not None:

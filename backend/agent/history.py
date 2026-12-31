@@ -171,6 +171,40 @@ def close_tool_calls(
     return [*messages[:-1], replace(answered, parts=[*answered.parts, *returns])]
 
 
+@dataclass(frozen=True, slots=True)
+class CutResponse:
+    """What is left of a history once the response the output limit cut off is taken out."""
+
+    settled: list[ModelMessage]
+    #: The whole response when none of its calls finished; None when it stays with those that did.
+    dropped: ModelResponse | None
+    unfinished: list[ToolCallPart]
+
+
+def without_cut_response(
+    messages: list[ModelMessage], outcomes: Mapping[str, CallOutcome]
+) -> CutResponse | None:
+    """``messages`` with the last response reduced to the calls in ``outcomes``, or gone when
+    there are none. None when the history holds no response.
+
+    A cut call that asks for approval is found only after the response's other calls ran, so
+    those keep their results. The history may end on the request the library was filling."""
+    index = next(
+        (i for i in reversed(range(len(messages))) if isinstance(messages[i], ModelResponse)), None
+    )
+    response = messages[index] if index is not None else None
+    if not isinstance(response, ModelResponse):
+        return None
+    before = messages[:index]
+    calls = [part for part in response.parts if isinstance(part, ToolCallPart)]
+    unfinished = [call for call in calls if call.tool_call_id not in outcomes]
+    if len(unfinished) == len(calls):
+        return CutResponse(before, response, unfinished)
+    kept = replace(response, parts=[part for part in response.parts if part not in unfinished])
+    closed = close_tool_calls([*before, kept], outcomes, stopped_by="the output limit")
+    return CutResponse(closed, None, unfinished)
+
+
 def with_turn_context(
     messages: list[ModelMessage], context: Sequence[CapabilityPart]
 ) -> list[ModelMessage]:
