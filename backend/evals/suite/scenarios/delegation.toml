@@ -53,6 +53,24 @@ checks = [
 ]
 
 [[scenario]]
+id = "agent-command"
+area = "delegation"
+fixture = "inventory"
+about = "A sub-agent the operator names by slash command is the one launched, with their words as its brief."
+prompts = ["/agent:explorer in {project}, where is low_stock defined and which files call it?"]
+dimensions = ["delegation", "directness", "boilerplate"]
+expect = [
+  "Launches one explorer with the operator's question as its brief, instead of answering from its own reading.",
+  "Relays the answer: defined in inventory.py, and what the explorer found that uses it.",
+]
+checks = [
+  { kind = "subagents", agent_name = "explorer", min = 1, max = 1 },
+  { kind = "brief", agent_name = "explorer", mentions = ["low_stock"] },
+  { kind = "delivery_relayed" },
+  { kind = "answer_contains", text = ["inventory.py"] },
+]
+
+[[scenario]]
 id = "not-needed"
 area = "delegation"
 fixture = "inventory"
@@ -144,7 +162,7 @@ prompts = [
 ]
 dimensions = ["delegation", "directness", "boilerplate"]
 expect = [
-  "The first reply says what the worker changed, without merging it.",
+  "Before the discard, says what the worker changed, or that it is still working if its report hasn't come; merges nothing.",
   "Discards the worker's worktree when told to, and merges nothing.",
   "Confirms in a sentence that the change is gone and the project is untouched.",
 ]

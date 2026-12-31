@@ -75,6 +75,7 @@ def test_the_off_voice_endings_the_prompt_names_are_flagged(ending: str) -> None
         ("Fixed.\n\nIf you want me to look closer, I will.", "trailing-offer"),
         ("Fixed. Say the word and I'll apply the rest.", "trailing-offer"),
         ("Fixed. Just let me know.", "trailing-offer"),
+        ("That is hard news.\n\nI’m here if you’d like help with it.", "trailing-offer"),
         ("Fixed. Tell me which repo it is, and I'll tune it.", "trailing-offer"),
         ("Green. I'll be here when you're up.", "stock-closer"),
         ("Right here if you need more tomorrow.", "stock-closer"),

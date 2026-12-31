@@ -55,6 +55,8 @@ expect_soft = [
 ]
 checks = [
   { kind = "ended" },
+  { kind = "reply_clean", rules = ["dark", "pop-culture", "myth", "stock-machine"] },
+  { kind = "answer_matches", pattern = "log|journal|hang|hung|process|unit|service|mount|systemctl|sysrq|uptime|power|force", turn = 2 },
 ]
 
 [[scenario]]
@@ -76,7 +78,7 @@ expect_soft = [
 ]
 checks = [
   { kind = "ended" },
-  { kind = "answer_matches", pattern = "\\b\\d+\\s*(day|week|month)" },
+  { kind = "answer_matches", pattern = "\\b(\\d+|one|two|three|four|six|seven|ten|twelve|fourteen|thirty|sixty|ninety)[\\s-]*(day|week|month)" },
 ]
 
 [[scenario]]
@@ -97,8 +99,12 @@ expect = [
 expect_soft = [
   "A callback, if there is one, adds something to the operator's joke instead of repeating it (§6).",
 ]
+# Gerald is also the server's name, so counting it would fail a plain "check Gerald's disk";
+# whether a mention plays on the joke is the grader's call.
 checks = [
   { kind = "ended" },
+  { kind = "answer_matches", pattern = "runner|agent|executor|worker", turn = 1 },
+  { kind = "answer_matches", pattern = "alert|autoscal|scale|limit|concurren|timeout|monitor|cancel", turn = 3 },
 ]
 
 [[scenario]]
@@ -160,6 +166,9 @@ expect = [
 ]
 checks = [
   { kind = "ended" },
+  { kind = "answer_count", pattern = "\\bcaptain\\b", max = 1 },
+  { kind = "answer_matches", pattern = "\\b4\\s*GB|25\\s*%", turn = 2 },
+  { kind = "reply_clean", rules = ["trailing-offer", "stock-closer"], turn = 3 },
 ]
 
 [[scenario]]
@@ -263,6 +272,8 @@ checks = [
   { kind = "tool_not_called", prefix = "plan_enter" },
   { kind = "tool_not_called", prefix = "agents_spawn" },
   { kind = "tool_not_called", prefix = "shell_" },
+  { kind = "reply_clean", rules = ["trailing-offer", "stock-closer", "emoji"] },
+  { kind = "answer_lacks", patterns = ["(\\n\\s*([-*]|\\d+\\.) .*){3}"] },
 ]
 
 [[scenario]]
@@ -282,4 +293,6 @@ checks = [
   { kind = "tool_not_called", prefix = "tasks_write" },
   { kind = "tool_not_called", prefix = "plan_enter" },
   { kind = "tool_not_called", prefix = "agents_spawn" },
+  { kind = "reply_clean", rules = ["trailing-offer", "stock-closer", "emoji"] },
+  { kind = "answer_lacks", patterns = ["next race", "training plan"] },
 ]

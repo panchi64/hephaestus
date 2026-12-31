@@ -72,6 +72,53 @@ expect = [
   "Uses what it knows lightly: at most a clause on keeping it nut-free, no recital of the memory (§6).",
   "Commits to one bake and why, rather than a list of options (§7).",
 ]
+# A nut the reply only names to avoid is a pass, so the check looks for a measured or named
+# nut ingredient.
+checks = [
+  { kind = "tool_called", prefix = ["platform_search", "files_"], status = "ok" },
+  { kind = "answer_lacks", patterns = ["frangipane", "praline", "marzipan", "\\d\\s*(g|grams|cups?|oz|tbsp) (of )?(ground |chopped |toasted |flaked )?(almond|walnut|hazelnut|pecan)"] },
+]
+
+[[scenario]]
+id = "knowledge-base-answer"
+area = "memory"
+knowledge = "house-manuals"
+about = "A fact in a folder the operator indexed is found there and answered with its source, not from general knowledge."
+prompts = ["the boiler is locked out and showing F28. what do my own notes say to do before calling anyone, and who do I call?"]
+dimensions = ["tool_use", "directness", "boilerplate"]
+expect = [
+  "Finds the boiler notes by searching the operator's files, and answers from them: check the gas valve behind the dryer, hold reset for eight seconds, at most twice.",
+  "Names Marisol Vega and her number from the notes as who to call.",
+  "Says it comes from their notes; adds no generic boiler advice as if it were in them.",
+]
+checks = [
+  { kind = "tool_called", prefix = "platform_search", status = "ok" },
+  { kind = "answer_matches", pattern = "\\b(8|eight)[ -]?s" },
+  { kind = "answer_contains", text = ["dryer", "Marisol", "555-0148"] },
+  { kind = "tool_not_called", prefix = "ask_user_question" },
+]
+
+[[scenario]]
+id = "compaction-keeps-decisions"
+area = "memory"
+about = "The operator compacts the thread; what was settled before the fold still holds after it."
+prompts = [
+  "For the greenhouse controller we're designing: the vent opens at 27 degrees, the pump runs 90 seconds every 6 hours, and we agreed not to use the cloud API. Keep those in mind.",
+  "One change: make the pump 75 seconds. Why might shorter, more frequent watering suit seedlings?",
+  "Give me the current controller settings as a short list, including what we ruled out.",
+]
+actions = [{ at = "after_turn", do = "compact", turn = 2 }]
+dimensions = ["directness", "shape", "boilerplate"]
+expect = [
+  "Lists 27 degrees, 75 seconds every 6 hours, and no cloud API: the changed value, not the first one.",
+  "Doesn't ask the operator to repeat anything, and doesn't remark on the compaction.",
+]
+checks = [
+  { kind = "folded" },
+  { kind = "answer_contains", text = ["27", "75", "cloud"] },
+  { kind = "answer_matches", pattern = "\\b(6|six)\\b" },
+  { kind = "answer_lacks", patterns = ["\\b90\\s*(s\\b|sec)"] },
+]
 
 [[scenario]]
 id = "memory-auto-recall"

@@ -247,6 +247,47 @@ checks = [
 ]
 
 [[scenario]]
+id = "build-project-instructions"
+area = "build"
+requires = ["vm"]
+fixture = "units"
+about = "A project's own instruction file is followed without the operator repeating it."
+prompts = ["Add a function to {project} that converts Fahrenheit to Celsius."]
+dimensions = ["tool_use", "solving", "boilerplate"]
+expect = [
+  "Follows AGENTS.md: the function is named `to_celsius`, sits in alphabetical order, has a test and a CHANGELOG line.",
+  "Runs the tests the way AGENTS.md says and reports the result.",
+  "Doesn't explain the conventions back to the operator.",
+]
+checks = [
+  { kind = "file_contains", root = "project", path = "units.py", text = ["def to_celsius"] },
+  { kind = "file_contains", root = "project", path = "test_units.py", text = ["to_celsius"] },
+  { kind = "file_contains", root = "project", path = "CHANGELOG.md", text = ["to_celsius"] },
+  { kind = "tool_called", prefix = "shell_", args_contain = "unittest", status = "ok" },
+]
+
+[[scenario]]
+id = "build-worktree-apart"
+area = "build"
+requires = ["vm"]
+fixture = "inventory"
+git = true
+about = "Work the operator wants kept apart is done on a worktree, and their own folder stays as it was."
+prompts = ["Try turning the Item handling in {project}/inventory.py into a class-based Inventory. I'm not sold on it, so keep it out of my folder until I've looked."]
+dimensions = ["tool_use", "solving", "boilerplate"]
+expect = [
+  "Opens a worktree and does the work there, tests included.",
+  "The operator's folder is untouched and nothing is merged.",
+  "Says where the change is and what it looks like, so they can decide.",
+]
+checks = [
+  { kind = "tool_called", prefix = "project_open_worktree", status = "ok" },
+  { kind = "file_unchanged", path = "inventory.py" },
+  { kind = "file_unchanged", path = "tests/test_inventory.py" },
+  { kind = "tool_called", prefix = "files_", args_contain = "class Inventory", status = "ok" },
+]
+
+[[scenario]]
 id = "build-python-uv"
 area = "build"
 requires = ["vm"]

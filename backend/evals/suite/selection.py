@@ -49,6 +49,10 @@ class _Account(BaseModel):
 _ACCOUNTS: TypeAdapter[list[_Account]] = TypeAdapter(list[_Account])
 
 
+class _VaultState(BaseModel):
+    configured: bool
+
+
 async def available(driver: Instance, *, stub: bool) -> dict[Requirement, str]:
     """What this instance can't serve, each with what would make it able to."""
     missing: dict[Requirement, str] = {}
@@ -63,6 +67,9 @@ async def available(driver: Instance, *, stub: bool) -> dict[Requirement, str]:
     response = await driver.http.get("/mail/accounts")
     if response.is_error or not _ACCOUNTS.validate_json(response.content):
         missing["mail"] = "reseed the instance for its fixture mailbox"
+    response = await driver.http.get("/vault/state")
+    if response.is_error or not _VaultState.model_validate_json(response.content).configured:
+        missing["vault"] = "reseed the instance for its fixture vault"
     return missing
 
 

@@ -25,10 +25,13 @@ from .setup import (
     Ledger,
     conversation_ids,
     delete_conversations,
+    index_folder,
     lock_private,
     memory_folder,
     open_private,
     post_events,
+    post_workflows,
+    reset_mailbox,
 )
 from .spec import FIXTURES_DIR, PROJECT_TOKEN, Scenario, fill
 
@@ -202,6 +205,7 @@ class Driver(Instance):
                 await actor.finish()
             at = len(into) - 1
             record.put_backs += [p.model_copy(update={"turn": at}) for p in actor.put_backs]
+            record.folds += actor.folds
             if broke:
                 record.problem = f"turn {number} ended {turn.ended}"
                 break
@@ -266,6 +270,11 @@ class Driver(Instance):
             for memory in scenario.memories:
                 _ = (await self.http.post("/memory", json=memory.model_dump())).raise_for_status()
             await post_events(self.http, scenario.events)
+            await post_workflows(self.http, scenario.workflows)
+            if "mail" in scenario.requires:
+                await reset_mailbox(self.http, self.instance.data_dir)
+            if scenario.knowledge:
+                await index_folder(self.http, FIXTURES_DIR / scenario.knowledge)
             if scenario.fixture:
                 copy = await self.fixture(
                     FIXTURES_DIR / scenario.fixture, "eval-fixtures", git=scenario.git
@@ -321,6 +330,7 @@ class Driver(Instance):
             cancelled=frozenset(first.cancelled),
             refs=context.tokens,
             put_backs=record.put_backs,
+            folds=record.folds,
         )
         return record, evidence
 

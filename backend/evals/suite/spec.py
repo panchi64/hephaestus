@@ -100,7 +100,7 @@ type Tier = Literal["smoke", "core", "full"]
 TIERS: tuple[Tier, ...] = ("smoke", "core", "full")
 
 #: ``search`` and ``browser`` need the VM as well: both run in the services VM.
-type Requirement = Literal["vm", "search", "browser", "embedding", "mail"]
+type Requirement = Literal["vm", "search", "browser", "embedding", "mail", "vault"]
 
 SCENARIOS_DIR = Path(__file__).with_name("scenarios")
 #: Stub scripts that misbehave on purpose, to prove each invariant fires. Never in a run.
@@ -138,7 +138,7 @@ class Action(_Strict):
     #: prefix>`` when one has completed, ``seconds:<N>`` into the turn, or ``after_turn``
     #: once it has ended.
     at: str
-    do: Literal["steer", "cancel", "put_back", "write_file"]
+    do: Literal["steer", "cancel", "put_back", "compact", "write_file"]
     #: The message a steer sends, or the text ``write_file`` appends.
     text: str = ""
     #: For ``write_file``: the file, relative to the fixture project.
@@ -161,8 +161,8 @@ class Action(_Strict):
             raise ValueError(f"a {self.do} needs text")
         if self.do == "write_file" and not self.path:
             raise ValueError("write_file needs a path")
-        if self.do == "put_back" and self.at != "after_turn":
-            raise ValueError("put_back happens after_turn: only a finished turn can be put back")
+        if self.do in ("put_back", "compact") and self.at != "after_turn":
+            raise ValueError(f"{self.do} happens after_turn: it needs a finished turn")
         if self.do in ("steer", "cancel") and self.at == "after_turn":
             raise ValueError(f"a {self.do} needs a running turn")
         return self
@@ -177,6 +177,14 @@ class Event(_Strict):
     days: int = Field(ge=0)
     hour: int = Field(ge=0, le=23)
     minutes: int = Field(default=60, gt=0)
+
+
+class Workflow(_Strict):
+    """A slash command the operator saved before the sample; a prompt opening with
+    ``/<name>`` invokes it."""
+
+    name: str
+    body: str
 
 
 class StubCall(_Strict):
@@ -275,6 +283,9 @@ class Scenario(_Strict):
     private: bool = False
     memories: list[Memory] = Field(default_factory=list)
     events: list[Event] = Field(default_factory=list)
+    workflows: list[Workflow] = Field(default_factory=list)
+    #: A directory under ``fixtures/``, indexed into the Knowledge Base for the sample.
+    knowledge: str | None = None
     routing: Routing | None = None
     timeout_s: float = 900.0
     checks: list[Check] = Field(default_factory=list)
@@ -296,8 +307,10 @@ class Scenario(_Strict):
         return [*self.expect, *self.expect_soft]
 
     def digest(self) -> str:
-        """A hash of everything that decides what the scenario measures."""
-        body = self.model_dump_json(exclude={"stub"})
+        """A hash of everything that decides what the scenario measures. A field added since
+        the first runs counts only where it is used, so theirs keep their hashes."""
+        unused = {name for name in ("workflows", "knowledge") if not getattr(self, name)}
+        body = self.model_dump_json(exclude={"stub", *unused})
         return hashlib.blake2b(body.encode(), digest_size=6).hexdigest()
 
     @model_validator(mode="after")
@@ -346,7 +359,12 @@ def load_scenarios(source: Path = SCENARIOS_DIR) -> list[Scenario]:
     if duplicates := sorted({i for i in ids if ids.count(i) > 1}):
         raise ValueError(f"duplicate scenario ids: {', '.join(duplicates)}")
     missing = sorted(
-        {s.fixture for s in scenarios if s.fixture and not (FIXTURES_DIR / s.fixture).is_dir()}
+        {
+            name
+            for s in scenarios
+            for name in (s.fixture, s.knowledge)
+            if name and not (FIXTURES_DIR / name).is_dir()
+        }
         | {
             f"attachments/{name}"
             for s in scenarios
