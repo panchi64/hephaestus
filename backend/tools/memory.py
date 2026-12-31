@@ -21,16 +21,19 @@ from prompts.memory import (
     MEMORY_CATALOG,
     MEMORY_INDEX,
     MEMORY_INDEX_CHARS,
+    MEMORY_NO_INDEX,
     MEMORY_OTHERS,
     MEMORY_PINNED,
+    MEMORY_PINNED_CHARS,
     MEMORY_PINNED_LIMIT,
+    MEMORY_PINNED_LONG,
     MEMORY_PINS_SET_ASIDE,
     MEMORY_RECALLED,
     MEMORY_RECALLED_LIMIT,
     MEMORY_RECALLED_SIMILARITY,
 )
 from services.home.within import read_within
-from services.memory import MemoryCatalog, MemoryStore
+from services.memory import MemoryCatalog, MemoryStore, PinnedMemory
 
 from .deps import PromptContextRequest, RunDeps
 from .standing_files import left_by_agent, set_aside
@@ -41,7 +44,7 @@ def memory_catalog_block(catalog: MemoryCatalog) -> str:
     index = (catalog.index or "").strip()
     if len(index) > MEMORY_INDEX_CHARS:
         index = index[:MEMORY_INDEX_CHARS].rsplit("\n", 1)[0] + "\n…"
-    pinned = "\n".join(f"- {memory_id}: {text}" for memory_id, text in catalog.pinned)
+    pinned = "\n".join(_pinned_entry(memory) for memory in catalog.pinned)
     others = (
         MEMORY_OTHERS.format(
             count=f"{catalog.others} more memor{'y' if catalog.others == 1 else 'ies'}"
@@ -50,10 +53,17 @@ def memory_catalog_block(catalog: MemoryCatalog) -> str:
         else ""
     )
     return MEMORY_CATALOG.format(
-        index=MEMORY_INDEX.format(text=_fenced_index(index)) if index else "",
+        index=MEMORY_INDEX.format(text=_fenced_index(index)) if index else MEMORY_NO_INDEX,
         pinned=MEMORY_PINNED.format(entries=pinned) if pinned else "",
         others=others,
     )
+
+
+def _pinned_entry(memory: PinnedMemory) -> str:
+    content = " ".join(memory.content.split())
+    if len(content) > MEMORY_PINNED_CHARS:
+        content = MEMORY_PINNED_LONG
+    return f"- {memory.id}: {memory.description}\n  {content}"
 
 
 def _fenced_index(index: str) -> str:
@@ -88,7 +98,7 @@ async def without_unapproved_pins(
     """``catalog`` with each pinned memory the agent left unapproved counted among the rest,
     and those memories' files: a pin reaches every conversation, so it takes an approved
     write (``tools/standing_files.py``)."""
-    hosts = {memory_id: root / memory_id for memory_id, _ in catalog.pinned}
+    hosts = {memory.id: root / memory.id for memory in catalog.pinned}
     recorded = await left_by_agent(deps, hosts.values())
     if not recorded:
         return catalog, set()
@@ -104,7 +114,7 @@ async def without_unapproved_pins(
         return catalog, set()
     kept = replace(
         catalog,
-        pinned=[entry for entry in catalog.pinned if entry[0] not in left],
+        pinned=[memory for memory in catalog.pinned if memory.id not in left],
         others=catalog.others + len(left),
     )
     return kept, left

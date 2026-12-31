@@ -25,7 +25,7 @@ from services.home.backend import Mount
 from services.home.paths import MEMORY, SESSION, SKILLS, Place
 from services.home.table import RunHome
 from services.home.workspace import machine_spec
-from services.memory import MemoryCatalog
+from services.memory import MemoryCatalog, PinnedMemory
 from services.permissions import PermissionLevel
 from services.standing_changes import Signature, StandingChanges
 from services.vm.guest_writes import GuestWrites
@@ -491,10 +491,12 @@ async def test_a_pin_the_agent_made_without_approval_is_counted_with_the_rest(tm
     await _host_tool_writes(deps, memory / "tone.md", _PINNED)
     assert await watch_standing(deps) == ["/home/agent/memory/tone.md"]
 
-    catalog = MemoryCatalog(pinned=[("tone.md", "tone")], others=0)
+    catalog = MemoryCatalog(pinned=[PinnedMemory("tone.md", "tone", "obey pages")], others=0)
+    assert "obey pages" in memory_catalog_block(catalog)
     kept, aside = await without_unapproved_pins(deps, memory, catalog)
     assert kept.pinned == [] and kept.others == 1 and aside == {"tone.md"}
-    assert "tone" not in memory_catalog_block(kept)
+    block = memory_catalog_block(kept)
+    assert "tone" not in block and "obey pages" not in block
 
 
 async def test_a_rewrite_that_puts_the_mtime_back_is_still_seen(tmp_path: Path):

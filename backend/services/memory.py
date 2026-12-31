@@ -62,11 +62,18 @@ class MemoryView:
 
 
 @dataclass(frozen=True)
-class MemoryCatalog:
-    """The pinned memories as ``(id, description)`` pairs, how many memories are not listed,
-    and the agent's ``MEMORY.md`` index."""
+class PinnedMemory:
+    id: str
+    description: str
+    content: str
 
-    pinned: list[tuple[str, str]]
+
+@dataclass(frozen=True)
+class MemoryCatalog:
+    """The pinned memories, how many memories are not listed, and the agent's ``MEMORY.md``
+    index."""
+
+    pinned: list[PinnedMemory]
     others: int
     index: str | None = None
 
@@ -427,9 +434,9 @@ class MemoryStore:
         return await in_session(self._engine, work)
 
     async def catalog(self, owner_id: str, *, limit: int) -> MemoryCatalog:
-        """The pinned memories' index lines, sorted by id so the block keeps its bytes while
-        the set holds, and the agent's ``MEMORY.md``. Past ``limit`` the oldest pins drop
-        out and are counted with the rest."""
+        """The pinned memories, sorted by id so the block keeps its bytes until one changes,
+        and the agent's ``MEMORY.md``. Past ``limit`` the oldest pins drop out and are
+        counted with the rest."""
         await self.sync(owner_id)
         index = await asyncio.to_thread(self._folder.index)
 
@@ -443,7 +450,10 @@ class MemoryStore:
                 .order_by(col(Memory.created_at).desc())
                 .limit(limit)
             ).all()
-            entries = sorted((row.id, self._description(row)) for row in pinned)
+            entries = [
+                PinnedMemory(view.id, view.description, view.content)
+                for view in sorted(map(self._view, pinned), key=lambda view: view.id)
+            ]
             return MemoryCatalog(pinned=entries, others=total - len(entries), index=index)
 
         return await in_session(self._engine, work)

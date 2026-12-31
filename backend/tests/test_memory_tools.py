@@ -9,7 +9,12 @@ from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 
 from core.container import ServiceContainer
-from prompts.memory import MEMORY_PINNED_LIMIT
+from prompts.memory import (
+    MEMORY_NO_INDEX,
+    MEMORY_PINNED_CHARS,
+    MEMORY_PINNED_LIMIT,
+    MEMORY_PINNED_LONG,
+)
 from runs import Run, RunStream
 from services.memory import MemoryStore
 from tools.deps import RunDeps
@@ -44,11 +49,29 @@ async def test_catalog_lists_pins_sorted_by_file_and_counts_the_rest():
 
     block = await memory_catalog_instructions(_ctx(store))
 
-    first, second = sorted([(a.id, "Form of address"), (b.id, "Answer length")])
-    assert f"- {first[0]}: {first[1]}\n- {second[0]}: {second[1]}" in block
+    entries = {
+        a.id: "Form of address\n  Call them Sam.",
+        b.id: "Answer length\n  Answers short.",
+    }
+    assert "\n".join(f"- {name}: {entries[name]}" for name in sorted(entries)) in block
     assert a.id == "form-of-address.md"
     assert "holds 1 more memory." in block
     assert "boiler" not in block
+
+
+async def test_a_pin_too_long_to_carry_is_named_and_left_to_be_read():
+    store = await _unlocked()
+    _ = await store.remember(
+        OWNER, "Use tabs.\n\n" + "x" * MEMORY_PINNED_CHARS, description="Style guide", pinned=True
+    )
+    _ = await store.remember(OWNER, "Be brief.\n\n- No emoji.", description="Tone", pinned=True)
+
+    block = await memory_catalog_instructions(_ctx(store))
+
+    assert f"Style guide\n  {MEMORY_PINNED_LONG}" in block
+    assert "Use tabs" not in block
+    # One line each, so a pin's own bullets never read as another entry.
+    assert "Tone\n  Be brief. - No emoji." in block
 
 
 async def test_catalog_carries_the_agents_index():
@@ -58,7 +81,12 @@ async def test_catalog_carries_the_agents_index():
     block = await memory_catalog_instructions(_ctx(store))
 
     assert "- form-of-address.md: call them Sam" in block
+    assert MEMORY_NO_INDEX not in block
     assert await store.list_memories(OWNER) == []
+
+
+async def test_catalog_says_when_there_is_no_index_to_read():
+    assert MEMORY_NO_INDEX in await memory_catalog_instructions(_ctx(await _unlocked()))
 
 
 async def test_catalog_caps_the_pinned_list_and_counts_the_overflow():
