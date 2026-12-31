@@ -130,6 +130,7 @@ export HEPH_DEV_CHAT_BASE_URL=http://127.0.0.1:1234/v1
 export HEPH_DEV_CHAT_MODEL=your-model
 export HEPH_DEV_CHAT_KEY=…          # optional; a local engine usually needs none
 export HEPH_DEV_EMBED_MODEL=…       # optional; an embedding model on the same server
+export HEPH_DEV_EMBED_BASE_URL=…    # optional; its own server, when it has one
 ```
 
 An instance already seeded against the stub keeps its bindings until `up --reseed`.

@@ -18,6 +18,7 @@ from devkit.stub.app import MODEL_ID
 #: The registry rows this fixture owns. Named rather than generated so re-seeding an
 #: existing workspace updates them in place instead of accumulating duplicates.
 ENDPOINT_NAME = "dev-instance"
+EMBED_ENDPOINT_NAME = "dev-embeddings"
 
 #: Every model role but `subagent` (``services.llm.ROLES``), all pointed at the one
 #: endpoint. Leaving `utility` or `embedding` unbound would make a seeded workspace fail at
@@ -53,6 +54,11 @@ async def _endpoint_id(ctx: SeedContext) -> str:
             "api_key": None,
         }
 
+    return await _upsert(ctx, body)
+
+
+async def _upsert(ctx: SeedContext, body: dict[str, str | None]) -> str:
+    """Create the endpoint ``body`` names, or bring the one a previous seed made up to it."""
     full = {**body, "native_tools": True, "context_window": CONTEXT_WINDOW}
 
     # Look before creating. Endpoint names are unique per operator, and re-seeding an
@@ -63,7 +69,7 @@ async def _endpoint_id(ctx: SeedContext) -> str:
     listed = await ctx.client.get("/models/endpoints")
     _ = listed.raise_for_status()
     for endpoint in rows(listed):
-        if endpoint["name"] == ENDPOINT_NAME:
+        if endpoint["name"] == body["name"]:
             # Updated rather than left alone, so a workspace seeded by an older pack
             # picks up a field that pack did not set.
             updated = await ctx.client.patch(f"/models/endpoints/{endpoint['id']}", json=full)
@@ -79,13 +85,18 @@ async def _endpoint_id(ctx: SeedContext) -> str:
 async def seed_model(ctx: SeedContext) -> str:
     endpoint_id = await _endpoint_id(ctx)
     model = live.endpoint()["model"] if live.configured() else MODEL_ID
-    embed = (live.embed_model() if live.configured() else None) or model
+    embed = live.embed_model() if live.configured() else MODEL_ID
+    embed_id = endpoint_id
+    if live.configured() and embed and (url := live.embed_base_url()):
+        spec = {"name": EMBED_ENDPOINT_NAME, "base_url": url, "model": embed, "api_key": None}
+        embed_id = await _upsert(ctx, spec)
     for role in ROLES:
-        bound = await ctx.client.put(
-            f"/models/roles/{role}",
-            json={"endpoint_ids": [endpoint_id], "model": embed if role == "embedding" else model},
-        )
+        named, server = (embed, embed_id) if role == "embedding" else (model, endpoint_id)
+        # An empty chain clears what an earlier seed bound.
+        binding = {"endpoint_ids": [server] if named else [], "model": named}
+        bound = await ctx.client.put(f"/models/roles/{role}", json=binding)
         _ = bound.raise_for_status()
     where = "a real endpoint (HEPH_DEV_CHAT_*)" if live.configured() else "the stub"
-    embedding = f", embeddings on {embed}" if embed != model else ""
-    return f"{model} on {where}, bound to {', '.join(ROLES)}{embedding}"
+    bound_roles = [role for role in ROLES if role != "embedding" or embed]
+    embedding = f", embeddings on {embed}" if embed and embed != model else ""
+    return f"{model} on {where}, bound to {', '.join(bound_roles)}{embedding}"
