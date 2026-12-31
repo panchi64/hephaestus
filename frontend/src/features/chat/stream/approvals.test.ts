@@ -97,6 +97,35 @@ describe("submitting a park", () => {
     ).toEqual({ accepted: true, left: ["t9"] });
   });
 
+  test("a second press while the first is on its way sends nothing more", async () => {
+    const turn = ask({ streaming: true, runId: "run-1" }, approval());
+    const answer = Promise.withResolvers<object>();
+    const post = spyOn(api, "post").mockReturnValue(answer.promise);
+    const { ops, dispose } = createRoot((end) => ({
+      ops: createApprovalOps({
+        messages: [turn],
+        patchById: () => {},
+        sending: () => true,
+        activeRunId: () => "run-1",
+        reconcileStaleDecision: async () => {},
+      }),
+      dispose: end,
+    }));
+    const press = () =>
+      ops.resolvePark("a1", {
+        decisions: [{ tool_call_id: "t1", approved: true }],
+      });
+    const presses = [press(), press()];
+    answer.resolve({});
+    expect(await Promise.all(presses)).toEqual([true, true]);
+    expect(post).toHaveBeenCalledTimes(1);
+    // Settled, so a later ask for the same call can be answered again.
+    expect(await press()).toBe(true);
+    expect(post).toHaveBeenCalledTimes(2);
+    post.mockRestore();
+    dispose();
+  });
+
   test("one that never landed says so, so its note is kept", async () => {
     const error = spyOn(toast, "error").mockReturnValue(0);
     expect(

@@ -1,16 +1,9 @@
 /**
- * Settling the calls a run parked on — the permissions it needs and the questions it
- * asked.
+ * Settling the calls a run parked on: the permissions it needs and the questions it asked.
  *
- * A parked run resumes only when one body covers *every* call it stopped for, approvals and
- * questions alike, so each surface posts its whole set at once. The open stream carries the
- * results back.
- *
- * A 409 means the run was already decided elsewhere, and resubmitting would 409 forever: the
- * cards turn *stale* (visible, inert, explained) and the thread is read again. Any other
- * failure leaves them interactive.
- *
- * Whether anything is parked is read off the blocks, never tracked beside them.
+ * A parked run resumes only on one body covering every call it stopped for, so each surface
+ * posts its whole set at once. A 409 means it was decided elsewhere and always will be: the
+ * cards turn stale and the thread is read again. Any other failure leaves them interactive.
  */
 
 import { createMemo, createSignal, type Accessor } from "solid-js";
@@ -54,15 +47,15 @@ export interface Park {
   /** The message the park belongs to; every submit is addressed to its run. */
   messageId: string;
   approvals: Approval[];
-  /** The submitted plan in this park, when it holds one. It is in `approvals` too, and the
-   *  dock decides it there with everything else; this marks it as a document, which can be
-   *  sent back for changes and gets no standing grant. */
+  /** The submitted plan, when the park holds one. It is in `approvals` too, where the dock
+   *  decides it. */
   planApproval: Approval | null;
   questions: QuestionBlock["question"][];
-  /** True once a submitted decision for this park 409'd. The dock stays up, inert and
-   *  explained, until the refetch reconciles — putting the composer back on a 409 would
-   *  suggest the run had moved on, which is exactly what nobody yet knows. */
+  /** A decision for this park 409'd. The dock stays up, inert, until the refetch, since the
+   *  composer coming back would say the run had moved on. */
   stale: boolean;
+  /** Its answer is on the way, so another can't be given: it would show and never be sent. */
+  answering: boolean;
 }
 
 /** What the operator has said to the park so far, before they submit it. Held by the controller:
@@ -70,13 +63,14 @@ export interface Park {
 export interface ParkDraft {
   /** One per parked approval, as the cards have collected them. */
   decisions: ApprovalDecision[];
-  /** Whether every approval in the park has a verdict — the cards' own answer, which
-   *  they know and a count here would only approximate. */
+  /** Whether every approval in the park has a verdict. */
   allDecided: boolean;
   /** Replies per parked `ask_user` call, positional within the call. */
   replies: Record<string, QuestionReply[]>;
   /** Which page of the dock the operator is on. */
   page: number;
+  /** What a request for changes says so far. */
+  note: string;
 }
 
 const emptyDraft = (): ParkDraft => ({
@@ -84,6 +78,7 @@ const emptyDraft = (): ParkDraft => ({
   allDecided: false,
   replies: {},
   page: 0,
+  note: "",
 });
 
 export interface ApprovalOps {
@@ -136,7 +131,9 @@ const parkedIn =
     );
 
 /** The calls a park waits on, which stay the same across the remounts a draft outlives. */
-const parkKey = (p: Park | null): string | null =>
+const parkKey = (
+  p: Pick<Park, "approvals" | "questions"> | null,
+): string | null =>
   p
     ? [
         ...p.approvals.map((a) => a.toolCallId),
@@ -144,13 +141,17 @@ const parkKey = (p: Park | null): string | null =>
       ].join(" ")
     : null;
 
+/** One answer to one park: the message it is sent for, and the calls it covers. */
+const settlementKey = (
+  messageId: string,
+  p: Pick<Park, "approvals" | "questions"> | null,
+): string => `${messageId} ${parkKey(p)}`;
+
 const NO_DRAFT: ParkDraft = emptyDraft();
 
 export function createApprovalOps(deps: ApprovalDeps): ApprovalOps {
-  // `key` is the park the draft was collected for. A park settled anywhere but this dock
-  // (another tab, a channel) never clears the draft, and the cards only publish on
-  // change, so a draft read against the next park would offer its submit with the last
-  // one's verdicts. One signal, so two patches in one frame each see the other.
+  // Keyed by its park: one settled in another tab never clears the draft, and the next park
+  // would offer the last one's verdicts. One signal, so two patches in a frame both land.
   const [held, setHeld] = createSignal<{
     key: string | null;
     draft: ParkDraft;
@@ -166,6 +167,11 @@ export function createApprovalOps(deps: ApprovalDeps): ApprovalOps {
   const clearParkDraft = (): void => {
     setHeld({ key: null, draft: emptyDraft() });
   };
+
+  /** The settlement on its way, so a second press for the same park joins it. Beside the
+   *  signal, whose write a press in the same tick would not see yet. */
+  let inFlight: { key: string; sent: Promise<boolean> } | null = null;
+  const [answering, setAnswering] = createSignal<string | null>(null);
 
   // Gated on `sending()`, so it clears once the run is no longer in flight. A detached turn
   // still counts as sending: its run may be parked on the backend.
@@ -190,6 +196,8 @@ export function createApprovalOps(deps: ApprovalDeps): ApprovalOps {
       planApproval: plan,
       questions,
       stale: approvals.some((a) => a.stale) || questions.some((q) => q.stale),
+      answering:
+        answering() === settlementKey(live.id, { approvals, questions }),
     };
   });
 
@@ -270,6 +278,9 @@ export function createApprovalOps(deps: ApprovalDeps): ApprovalOps {
     patchParkDraft,
     clearParkDraft,
     resolvePark: (messageId, settlement) => {
+      // Held here and not by the dock, which remounts when it moves under a plan.
+      const key = settlementKey(messageId, park());
+      if (inFlight?.key === key) return inFlight.sent;
       const asked = new Set(
         deps.messages
           .find((m) => m.id === messageId)
@@ -281,19 +292,17 @@ export function createApprovalOps(deps: ApprovalDeps): ApprovalOps {
                 : [],
           ),
       );
-      return submitDecisions(messageId, settlement, (m) => {
-        // Every call of the park goes, or the dock would stay up over a run that has
-        // resumed; the run may have stopped on a new one by now, which stays. A question
-        // stays as the transcript's row, carrying what was said in the labels the operator
-        // was offered, as `question.answered` will.
+      const sent = submitDecisions(messageId, settlement, (m) => {
+        // Only the calls asked about go: the run may have stopped on a new one by now. A
+        // question stays as the transcript's row, with its answer as `question.answered`
+        // will carry it.
         const answered = new Map(
           (settlement.answers ?? []).map((a) => [a.tool_call_id, a.replies]),
         );
         for (const b of m.blocks ?? [])
           if (b.kind === "question" && !isAnswered(b.question)) {
             const replies = answered.get(b.question.toolCallId);
-            // Only where there is something to show: a call that parsed to no questions
-            // would otherwise be kept as a card with a heading and nothing under it.
+            // A call that parsed to no questions would be a card with nothing in it.
             if (replies && b.question.questions.length > 0)
               b.question.answers = b.question.questions.map((q, i) => ({
                 question: q.question,
@@ -312,7 +321,14 @@ export function createApprovalOps(deps: ApprovalDeps): ApprovalOps {
               ),
           );
         clearParkDraft();
+      }).finally(() => {
+        if (inFlight?.key !== key) return;
+        inFlight = null;
+        setAnswering(null);
       });
+      inFlight = { key, sent };
+      setAnswering(key);
+      return sent;
     },
     resolveHostCommands: async (messageId, decisions) => {
       await submitDecisions(messageId, { decisions }, (m) => {

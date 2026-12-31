@@ -4,7 +4,7 @@
 import { createMemo, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { StatusFlag, Text, type Tick } from "~/ui";
-import { plural } from "~/lib/format";
+import { plural, relativeTime } from "~/lib/format";
 import { BrowserSurface } from "../components/BrowserSurface";
 import { ChangesSurface } from "../components/ChangesSurface";
 import { CommandsSurface } from "../components/CommandsSurface";
@@ -35,7 +35,9 @@ export const SURFACE_RENDERERS: Record<
       speaker={vp.speaker()}
     />
   ),
-  plan: (vp) => <PlanSurface plan={vp.plan} speaker={vp.speaker()} />,
+  plan: (vp) => (
+    <PlanSurface plan={vp.plan} speaker={vp.speaker()} live={vp.sending()} />
+  ),
   agents: (vp) => <SubagentsSurface viewport={vp} />,
   commands: (vp) => (
     <CommandsSurface commands={vp.commands} speaker={vp.speaker()} />
@@ -180,9 +182,21 @@ export const SURFACE_META: Partial<
           </Text>
         ),
   // Both figures: five pages off one site are different evidence from five sites agreeing.
-  sources: (vp) => () => (
-    <Text variant="micro" tone="dim" class="tabular-nums">
-      {`${plural(vp.sources().items.length, "source")} · ${plural(vp.sources().originCount, "origin")}`}
-    </Text>
-  ),
+  sources: (vp) => () => {
+    const figures = (): string => {
+      const { items, originCount, newestRetrieval } = vp.sources();
+      return [
+        plural(items.length, "source"),
+        plural(originCount, "origin"),
+        newestRetrieval && `last read ${relativeTime(newestRetrieval)}`,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+    };
+    return (
+      <Text variant="micro" tone="dim" class="tabular-nums">
+        {figures()}
+      </Text>
+    );
+  },
 };

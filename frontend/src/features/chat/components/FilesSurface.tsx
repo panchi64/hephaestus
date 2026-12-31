@@ -21,6 +21,7 @@ import {
 import { extensionOf } from "../viewport/viewItems";
 import { createDownloadSlot } from "../viewport/downloadRegistry";
 import { PaneToolbar } from "./PaneFrame";
+import { PathLabel } from "./surfaceChrome";
 import { WorktreeFileTree } from "./WorktreeFileTree";
 
 const NO_LISTING: WorktreeListing = {
@@ -34,14 +35,14 @@ const NO_TEXT: WorktreeFileText = {
   unreadable: false,
 };
 
-/** Below this the tree and a file show one at a time. Measured, not a container class,
+/** `@xl`: below it the tree and a file show one at a time. Measured, not a container class,
  *  because it also decides behaviour, such as whether a file is auto-selected. */
-const SIDE_BY_SIDE = 560;
+const SIDE_BY_SIDE = 576;
 
 /** The worktree as it is now; the View's Code tab is what compares captured versions.
  *  A row's change mark is joined by path from `BranchState.files`. */
 export function FilesSurface(props: {
-  /** The thread's branch — the source of both the ids to read by and the change marks. */
+  /** The ids to read by, and the change marks. */
   branch: () => BranchState | null | undefined;
   fontStep?: number;
   softWrap?: boolean;
@@ -155,16 +156,15 @@ export function FilesSurface(props: {
             variant="ghost"
             size="sm"
             leading="chevron-left"
+            class="shrink-0"
             onClick={() => setSelectedPath(null)}
           >
             Files
           </Button>
-          <Text variant="micro" tone="dim" class="min-w-0 truncate">
-            {selectedPath()}
-          </Text>
+          <PathLabel path={selectedPath() ?? ""} class="flex-1" />
         </div>
       </Show>
-      <div class="min-h-0 flex-1 overflow-auto">
+      <div class="scrollbar-thin min-h-0 flex-1 overflow-auto">
         <Resource
           data={text}
           loadingLabel="Loading file"
@@ -187,6 +187,7 @@ export function FilesSurface(props: {
                 }
               >
                 <CodeBlock
+                  class="scrollbar-thin"
                   code={file().text}
                   lang={extensionOf(selectedPath()) ?? undefined}
                   fontStep={props.fontStep}

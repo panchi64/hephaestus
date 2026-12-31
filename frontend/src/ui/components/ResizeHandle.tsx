@@ -9,8 +9,12 @@ export interface ResizeHandleProps {
   onResize: (delta: number) => void;
   /** Fired once when a drag or nudge settles; persist the size here. */
   onResizeEnd?: () => void;
-  /** Fired on double-click to restore the default size. */
+  /** Fired on double-click or Enter to restore the default size. */
   onReset?: () => void;
+  /** The size and its limits, for a screen reader to announce. */
+  value?: number;
+  min?: number;
+  max?: number;
   /** Defaults to `vertical`. */
   orientation?: ResizeOrientation;
   "aria-label"?: string;
@@ -49,6 +53,11 @@ export function ResizeHandle(props: ResizeHandleProps): JSX.Element {
     target.addEventListener("pointercancel", up);
   }
   const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "Enter" && props.onReset) {
+      e.preventDefault();
+      props.onReset();
+      return;
+    }
     const [back, forward] = vertical()
       ? ["ArrowLeft", "ArrowRight"]
       : ["ArrowUp", "ArrowDown"];
@@ -63,13 +72,21 @@ export function ResizeHandle(props: ResizeHandleProps): JSX.Element {
       role="separator"
       aria-orientation={vertical() ? "vertical" : "horizontal"}
       aria-label={props["aria-label"] ?? "Resize panel"}
+      aria-valuenow={props.value}
+      aria-valuemin={props.min}
+      aria-valuemax={props.max}
       tabindex={0}
       onPointerDown={onPointerDown}
       onDblClick={() => props.onReset?.()}
       onKeyDown={onKeyDown}
       class={cx(
-        "group relative shrink-0 touch-none select-none",
-        vertical() ? "w-1.5 cursor-col-resize" : "h-1.5 cursor-row-resize",
+        // Over the pane after it, which the grab area reaches into. Not the one before,
+        // whose scrollbar is right against the handle.
+        "group relative z-10 shrink-0 touch-none select-none",
+        "before:absolute before:content-['']",
+        vertical()
+          ? "w-1.5 cursor-col-resize before:inset-y-0 before:-right-1.5 before:left-0"
+          : "h-1.5 cursor-row-resize before:inset-x-0 before:top-0 before:-bottom-1.5",
         props.class,
       )}
     >

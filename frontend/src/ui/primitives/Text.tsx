@@ -44,7 +44,8 @@ const variantClass: Record<TextVariant, string> = {
   plate:
     "text-plate font-mono font-medium uppercase tracking-plate transition-none",
   meta: "text-meta font-mono font-medium uppercase tracking-label transition-none",
-  code: "text-code font-mono transition-none",
+  // No ligatures: code is read for its exact characters.
+  code: "text-code font-mono transition-none [font-variant-ligatures:none]",
   // Any sentence at fine-print size: a hint, a description, a reason.
   caption: "text-caption font-sans",
   // What a person or a model called something: a sender, an event, a subject.

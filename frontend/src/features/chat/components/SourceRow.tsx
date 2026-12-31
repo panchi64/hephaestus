@@ -1,64 +1,86 @@
-/**
- * One row of the source inventory, and the two readouts inside it.
- *
- * Split out of `SourcesSurface` when the panel grew a second section: the surface owns
- * what the inventory *is* — its shelves, its figures, its empty state — and a row owns
- * how one source presents itself. They change for different reasons, which is the split.
- */
-
 import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { Chip, Text } from "~/ui";
+import { Button, Chip, Text } from "~/ui";
 import { hostLabel, relativeTime } from "~/lib/format";
 import { isRawId, originName, passageName } from "../sources";
 import type { SourceItem } from "../viewport/sourceItems";
 import { Sep, createAdoptedOpen } from "./ProcessRow";
 import { SurfaceCard } from "./surfaceChrome";
 
-/** One source: what it is, where it came from, and — opened — the passage the run
- *  actually saw. */
+/** A passage's locator, unless it is only an id. */
+const locator = (item: SourceItem): string | undefined =>
+  item.ref && !isRawId(item.ref) ? item.ref : undefined;
+
+/** One source: what it is, where it came from and, opened, the passage the run saw. */
 export function SourceRow(props: { item: SourceItem }): JSX.Element {
   const s = () => props.item;
   const { open, toggle } = createAdoptedOpen({});
+  const passage = () => s().kind === "corpus";
   const hasBody = () =>
     Boolean(s().snippet) || Boolean(s().url) || Boolean(s().ref);
-  /** The row's name. A page's title, else its host, never the bare url: a row of full
-   *  urls is a column nobody can scan. */
+  // A page without a title goes by its host: a column of full urls can't be scanned.
   const name = () => {
-    if (s().kind === "corpus") return passageName(s().title, s().origin);
+    if (passage()) return passageName(s().title, s().origin);
     return s().title || (s().url ? hostLabel(s().url!) : "Untitled");
   };
+  /** The site or the document, where it says more than the name does. */
+  const place = (): string | undefined => {
+    const where = passage()
+      ? (locator(s()) ?? originName(s().origin))
+      : s().url && hostLabel(s().url!);
+    return where && where !== name() ? where : undefined;
+  };
+  // Narrower than the chip's scheme list: a `mailto:` source is not a page to open.
+  const page = () => (/^https?:/i.test(s().url ?? "") ? s().url! : undefined);
 
   return (
     <SurfaceCard
       open={open()}
       onToggle={toggle}
-      icon={s().kind === "corpus" ? "library" : "link"}
-      label={s().kind === "corpus" ? "Passage" : "Page"}
+      icon={passage() ? "library" : "link"}
       title={name()}
-      detail={name()}
-      /* Guards the content rather than the disclosure, so a row with nothing behind
-         it still toggles without revealing an empty band. */
-      hasBody={hasBody()}
-      trailing={
-        <>
-          {/* **How many times this thread came back to it.** A source seen once and a
-              source seen four times are different things, and the count is the only
-              evidence of that the fold leaves behind — everything else about the
-              repeat sightings has been merged away. */}
-          <Show when={s().sightings > 1}>
-            <Text variant="micro" tone="dim" class="tabular-nums">
-              ×{s().sightings}
+      headline={
+        <span class="flex min-w-0 flex-col">
+          <span class="sr-only">{passage() ? "Passage: " : "Page: "}</span>
+          <Text variant="name" tone="bright" class="line-clamp-2 break-words">
+            {name()}
+          </Text>
+          <Show when={place()}>
+            <Text variant="micro" tone="dim" truncate>
+              {place()}
             </Text>
           </Show>
-        </>
+        </span>
+      }
+      hasBody={hasBody()}
+      meta={
+        s().sightings > 1 ? (
+          <Text variant="micro" tone="dim" class="tabular-nums">
+            ×{s().sightings}
+          </Text>
+        ) : undefined
+      }
+      aside={
+        <Show when={page()}>
+          {(url) => (
+            <span class="shrink-0 py-0.5 pr-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                href={url()}
+                external
+                title={url()}
+                aria-label={`Open ${name()} in a new tab`}
+              >
+                Open
+              </Button>
+            </span>
+          )}
+        </Show>
       }
     >
       <SourceDates item={s()} />
       <Show when={s().snippet}>
-        {/* Reading scale, not `micro`. This is the one thing on the panel written
-            by a human for humans — everything around it is the machine's record
-            of what it did with it. */}
         <Text as="p" variant="body" tone="default" class="break-words">
           {s().snippet}
         </Text>
@@ -68,14 +90,8 @@ export function SourceRow(props: { item: SourceItem }): JSX.Element {
   );
 }
 
-/** The two dates, kept apart because they answer different questions and only one of
- *  them can be trusted to be a date at all.
- *
- *  `published` is the source's own, passed through by the backend exactly as its
- *  provider reported it and never parsed — so it is printed verbatim, whatever shape it
- *  arrived in. `retrievedAt` is the backend's own ISO stamp for when *this run* read it,
- *  which is safe to make relative. Rendering both through one formatter would mean
- *  parsing a string the backend deliberately did not. */
+/** `published` is the provider's own string, never parsed, so it prints verbatim.
+ *  `retrievedAt` is the backend's ISO stamp, which is safe to make relative. */
 function SourceDates(props: { item: SourceItem }): JSX.Element {
   const s = () => props.item;
   return (
@@ -99,23 +115,18 @@ function SourceDates(props: { item: SourceItem }): JSX.Element {
   );
 }
 
-/** Where it lives. A page gets a chip that opens it; a corpus passage gets its locator
- *  as a static token, because there is no tab to open it in and a chip that opened
- *  `about:blank` would read as a broken link rather than as a source on the operator's
- *  own disk. The same rule the transcript's Sources row follows. */
+/** A page gets a chip that opens it; a passage's locator is static, having no tab to open. */
 function SourceAddress(props: { item: SourceItem }): JSX.Element {
   const s = () => props.item;
-  const locator = () => {
-    const ref = s().ref;
-    return ref && !isRawId(ref) ? ref : undefined;
-  };
   return (
     <div class="flex flex-wrap items-center gap-2">
       <Show
         when={s().url}
         fallback={
-          <Show when={locator()}>
-            <Chip leading="library">{locator()}</Chip>
+          <Show when={locator(s())}>
+            <Chip leading="library" class="max-w-full break-all">
+              {locator(s())}
+            </Chip>
           </Show>
         }
       >

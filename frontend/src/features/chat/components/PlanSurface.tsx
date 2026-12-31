@@ -1,8 +1,10 @@
-import { For, Show } from "solid-js";
+import { createMemo, createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { EmptyState, Markdown, Text } from "~/ui";
 import type { PlanDocument, PlanStatus } from "../model";
-import { SurfaceBody, SurfaceSection } from "./surfaceChrome";
+import { planBody, planSections, planSteps } from "../planText";
+import { PlanOutline } from "./PlanOutline";
+import { SurfaceBody } from "./surfaceChrome";
 
 /** How each state reads, and how loudly. `pending` is the only one that is a question;
  *  the rest are a record of one already answered, and record-shaped states stay quiet. */
@@ -18,16 +20,19 @@ const STATUS: Record<
 
 /** A status the backend adds later reads as its name rather than throwing on the lookup. */
 export const planStatusOf = (status: PlanStatus): (typeof STATUS)[PlanStatus] =>
-  STATUS[status] ?? { label: String(status).toUpperCase(), tone: "idle" };
+  STATUS[status] ?? { label: String(status), tone: "idle" };
 
 /** The plan the agent wants to carry out, to be read before it is answered. The answer is
  *  given in `ParkDock` with every other approval; its status is on the pane's bar. */
 export function PlanSurface(props: {
   plan: () => PlanDocument | null;
   speaker: string;
+  /** The thread's turn is running, so a next draft can be on its way. */
+  live: boolean;
 }): JSX.Element {
+  const [scroller, setScroller] = createSignal<HTMLDivElement>();
   return (
-    <SurfaceBody>
+    <SurfaceBody label={props.plan() ? "Plan" : undefined} ref={setScroller}>
       <Show
         when={props.plan()}
         keyed
@@ -39,39 +44,33 @@ export function PlanSurface(props: {
           />
         }
       >
-        {(plan) => (
-          <div class="flex max-w-prose flex-col gap-3">
-            <div class="flex flex-col gap-1">
-              <Text variant="readout" tone="bright">
-                {plan.title}
-              </Text>
-              {/* The next draft takes a whole model turn, and silence reads as a fault. */}
-              <Show when={plan.status === "revising"}>
-                <Text variant="caption" tone="dim">
-                  {props.speaker} is writing the next draft. You will be asked
-                  again when it is ready.
-                </Text>
+        {(plan) => {
+          const sections = createMemo(() => planSections(plan));
+          return (
+            <div class="flex justify-center gap-8">
+              <Show when={sections().length > 0}>
+                <PlanOutline
+                  sections={sections()}
+                  scroller={scroller}
+                  class="sticky top-2 hidden w-48 shrink-0 self-start @4xl:block"
+                />
               </Show>
+              <article class="flex w-full max-w-160 min-w-0 flex-col gap-6">
+                <Show when={plan.status === "revising"}>
+                  <Text as="p" variant="body" tone="dim">
+                    {props.live
+                      ? `${props.speaker} is writing the next draft. You will be asked again when it is ready.`
+                      : "You asked for changes. Send a message to get the next draft."}
+                  </Text>
+                </Show>
+                <Markdown dense>{planBody(plan)}</Markdown>
+                <Show when={planSteps(plan)}>
+                  {(steps) => <Markdown dense>{steps()}</Markdown>}
+                </Show>
+              </article>
             </div>
-
-            <Markdown dense>{plan.body}</Markdown>
-
-            <Show when={plan.steps.length > 0}>
-              <SurfaceSection label="Steps" count={plan.steps.length}>
-                {/* Numbered: on approval these become the task list in this order. */}
-                <ol class="flex list-decimal flex-col gap-1 pl-5">
-                  <For each={plan.steps}>
-                    {(step) => (
-                      <li>
-                        <Text variant="body">{step}</Text>
-                      </li>
-                    )}
-                  </For>
-                </ol>
-              </SurfaceSection>
-            </Show>
-          </div>
-        )}
+          );
+        }}
       </Show>
     </SurfaceBody>
   );

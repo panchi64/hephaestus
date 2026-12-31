@@ -1,16 +1,15 @@
-import { For, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { EmptyState, StatusFlag, Text } from "~/ui";
+import { Button, cx, EmptyState, StatusFlag, Text } from "~/ui";
 import { duration } from "~/lib/format";
-import { commandFlag } from "../commandFlag";
+import { commandOutcome, tailLines } from "../commandFlag";
 import type { HostCommand, HostCommandPhase } from "../model";
 import { CommandBoundary, FenceNote } from "./CommandBoundary";
 import { createAdoptedOpen } from "./ProcessRow";
 import { SurfaceBody, SurfaceCard } from "./surfaceChrome";
 
-/** One stream of output. Capped, so a long log scrolls inside its own row, and broken
- *  anywhere, so an unbroken path or hash can't widen the pane. */
-const OUTPUT = "max-h-72 overflow-y-auto whitespace-pre-wrap break-all";
+/** Lines of output shown before "Show all": the end, where the error usually is. */
+const SHOWN_LINES = 12;
 
 const iconTone: Record<HostCommandPhase, string> = {
   pending: "text-warn",
@@ -28,22 +27,57 @@ export function CommandsSurface(props: {
   speaker: string;
 }): JSX.Element {
   return (
-    <SurfaceBody gap={1}>
-      <Show
-        when={props.commands().length}
-        fallback={
-          <EmptyState
-            icon="terminal"
-            message="No commands yet"
-            hint={`What ${props.speaker} runs in this thread lands here.`}
-          />
-        }
-      >
+    <Show
+      when={props.commands().length}
+      fallback={
+        <EmptyState
+          icon="terminal"
+          message="No commands yet"
+          hint={`What ${props.speaker} runs in this thread lands here.`}
+        />
+      }
+    >
+      <SurfaceBody gap={1}>
         <For each={props.commands()}>
           {(command) => <CommandRow command={command} />}
         </For>
+      </SurfaceBody>
+    </Show>
+  );
+}
+
+/** One stream of output, never scrolling on its own. Broken anywhere, so an unbroken path
+ *  or hash can't widen the pane. */
+function Output(props: { text: string; error?: boolean }): JSX.Element {
+  const [all, setAll] = createSignal(false);
+  const cut = () => tailLines(props.text, SHOWN_LINES);
+  return (
+    <div class="flex min-w-0 flex-col items-start gap-1">
+      <Text
+        as="div"
+        variant="code"
+        class={cx(
+          "w-full break-all whitespace-pre-wrap",
+          props.error && "border-l-2 border-alert pl-2",
+        )}
+      >
+        {all() ? props.text : cut().tail}
+      </Text>
+      <Show when={cut().cut}>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-expanded={all() ? "true" : "false"}
+          onClick={() => setAll(!all())}
+        >
+          {all()
+            ? "Show less"
+            : cut().lines > SHOWN_LINES
+              ? `Show all ${cut().lines} lines`
+              : "Show all"}
+        </Button>
       </Show>
-    </SurfaceBody>
+    </div>
   );
 }
 
@@ -58,13 +92,14 @@ function CommandRow(props: { command: HostCommand }): JSX.Element {
       return failed() ? true : undefined;
     },
   });
-  const flag = () => commandFlag(c().phase);
+  const outcome = () => commandOutcome(c());
   const hasBody = () =>
     Boolean(c().stdout) ||
     Boolean(c().stderr) ||
     c().error != null ||
     c().fenceNote != null ||
-    c().reach != null;
+    c().reach != null ||
+    c().fenced !== undefined;
 
   return (
     <SurfaceCard
@@ -72,14 +107,26 @@ function CommandRow(props: { command: HostCommand }): JSX.Element {
       onToggle={toggle}
       icon="terminal"
       iconClass={iconTone[c().phase] ?? "text-dim"}
-      label="Command"
-      title={c().name}
-      detail={c().command}
-      gap={1}
-      trailing={
+      title={c().command || c().name}
+      headline={
+        <Text
+          variant="code"
+          tone="bright"
+          class={
+            open()
+              ? "block break-all whitespace-pre-wrap"
+              : "line-clamp-2 break-all @md:block @md:truncate"
+          }
+        >
+          {c().command || c().name}
+        </Text>
+      }
+      hasBody={hasBody()}
+      gap={2}
+      meta={
         <>
-          {/* Said on the closed row: a command the fence did not hold is worth knowing
-              about without opening it. */}
+          {/* On the closed row: a command the fence did not hold is worth knowing about
+              without opening it. */}
           <Show when={c().fenced === false}>
             <StatusFlag status="warn">Unfenced</StatusFlag>
           </Show>
@@ -88,41 +135,19 @@ function CommandRow(props: { command: HostCommand }): JSX.Element {
               {duration(c().elapsedMs!)}
             </Text>
           </Show>
-          <StatusFlag status={flag().status}>{flag().label}</StatusFlag>
+          <StatusFlag status={outcome().status}>{outcome().label}</StatusFlag>
         </>
       }
     >
-      <Show
-        when={hasBody()}
-        fallback={
-          <Text variant="caption" tone="dim">
-            Nothing to show yet.
-          </Text>
-        }
-      >
-        <CommandBoundary command={c()} />
-        <Show when={c().stdout}>
-          <Text as="div" variant="micro" tone="default" class={OUTPUT}>
-            {c().stdout}
-          </Text>
-        </Show>
-        <Show when={c().stderr}>
-          <Text as="div" variant="micro" tone="alert" class={OUTPUT}>
-            {c().stderr}
-          </Text>
-        </Show>
-        <Show when={c().error}>
-          <Text variant="micro" tone="warn" class="break-words">
-            {c().error}
-          </Text>
-        </Show>
-        <FenceNote command={c()} />
-        <Show when={c().timedOut || c().exitCode != null}>
-          <Text variant="micro" tone={c().exitCode === 0 ? "dim" : "alert"}>
-            {c().timedOut ? "Timed out" : `Exit ${c().exitCode}`}
-          </Text>
-        </Show>
+      <CommandBoundary command={c()} />
+      <Show when={c().stdout}>{(out) => <Output text={out()} />}</Show>
+      <Show when={c().stderr}>{(out) => <Output text={out()} error />}</Show>
+      <Show when={c().error}>
+        <Text variant="caption" tone="warn" class="break-words">
+          {c().error}
+        </Text>
       </Show>
+      <FenceNote command={c()} />
     </SurfaceCard>
   );
 }

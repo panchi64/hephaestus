@@ -1,8 +1,9 @@
-import { createSignal, flush, For, Show } from "solid-js";
+import { createSignal, flush, For, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   ActionButtons,
   Button,
+  CodeSpanText,
   cx,
   Disclosure,
   Row,
@@ -11,7 +12,9 @@ import {
   Text,
 } from "~/ui";
 import {
+  answersOf,
   decisionsFor,
+  grantsIn,
   ONE_CLICK_KEYS,
   settlesImmediately,
   type Answer,
@@ -35,8 +38,14 @@ export function ApprovalPanel(props: {
   approvals: Approval[];
   /** A `revise` decision carries no message; the dock attaches the note on send. */
   onChange: (decisions: ApprovalDecision[], allDecided: boolean) => void;
-  /** Omit where there is no viewport to hold the Plan panel. */
+  /** Verdicts already given, which the dock keeps across a remount. Read once. */
+  given: ApprovalDecision[];
+  /** From the plan's record: `plan_submit` takes no arguments that could name it. */
+  planTitle?: string;
+  /** Omit where there is no viewport to hold the Plan panel, or the plan is on screen. */
   onReadPlan?: () => void;
+  /** An answer is on its way, so no other can be given until it lands or fails. */
+  answering: boolean;
   /** The surrounding frame already names the single call. */
   named?: boolean;
   /** For a lone call: a verdict settles at once. Not called for a request for changes. */
@@ -44,8 +53,12 @@ export function ApprovalPanel(props: {
   /** Bind Y / N. Off where a second panel may be on screen; one key can't answer two. */
   keys?: boolean;
 }): JSX.Element {
-  const [answers, setAnswers] = createSignal<Record<string, Answer>>({});
-  const grant = createGrantToggle();
+  const [answers, setAnswers] = createSignal<Record<string, Answer>>(
+    untrack(() => answersOf(props.given)),
+  );
+  const grant = createGrantToggle(
+    untrack(() => grantsIn(props.approvals, props.given)),
+  );
 
   const isPlan = (approval: Approval) => approval.name === PLAN_SUBMIT_TOOL;
 
@@ -61,24 +74,18 @@ export function ApprovalPanel(props: {
     );
   };
 
-  let settled = false;
   const decide = (
     toolCallId: string,
     approved: boolean,
     intent: "deny" | "revise" = "deny",
   ) => {
-    if (settled) return;
+    if (props.answering) return;
     const answer: Answer = { approved, intent };
     const next = { ...answers(), [toolCallId]: answer };
     setAnswers(next);
     emit(next);
-    if (props.onSettle && settlesImmediately(answer)) {
-      settled = true;
-      // Released when the submission ends so a failed delivery can be answered again.
-      void props.onSettle(decisionsOf(next)).finally(() => {
-        settled = false;
-      });
-    }
+    if (props.onSettle && settlesImmediately(answer))
+      void props.onSettle(decisionsOf(next));
   };
 
   // Unmodified keys, which the keymap ignores while a field has focus.
@@ -97,11 +104,6 @@ export function ApprovalPanel(props: {
       },
     ];
   });
-
-  const planTitle = (approval: Approval): string =>
-    typeof approval.args.title === "string" ? approval.args.title : "Untitled";
-  const planSteps = (approval: Approval): number =>
-    Array.isArray(approval.args.steps) ? approval.args.steps.length : 0;
 
   return (
     <div class="flex flex-col divide-y divide-line">
@@ -155,33 +157,38 @@ export function ApprovalPanel(props: {
                   </Show>
                 }
               >
-                <Text variant="body" tone="bright">
-                  {planTitle(approval)}
-                </Text>
-                <Row gap={2} align="center">
-                  <Text variant="meta" tone="dim">
-                    {planSteps(approval) === 1
-                      ? "1 step"
-                      : `${planSteps(approval)} steps`}
-                  </Text>
-                  <Show when={props.onReadPlan}>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      leading="route"
-                      onClick={() => props.onReadPlan?.()}
-                    >
-                      Read the plan
-                    </Button>
-                  </Show>
-                </Row>
+                <Show when={props.planTitle || props.onReadPlan}>
+                  <Row gap={2} align="center" class="flex-wrap">
+                    <Show when={props.planTitle}>
+                      {(title) => (
+                        <CodeSpanText
+                          variant="body"
+                          tone="bright"
+                          class="min-w-0"
+                        >
+                          {title()}
+                        </CodeSpanText>
+                      )}
+                    </Show>
+                    <Show when={props.onReadPlan}>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        leading="route"
+                        onClick={() => props.onReadPlan?.()}
+                      >
+                        Read the plan
+                      </Button>
+                    </Show>
+                  </Row>
+                </Show>
               </Show>
 
               <AutoReason reason={approval.autoReason} />
 
               {/* Not `approval.summary`, which is elided: show the call as made. */}
               <Show when={Object.keys(approval.args).length > 0}>
-                <Disclosure label="Show call">
+                <Disclosure label="Show call" triggerClass="min-h-6">
                   <div
                     class={cx(
                       "overflow-y-auto border border-line bg-bg px-3 py-2",
@@ -219,12 +226,14 @@ export function ApprovalPanel(props: {
                     label: "Approve",
                     kbd: props.keys && props.onSettle ? "Y" : undefined,
                     primary: !answer() || answer()!.approved,
+                    disabled: props.answering,
                     onClick: () => decide(approval.toolCallId, true),
                   },
                   ...(isPlan(approval)
                     ? [
                         {
                           label: "Request changes",
+                          disabled: props.answering,
                           primary:
                             answer()?.approved === false &&
                             answer()?.intent === "revise",
@@ -235,6 +244,7 @@ export function ApprovalPanel(props: {
                     : []),
                   {
                     label: isPlan(approval) ? "Reject" : "Deny",
+                    disabled: props.answering,
                     kbd: props.keys && props.onSettle ? "N" : undefined,
                     primary:
                       answer()?.approved === false &&

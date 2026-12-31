@@ -91,8 +91,7 @@ export function BrowserSurface(props: {
 
   const live = () => status() === "live";
 
-  // The stream and the input channel share a lifetime: one per thread, restarted when
-  // the operator opens a session from the empty state.
+  // The stream and the input channel share a lifetime: one per thread and opened session.
   createEffect(
     () => ({ id: props.conversationId(), attempt: attempt() }),
     ({ id }) => {
@@ -241,8 +240,7 @@ export function BrowserSurface(props: {
 
   function onMouseDown(event: MouseEvent): void {
     if (!live()) return;
-    // Focus is taken by hand: the default would also start a text selection or an
-    // image drag on the frame.
+    // Focus by hand: the default would also start a text selection or drag the frame.
     event.preventDefault();
     viewEl?.focus();
     const point = pointAt(event.clientX, event.clientY);
@@ -393,36 +391,69 @@ export function BrowserSurface(props: {
   return (
     <div class="flex h-full min-h-0 w-full flex-col gap-2 px-3 pb-2">
       <PaneToolbar>
-        <Tooltip label="Back" side="bottom">
-          <Button
-            variant="ghost"
-            size="sm"
-            leading="chevron-left"
-            aria-label="Back"
+        <div class="mr-auto flex items-center gap-1 @md/pane:mr-0">
+          <Tooltip label="Back" side="bottom">
+            <Button
+              variant="ghost"
+              size="sm"
+              leading="chevron-left"
+              aria-label="Back"
+              disabled={!live()}
+              onClick={() => nav("back")}
+            />
+          </Tooltip>
+          <Tooltip label="Forward" side="bottom">
+            <Button
+              variant="ghost"
+              size="sm"
+              leading="chevron-right"
+              aria-label="Forward"
+              disabled={!live()}
+              onClick={() => nav("forward")}
+            />
+          </Tooltip>
+          <Tooltip label="Reload" side="bottom">
+            <Button
+              variant="ghost"
+              size="sm"
+              leading="refresh"
+              aria-label="Reload"
+              disabled={!live()}
+              onClick={() => nav("reload")}
+            />
+          </Tooltip>
+        </div>
+        {/* Under `@md` the address takes a second line of the bar. */}
+        <form
+          class="order-last min-w-0 grow basis-full @md/pane:order-none @md/pane:basis-0"
+          onSubmit={(e) => {
+            e.preventDefault();
+            navigate();
+          }}
+        >
+          <Input
+            type="text"
+            inputmode="url"
+            autocomplete="off"
+            spellcheck={false}
+            aria-label="Address"
+            placeholder="Search or enter a web address"
+            value={draft()}
             disabled={!live()}
-            onClick={() => nav("back")}
+            onInput={(e) => setDraft(e.currentTarget.value)}
+            onFocus={(e) => {
+              setEditing(true);
+              e.currentTarget.select();
+            }}
+            onBlur={() => {
+              setEditing(false);
+              setDraft(shown()?.url ?? "");
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") e.currentTarget.blur();
+            }}
           />
-        </Tooltip>
-        <Tooltip label="Forward" side="bottom">
-          <Button
-            variant="ghost"
-            size="sm"
-            leading="chevron-right"
-            aria-label="Forward"
-            disabled={!live()}
-            onClick={() => nav("forward")}
-          />
-        </Tooltip>
-        <Tooltip label="Reload" side="bottom">
-          <Button
-            variant="ghost"
-            size="sm"
-            leading="refresh"
-            aria-label="Reload"
-            disabled={!live()}
-            onClick={() => nav("reload")}
-          />
-        </Tooltip>
+        </form>
         <Tooltip label="End browser session" side="bottom">
           <Button
             variant="ghost"
@@ -435,41 +466,11 @@ export function BrowserSurface(props: {
         </Tooltip>
       </PaneToolbar>
 
-      <form
-        class="flex shrink-0 flex-col gap-1"
-        onSubmit={(e) => {
-          e.preventDefault();
-          navigate();
-        }}
-      >
-        <Input
-          type="text"
-          inputmode="url"
-          autocomplete="off"
-          spellcheck={false}
-          aria-label="Address"
-          placeholder="Search or enter a web address"
-          value={draft()}
-          disabled={!live()}
-          onInput={(e) => setDraft(e.currentTarget.value)}
-          onFocus={(e) => {
-            setEditing(true);
-            e.currentTarget.select();
-          }}
-          onBlur={() => {
-            setEditing(false);
-            setDraft(shown()?.url ?? "");
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") e.currentTarget.blur();
-          }}
-        />
-        <Show when={shown()?.title}>
-          <Text variant="name" tone="dim" class="truncate">
-            {shown()?.title}
-          </Text>
-        </Show>
-      </form>
+      <Show when={shown()?.title}>
+        <Text variant="name" tone="dim" truncate class="shrink-0">
+          {shown()?.title}
+        </Text>
+      </Show>
 
       <div class="relative min-h-0 flex-1 border border-line bg-raised">
         <div
@@ -491,7 +492,7 @@ export function BrowserSurface(props: {
                 src={frame().src}
                 alt={frame().title || "Browser page"}
                 draggable="false"
-                class="h-full w-full select-none object-contain"
+                class="h-full w-full select-none object-contain object-top"
               />
             )}
           </Show>

@@ -2,7 +2,11 @@ import { Show, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Button, Row, Stack, Text } from "~/ui";
 import { roomThread, threadToast } from "../whileShown";
-import { allowableHost, boundaryReadout } from "../commandBoundary";
+import {
+  allowableHost,
+  boundaryReadout,
+  boundaryWords,
+} from "../commandBoundary";
 import { useAllowHost } from "../allowHostContext";
 import { couldnt } from "../couldnt";
 import type { CommandBoundaryFacts } from "../model";
@@ -18,33 +22,21 @@ export function CommandBoundary(props: {
   return (
     <Show when={readout()}>
       {(r) => (
-        <Row gap={2} align="center" class="flex-wrap">
-          {/* `meta` rather than `plate`: this reports a state, it doesn't name a region. */}
-          <Show when={r().reach}>
-            <Text variant="meta" tone="dim">
-              Reach {r().reach}
-            </Text>
-          </Show>
-          <Show when={r().ranWithNetwork}>
-            <Text variant="meta" tone="dim">
-              Ran with network
-            </Text>
-          </Show>
-          <Show when={r().fence === "fenced"}>
-            <Text variant="meta" tone="dim">
-              Fenced
-            </Text>
-          </Show>
-          <Show when={r().fence === "unfenced"}>
-            {/* Warn, not alert: an unfenced command is a weaker guarantee, not a failure. */}
-            <Text variant="meta" tone="warn">
-              Unfenced
-            </Text>
-            <Show when={r().unfencedReason}>
-              <Text variant="caption" tone="dim" class="min-w-0 break-words">
-                {r().unfencedReason}
+        <Row gap={2} align="baseline" class="flex-wrap">
+          <Text variant="micro" tone="dim">
+            {boundaryWords(r()).join(" · ")}
+            <Show when={r().fence === "unfenced"}>
+              <Show when={boundaryWords(r()).length}>{" · "}</Show>
+              {/* Warn, not alert: a weaker guarantee, not a failure. */}
+              <Text variant="micro" tone="warn">
+                Unfenced
               </Text>
             </Show>
+          </Text>
+          <Show when={r().unfencedReason}>
+            <Text variant="caption" tone="dim" class="min-w-0 break-words">
+              {r().unfencedReason}
+            </Text>
           </Show>
         </Row>
       )}
@@ -59,8 +51,8 @@ export function FenceNote(props: {
 }): JSX.Element {
   return (
     <Show when={props.command.fenceNote}>
-      <Stack gap={1} class="items-start">
-        <Text variant="micro" tone="warn" class="break-words">
+      <Stack gap={1} class="min-w-0 items-start">
+        <Text variant="caption" tone="warn" class="break-words">
           {props.command.fenceNote}
         </Text>
         <Show when={allowableHost(props.command)}>
@@ -101,14 +93,16 @@ function AllowHost(props: { host: string }): JSX.Element {
           </Text>
         }
       >
+        {/* A host name can be longer than a narrow pane, so the label wraps. */}
         <Button
           variant="default"
           size="sm"
           leading="link"
+          class="h-auto! min-h-6 max-w-full py-1 text-left whitespace-normal!"
           pending={state() === "pending"}
           onClick={() => void allow()}
         >
-          {`Allow ${props.host} for this thread`}
+          <span class="min-w-0 break-all">{`Allow ${props.host} for this thread`}</span>
         </Button>
       </Show>
     </Show>

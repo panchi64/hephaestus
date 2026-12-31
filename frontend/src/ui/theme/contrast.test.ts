@@ -271,6 +271,39 @@ describe("dim tones", () => {
   });
 });
 
+describe("a diff's tints", () => {
+  /** `color-mix(in srgb, …)`, as `diff.css` writes both. */
+  const mixed = (accent: string, ground: string, share: number): string => {
+    const channel = (hex: string, at: number): number =>
+      Number.parseInt(hex.slice(at, at + 2), 16);
+    return `#${[1, 3, 5]
+      .map((at) =>
+        Math.round(
+          channel(accent, at) * share + channel(ground, at) * (1 - share),
+        )
+          .toString(16)
+          .padStart(2, "0"),
+      )
+      .join("")}`;
+  };
+  for (const mode of ["phosphor", "paper"] as const)
+    for (const accent of ["accent-nominal", "accent-alert"] as const) {
+      const on = (share: number): string =>
+        mixed(token(mode, accent), token(mode, "surface"), share);
+      for (const text of ["text", "text-dim", accent])
+        test(`${mode} · ${text} on a ${accent} row holds 4.5:1`, () => {
+          expect(
+            contrastRatio(token(mode, text), on(0.1))!,
+          ).toBeGreaterThanOrEqual(4.5);
+        });
+      test(`${mode} · changed words on ${accent} hold 7:1`, () => {
+        expect(
+          contrastRatio(token(mode, "text-bright"), on(0.3))!,
+        ).toBeGreaterThanOrEqual(7);
+      });
+    }
+});
+
 describe("the open row of a striped list", () => {
   for (const mode of ["phosphor", "paper"] as const)
     test(`${mode} · stands off both stripes and keeps its text legible`, () => {

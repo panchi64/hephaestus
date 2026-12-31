@@ -61,7 +61,7 @@ function ChangeList(props: { changes: FileChange[] }): JSX.Element {
                   </Text>
                 }
               >
-                {(patch) => <DiffView diff={patch()} layout="hunks" />}
+                {(patch) => <DiffView flow diff={patch()} file={c.path} />}
               </Show>
             </Stack>
           );

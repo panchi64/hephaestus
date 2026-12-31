@@ -234,11 +234,7 @@ export function ToolCallCard(props: {
           </Show>
           <Show when={props.tool.diff}>
             {(diff) => (
-              <DiffView
-                diff={diff()}
-                layout="hunks"
-                class="scrollbar-thin max-h-80 border border-line"
-              />
+              <DiffView diff={diff()} class="max-h-80 border border-line" />
             )}
           </Show>
           <Show when={props.tool.script}>

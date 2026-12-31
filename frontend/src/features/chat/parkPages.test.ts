@@ -32,6 +32,7 @@ const park = (over: Partial<Park> = {}): Park => ({
   planApproval: null,
   questions: [],
   stale: false,
+  answering: false,
   ...over,
 });
 

@@ -24,14 +24,19 @@ const [availableWidth, setAvailableWidth] = createSignal(Infinity);
 
 export { setAvailableWidth };
 
-/** On a row too narrow for the minimum, the ceiling wins and the panel takes what there is
- *  rather than pushing the transcript off the edge. */
-export function clampWidth(width: number): number {
+/** How far the panel can be dragged now. On a row too narrow for the minimum, the ceiling
+ *  wins and the panel takes what there is rather than pushing the transcript off the edge. */
+export function widthLimits(): { min: number; max: number } {
   const max = Math.max(
     WIDTH_FLOOR,
     Math.min(WIDTH_MAX, availableWidth() - TRANSCRIPT_MIN),
   );
-  return Math.min(max, Math.max(WIDTH_MIN, width));
+  return { min: Math.min(WIDTH_MIN, max), max };
+}
+
+export function clampWidth(width: number): number {
+  const { min, max } = widthLimits();
+  return Math.min(max, Math.max(min, width));
 }
 
 let storedWidth = Number(readLS(WIDTH_KEY)) || WIDTH_DEFAULT;

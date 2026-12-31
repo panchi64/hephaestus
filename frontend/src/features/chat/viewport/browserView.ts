@@ -1,10 +1,5 @@
-/**
- * The arithmetic between the operator's hands and the page they are driving.
- *
- * The frame is an image shown `object-fit: contain` in whatever box the pane gives it,
- * so it is letterboxed, and a pointer position on the element is not a position on the
- * page. Everything here is pure so the mapping can be checked without a browser.
- */
+/** The arithmetic between the operator's hands and the page they are driving. The frame is an
+ *  image fitted inside its element and set at its top, centred sideways. */
 
 import type { MouseButton } from "../data/browserInput";
 
@@ -40,11 +35,9 @@ export function mapPointer(
   if (frame.width <= 0 || frame.height <= 0) return null;
   const scale = Math.min(box.width / frame.width, box.height / frame.height);
   const shownW = frame.width * scale;
-  const shownH = frame.height * scale;
   const offsetX = box.left + (box.width - shownW) / 2;
-  const offsetY = box.top + (box.height - shownH) / 2;
   const rawX = (clientX - offsetX) / scale;
-  const rawY = (clientY - offsetY) / scale;
+  const rawY = (clientY - box.top) / scale;
   const inside =
     rawX >= 0 && rawX <= frame.width && rawY >= 0 && rawY <= frame.height;
   return {

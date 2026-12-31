@@ -26,6 +26,16 @@ export function boundaryReadout(
   };
 }
 
+/** The line's quiet parts, in order. An unfenced verdict is drawn apart, as a warning. */
+export function boundaryWords(readout: BoundaryReadout): string[] {
+  const { reach, ranWithNetwork, fence } = readout;
+  return [
+    reach ? reach[0].toUpperCase() + reach.slice(1) : "",
+    ranWithNetwork ? "Ran with network" : "",
+    fence === "fenced" ? "Fenced" : "",
+  ].filter(Boolean);
+}
+
 /** The refused host the operator can allow for the thread. Only a VM command has a
  *  machine whose egress is theirs to widen; a host-reach refusal gets no button. */
 export function allowableHost(facts: CommandBoundaryFacts): string | undefined {

@@ -155,6 +155,8 @@ export interface ComposerProps {
    *  current draft, then acknowledged via `onPrefillConsumed` so the caller can clear it. */
   prefill?: string | null;
   onPrefillConsumed?: () => void;
+  /** Hears every change to the text, for a caller that keeps it across a remount. */
+  onText?: (text: string) => void;
   placeholder?: string;
   /** `md` = docked input bar (default); `lg` = centered hero field. */
   size?: "md" | "lg";

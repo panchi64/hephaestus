@@ -1,4 +1,10 @@
-import { createMemo, createSignal, onSettled, Show } from "solid-js";
+import {
+  createMemo,
+  createSignal,
+  onSettled,
+  Show,
+  type Accessor,
+} from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   Button,
@@ -16,20 +22,31 @@ import {
 import type { ChatViewport } from "../useChatViewport";
 import { SURFACE_COUNT } from "../viewport/surfaceRenderers";
 import { isSurfaceId, surfaceSpec, type SurfaceId } from "../viewport/surfaces";
+import {
+  figuresShown,
+  isTight,
+  tabDetail,
+  type TabDetail,
+  type TabFace,
+} from "../viewport/tabLayout";
 
 /** The element a view is drawn in, which its tab points at. */
 export const surfacePanelId = (id: SurfaceId): string => `viewport-${id}`;
 
-/** What a labelled tab needs on average, and what the strip's own controls take. */
-const LABELLED_TAB = 104;
+/** The strip's own padding and its two buttons. */
 const CONTROLS = 80;
-/** What a full strip of marks takes beyond the figure it replaces. */
-const MARKS = 60;
 
-/** Where labels don't fit, unselected tabs keep glyph and figure and name themselves on hover.
- *  The strip never wraps or drops a tab. */
-export function ViewportTabs(props: { viewport: ChatViewport }): JSX.Element {
-  const vp = () => props.viewport;
+const marked = (viewport: ChatViewport, id: SurfaceId): boolean =>
+  viewport.needsOperator(id) || viewport.arrived(id);
+
+/** How much the tabs say at the strip's measured width. Held by the host, since the pane
+ *  bar names the view when its tab no longer can. */
+export function createTabDetail(viewport: () => ChatViewport): {
+  detail: Accessor<TabDetail>;
+  /** The views whose tab has room for its figure. */
+  figured: Accessor<ReadonlySet<SurfaceId>>;
+  stripRef: (el: HTMLDivElement) => void;
+} {
   let strip: HTMLDivElement | undefined;
   const [width, setWidth] = createSignal(Infinity);
   onSettled(() => {
@@ -40,11 +57,46 @@ export function ViewportTabs(props: { viewport: ChatViewport }): JSX.Element {
     observer.observe(strip);
     return () => observer.disconnect();
   });
-  const spare = createMemo(
-    () => width() - vp().tabs().length * LABELLED_TAB - CONTROLS,
-  );
-  const labelled = createMemo(() => spare() >= 0);
-  const roomForMarks = createMemo(() => spare() >= MARKS);
+  const faces = createMemo(() => {
+    const vp = viewport();
+    return vp.tabs().map((id): TabFace => {
+      const count = SURFACE_COUNT[id](vp);
+      return {
+        label: surfaceSpec(id).label,
+        figure: count?.text,
+        failed: count?.failed,
+        ticks: count?.ticks?.length,
+        marked: marked(vp, id),
+        selected: vp.visible()?.tab === id,
+      };
+    });
+  });
+  const detail = createMemo(() => tabDetail(faces(), width() - CONTROLS));
+  const figured = createMemo(() => {
+    const shown = figuresShown(faces(), detail(), width() - CONTROLS);
+    return new Set(
+      viewport()
+        .tabs()
+        .filter((_, i) => shown[i]),
+    );
+  });
+  return {
+    detail,
+    figured,
+    stripRef: (el) => {
+      strip = el;
+    },
+  };
+}
+
+/** Every tab at every width: where names don't fit, a tab names itself on hover. */
+export function ViewportTabs(props: {
+  viewport: ChatViewport;
+  detail: TabDetail;
+  figured: ReadonlySet<SurfaceId>;
+  stripRef: (el: HTMLDivElement) => void;
+}): JSX.Element {
+  const vp = () => props.viewport;
   const selected = (): SurfaceId | null => vp().visible()?.tab ?? null;
 
   const items = createMemo<TabItem[]>(() =>
@@ -56,8 +108,9 @@ export function ViewportTabs(props: { viewport: ChatViewport }): JSX.Element {
           <TabLabel
             id={id}
             viewport={props.viewport}
-            named={labelled() || selected() === id}
-            marked={roomForMarks()}
+            detail={props.detail}
+            figured={props.figured.has(id)}
+            selected={selected() === id}
           />
         ),
         name: accessibleName(vp(), id),
@@ -95,7 +148,7 @@ export function ViewportTabs(props: { viewport: ChatViewport }): JSX.Element {
   return (
     // Less the 6px the panel's frame sits in from the window, so its rule meets the title's.
     <div
-      ref={strip}
+      ref={(el) => props.stripRef(el)}
       data-strip=""
       class="flex h-[calc(var(--strip-h)-6px)] shrink-0 flex-col border-b border-line-strong"
     >
@@ -108,6 +161,7 @@ export function ViewportTabs(props: { viewport: ChatViewport }): JSX.Element {
       />
       <Tabs
         dense
+        tight={isTight(props.detail)}
         aria-label="Side panel views"
         class="min-h-0 flex-1 px-2"
         items={items()}
@@ -165,20 +219,34 @@ function accessibleName(viewport: ChatViewport, id: SurfaceId): string {
 function TabLabel(props: {
   id: SurfaceId;
   viewport: ChatViewport;
-  named: boolean;
-  /** There is room for one mark per item in place of the figure. */
-  marked: boolean;
+  detail: TabDetail;
+  figured: boolean;
+  selected: boolean;
 }): JSX.Element {
   const spec = () => surfaceSpec(props.id);
   const count = createMemo(() => SURFACE_COUNT[props.id](props.viewport));
+  const named = (): boolean =>
+    props.detail === "ticks" ||
+    props.detail === "names" ||
+    (props.selected && props.detail !== "glyphs");
+  const tight = (): boolean => isTight(props.detail);
+  /** The square's colour. A failure shows as one only where its figure has no room. */
+  const mark = (): string | undefined =>
+    props.viewport.needsOperator(props.id)
+      ? "bg-warn"
+      : !props.figured && count()?.failed
+        ? "bg-alert"
+        : props.viewport.arrived(props.id)
+          ? "bg-bright"
+          : undefined;
   const face = (): JSX.Element => (
-    <span class="flex items-center gap-1.5">
+    <span class="relative flex items-center gap-1.5">
       <Icon name={spec().icon} size={14} class="shrink-0" />
-      <Show when={props.named}>{spec().label}</Show>
-      <Show when={count()}>
+      <Show when={named()}>{spec().label}</Show>
+      <Show when={props.figured ? count() : undefined}>
         {(figure) => (
           <Show
-            when={props.marked ? figure().ticks : undefined}
+            when={props.detail === "ticks" ? figure().ticks : undefined}
             fallback={
               <Text
                 variant="micro"
@@ -199,24 +267,23 @@ function TabLabel(props: {
           </Show>
         )}
       </Show>
-      <Show
-        when={
-          props.viewport.needsOperator(props.id) ||
-          props.viewport.arrived(props.id)
-        }
-      >
-        <span
-          aria-hidden="true"
-          class={cx(
-            "size-1.5 shrink-0",
-            props.viewport.needsOperator(props.id) ? "bg-warn" : "bg-bright",
-          )}
-        />
+      <Show when={mark()}>
+        {(colour) => (
+          <span
+            aria-hidden="true"
+            class={cx(
+              "size-1.5 shrink-0",
+              colour(),
+              // Over the glyph's corner, where `tabWidth` gives it no room of its own.
+              tight() && "absolute -top-1 left-2",
+            )}
+          />
+        )}
       </Show>
     </span>
   );
   return (
-    <Show when={!props.named} fallback={face()}>
+    <Show when={!named()} fallback={face()}>
       <Tooltip label={spec().label} side="bottom">
         {face()}
       </Tooltip>

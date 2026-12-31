@@ -1,7 +1,11 @@
-import { createMemo, For, Show } from "solid-js";
+import { createMemo, For } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { cx } from "../cx";
-import { highlightCode, splitHighlightedLines } from "./codeHighlight";
+import {
+  highlightCode,
+  plainCode,
+  splitHighlightedLines,
+} from "./codeHighlight";
 import { fontStepSize } from "./fontScale";
 
 export interface CodeBlockProps {
@@ -19,6 +23,12 @@ export interface CodeBlockProps {
   fontStep?: number;
   /** Wraps long lines instead of the default horizontal scroll. Default false. */
   softWrap?: boolean;
+}
+
+/** One line of code from `codeHighlight`'s HTML, whose source is already escaped. The one
+ *  place that HTML reaches the page. */
+export function CodeLine(props: { html: string; class?: string }): JSX.Element {
+  return <div class={props.class} innerHTML={props.html || " "} />;
 }
 
 /** A monospace code view with a dim, tabular line-number gutter, syntax-highlighted
@@ -42,7 +52,7 @@ export function CodeBlock(props: CodeBlockProps): JSX.Element {
     <div
       ref={(el) => props.ref?.(el)}
       class={cx(
-        "h-full overflow-auto bg-surface font-mono text-body",
+        "scrollbar-thin h-full overflow-auto bg-surface font-mono text-body [font-variant-ligatures:none]",
         props.class,
       )}
       style={{ "font-size": `${size()}px` }}
@@ -55,31 +65,12 @@ export function CodeBlock(props: CodeBlockProps): JSX.Element {
                 <td class="select-none whitespace-nowrap px-3 py-0 text-right align-top text-dim tabular-nums">
                   {i() + 1}
                 </td>
-                <Show
-                  when={highlightedLines()?.[i()]}
-                  fallback={
-                    <td
-                      class={cx(
-                        "w-full py-0 pr-3 align-top text-text",
-                        cellWrap(),
-                      )}
-                    >
-                      {line || " "}
-                    </td>
-                  }
-                >
-                  {(html) => (
-                    <td
-                      class={cx(
-                        "w-full py-0 pr-3 align-top text-text",
-                        cellWrap(),
-                      )}
-                      // highlight.js-escaped token spans over our own line text,
-                      // never the operator's raw markup.
-                      innerHTML={html()}
-                    />
-                  )}
-                </Show>
+                <td class="w-full py-0 pr-3 align-top text-text">
+                  <CodeLine
+                    html={highlightedLines()?.[i()] || plainCode(line)}
+                    class={cellWrap()}
+                  />
+                </td>
               </tr>
             )}
           </For>

@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
+  answersOf,
   decisionsFor,
+  grantsIn,
   isOneClickPark,
   settlesImmediately,
   type Answer,
@@ -50,6 +52,13 @@ describe("decisionsFor", () => {
       { tool_call_id: "a", approved: true, scope: "conversation" },
       { tool_call_id: "b", approved: false, scope: "once", intent: "revise" },
     ]);
+  });
+
+  test("reads back as the same verdicts and grants", () => {
+    const calls = [call("a"), { ...call("b"), name: "web_fetch" }];
+    const decisions = decisionsFor(calls, given, scopeOf);
+    expect(answersOf(decisions)).toEqual(given);
+    expect(grantsIn(calls, decisions)).toEqual(["files_write_file"]);
   });
 
   test("leaves out calls not yet answered", () => {

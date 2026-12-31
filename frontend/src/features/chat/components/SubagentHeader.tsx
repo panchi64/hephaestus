@@ -1,6 +1,7 @@
-import { For, Show } from "solid-js";
+import { For, Show, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Button, cx, Icon, MetClock, Popover, Text, Tooltip } from "~/ui";
+import { cursorStep } from "~/ui/components/listCursor";
 import { isLive, subagentName, type Subagent } from "../data";
 import { fullness, gaugeTone, stateSpec } from "../subagentRoster";
 
@@ -95,17 +96,36 @@ export function SubagentActions(props: {
   );
 }
 
+// Outlives the switcher: picking another agent remounts the whole view.
+let pickedFromMenu: string | null = null;
+
 function AgentSwitcher(props: {
   agent: Subagent;
   roster: Subagent[];
   parentOf: (agent: Subagent) => string;
   onSelect: (id: string) => void;
 }): JSX.Element {
+  let trigger: HTMLButtonElement | undefined;
+  onSettled(() => {
+    if (pickedFromMenu !== props.agent.id) return;
+    pickedFromMenu = null;
+    trigger?.focus();
+  });
+  const pick = (id: string): void => {
+    if (id !== props.agent.id) pickedFromMenu = id;
+    props.onSelect(id);
+  };
   const name = (): JSX.Element => (
     <Text variant="body" tone="bright" class="min-w-0 truncate">
       {subagentName(props.agent)}
     </Text>
   );
+  const openByKey = (e: KeyboardEvent, open: () => void): void => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    e.stopPropagation();
+    open();
+  };
   return (
     <Show
       when={props.roster.length > 1}
@@ -113,14 +133,18 @@ function AgentSwitcher(props: {
     >
       <Popover
         class="max-w-full"
-        panelClass="max-w-96 overflow-y-auto py-1"
+        panelClass="w-64 overflow-y-auto py-1"
         trigger={({ open, setOpen }) => (
           <button
+            ref={(el) => {
+              trigger = el;
+            }}
             type="button"
             aria-haspopup="menu"
             aria-expanded={open() ? "true" : "false"}
             title={subagentName(props.agent)}
             onClick={() => setOpen(true)}
+            onKeyDown={(e) => openByKey(e, () => setOpen(true))}
             class="flex h-6 max-w-full min-w-0 items-center gap-1 px-1 hover:bg-raised"
           >
             {name()}
@@ -128,50 +152,110 @@ function AgentSwitcher(props: {
           </button>
         )}
         panel={({ close }) => (
-          <div role="menu" aria-label="Sub-agents">
-            <For each={props.roster} keyed={(each) => each.id}>
-              {(each) => {
-                const current = () => each().id === props.agent.id;
-                const spec = () => stateSpec(each(), props.parentOf(each()));
-                return (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    aria-current={current() ? "true" : undefined}
-                    onClick={() => {
-                      close();
-                      props.onSelect(each().id);
-                    }}
-                    class={cx(
-                      "flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-raised",
-                      current() && "heph-selected-edge bg-raised",
-                    )}
-                  >
-                    <span
-                      aria-hidden="true"
-                      class={cx("size-2 shrink-0", spec().glyph)}
-                    />
-                    <Text
-                      variant="label"
-                      tone={current() ? "bright" : "default"}
-                      class="min-w-0 truncate"
-                    >
-                      {subagentName(each())}
-                    </Text>
-                    <Text
-                      variant="micro"
-                      tone={spec().tone}
-                      class="ml-auto shrink-0 pl-3"
-                    >
-                      {spec().word}
-                    </Text>
-                  </button>
-                );
-              }}
-            </For>
-          </div>
+          <AgentMenu
+            agent={props.agent}
+            roster={props.roster}
+            parentOf={props.parentOf}
+            onSelect={pick}
+            close={close}
+          />
         )}
       />
     </Show>
+  );
+}
+
+/** Escape and the return of focus to the trigger are the popover's. */
+function AgentMenu(props: {
+  agent: Subagent;
+  roster: Subagent[];
+  parentOf: (agent: Subagent) => string;
+  onSelect: (id: string) => void;
+  close: () => void;
+}): JSX.Element {
+  let menu: HTMLDivElement | undefined;
+  // The panel is hidden until it is placed, and a hidden element takes no focus.
+  onSettled(() => {
+    let frame = 0;
+    let tries = 0;
+    const focusCurrent = (): void => {
+      const current = menu?.querySelector<HTMLElement>("[aria-current]");
+      current?.focus();
+      if (document.activeElement !== current && ++tries < 10)
+        frame = requestAnimationFrame(focusCurrent);
+    };
+    frame = requestAnimationFrame(focusCurrent);
+    return () => cancelAnimationFrame(frame);
+  });
+
+  const onKeyDown = (e: KeyboardEvent): void => {
+    // Focus goes back to the trigger first, so that Tab carries on from there.
+    if (e.key === "Tab") {
+      props.close();
+      return;
+    }
+    const items = [
+      ...(menu?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []),
+    ];
+    const next = cursorStep(
+      e.key,
+      items.indexOf(document.activeElement as HTMLElement),
+      items.length,
+    );
+    if (next === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    items[next]?.focus();
+  };
+
+  return (
+    <div
+      ref={(el) => {
+        menu = el;
+      }}
+      role="menu"
+      aria-label="Sub-agents"
+      onKeyDown={onKeyDown}
+    >
+      <For each={props.roster} keyed={(each) => each.id}>
+        {(each) => {
+          const current = () => each().id === props.agent.id;
+          const spec = () => stateSpec(each(), props.parentOf(each()));
+          return (
+            <button
+              type="button"
+              role="menuitem"
+              tabindex="-1"
+              aria-current={current() ? "true" : undefined}
+              onClick={() => {
+                props.close();
+                props.onSelect(each().id);
+              }}
+              class={cx(
+                "flex w-full items-start gap-2 px-3 py-1.5 text-left hover:bg-raised focus-visible:bg-raised",
+                current() && "heph-selected-edge bg-raised",
+              )}
+            >
+              <span
+                aria-hidden="true"
+                class={cx("mt-1 size-2 shrink-0", spec().glyph)}
+              />
+              <span class="flex min-w-0 flex-col">
+                <Text
+                  variant="label"
+                  tone={current() ? "bright" : "default"}
+                  class="truncate"
+                >
+                  {subagentName(each())}
+                </Text>
+                <Text variant="micro" tone={spec().tone}>
+                  {spec().word}
+                </Text>
+              </span>
+            </button>
+          );
+        }}
+      </For>
+    </div>
   );
 }

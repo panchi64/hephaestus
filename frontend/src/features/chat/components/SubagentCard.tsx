@@ -63,9 +63,10 @@ export function SubagentCard(props: {
           aria-hidden="true"
           class={cx("mt-1.5 size-2 shrink-0", state().glyph)}
         />
-        <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+        {/* Under `@md` the readouts are a line below the name; above it, a side column. */}
+        <span class="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] content-start gap-y-0.5 @md:grid-cols-[minmax(0,1fr)_3.5rem] @md:gap-x-2">
           {/* Wraps, so a narrow panel moves the state below the name, not over it. */}
-          <span class="flex min-w-0 flex-wrap items-baseline gap-x-2">
+          <span class="flex min-w-0 flex-wrap items-baseline gap-x-2 @md:col-start-1">
             <Text variant="label" tone="bright" class="max-w-full truncate">
               {subagentName(s())}
             </Text>
@@ -73,10 +74,42 @@ export function SubagentCard(props: {
               {state().word}
             </Text>
           </span>
+          <span class="flex items-center gap-2 @md:col-start-2 @md:row-span-3 @md:row-start-1 @md:flex-col @md:items-end @md:gap-1">
+            <MetClock
+              startedAt={s().startedAt}
+              endedAt={s().endedAt}
+              variant="micro"
+              tone="dim"
+              prefix={false}
+            />
+            {/* `!== null`: one that has just started rounds to 0, which is falsy. */}
+            <Show when={full() !== null}>
+              <Text
+                variant="micro"
+                tone={tone() === "default" ? "dim" : tone()}
+                class="tabular-nums"
+              >
+                {full()}%
+              </Text>
+              <span
+                role="meter"
+                aria-valuenow={full() ?? 0}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-label="Context used"
+                class="relative h-0.5 w-14 bg-line"
+              >
+                <span
+                  class={cx("absolute inset-y-0 left-0", GAUGE_FILL[tone()])}
+                  style={{ width: `${full() ?? 0}%` }}
+                />
+              </span>
+            </Show>
+          </span>
           <Text
             variant="body"
             tone={isLive(s()) ? "default" : "dim"}
-            class="line-clamp-1 break-words"
+            class="line-clamp-2 break-words @md:col-start-1"
           >
             {s().task}
           </Text>
@@ -84,42 +117,10 @@ export function SubagentCard(props: {
             <Text
               variant="micro"
               tone={s().status === "failed" ? "alert" : "dim"}
-              class="truncate"
+              class="truncate @md:col-start-1"
             >
               {nowLine(s())}
             </Text>
-          </Show>
-        </span>
-        <span class="flex w-14 shrink-0 flex-col items-end gap-1">
-          <MetClock
-            startedAt={s().startedAt}
-            endedAt={s().endedAt}
-            variant="micro"
-            tone="dim"
-            prefix={false}
-          />
-          {/* `!== null`: one that has just started rounds to 0, which is falsy. */}
-          <Show when={full() !== null}>
-            <Text
-              variant="micro"
-              tone={tone() === "default" ? "dim" : tone()}
-              class="tabular-nums"
-            >
-              {full()}%
-            </Text>
-            <span
-              role="meter"
-              aria-valuenow={full() ?? 0}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-label="Context used"
-              class="relative h-0.5 w-full bg-line"
-            >
-              <span
-                class={cx("absolute inset-y-0 left-0", GAUGE_FILL[tone()])}
-                style={{ width: `${full() ?? 0}%` }}
-              />
-            </span>
           </Show>
         </span>
       </button>

@@ -1,0 +1,24 @@
+/* DiffView's rows. The tint and the edge say added or removed; the code keeps its own
+   colours, which hold 4.5:1 on both tints (contrast.test.ts). The edge is an inset shadow,
+   so it costs no layout. */
+.heph-diff-add {
+  --diff-accent: var(--accent-nominal);
+}
+.heph-diff-del {
+  --diff-accent: var(--accent-alert);
+}
+.heph-diff-add,
+.heph-diff-del {
+  background: color-mix(in srgb, var(--diff-accent) 10%, var(--surface));
+  box-shadow: inset 2px 0 0 var(--diff-accent);
+}
+/* The words that changed inside an edited line. */
+.heph-diff-add mark,
+.heph-diff-del mark {
+  background: color-mix(in srgb, var(--diff-accent) 30%, var(--surface));
+  color: var(--text-bright);
+}
+.heph-diff-add mark *,
+.heph-diff-del mark * {
+  color: inherit;
+}

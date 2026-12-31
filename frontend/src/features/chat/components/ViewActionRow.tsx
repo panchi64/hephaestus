@@ -13,7 +13,7 @@ import { activeDownload, triggerDownload } from "../viewport/downloadRegistry";
 const FONT_MIN = -2;
 const FONT_MAX = 2;
 
-/** One control, described once and drawn two ways — inline, or as a menu row. */
+/** One control, drawn inline or as a menu row. */
 interface ViewAction {
   /** Spoken name, and the menu row's label. Reactive where it names a state. */
   label: () => string;
@@ -31,7 +31,7 @@ interface ViewAction {
   onSelect: () => void;
 }
 
-/** The wide row and the narrow `···` menu are built from one list, so they can't drift apart. */
+/** The view's actions: inline where the pane bar holds them all, else under `···`. */
 export function ViewActionRow(props: {
   keeper?: boolean;
   onKeeper?: () => void;
@@ -44,8 +44,7 @@ export function ViewActionRow(props: {
   fullscreen: boolean;
   onToggleFullscreen: () => void;
 }): JSX.Element {
-  // Built once with reactive fields, so a font step re-renders a button's state
-  // rather than replacing the button — which would drop keyboard focus mid-press.
+  // Built once with reactive fields: replacing a button would drop keyboard focus mid-press.
   const actions: ViewAction[] = [
     {
       label: () => "Download",
@@ -134,12 +133,12 @@ export function ViewActionRow(props: {
 
   return (
     <>
-      <div class="hidden shrink-0 items-center gap-1 @md/pane:flex">
+      <div class="hidden shrink-0 items-center gap-1 @2xl/pane:flex">
         <For each={actions}>
           {(a) => <Show when={shown(a)}>{inline(a)}</Show>}
         </For>
       </div>
-      <div class="@md/pane:hidden">
+      <div class="@2xl/pane:hidden">
         <Menu
           items={menuItems()}
           trigger={

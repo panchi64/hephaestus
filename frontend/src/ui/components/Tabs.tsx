@@ -23,6 +23,8 @@ export interface TabsProps {
   fill?: boolean;
   /** Tighter tabs, for a strip that holds many. */
   dense?: boolean;
+  /** Tabs set edge to edge, for a strip of glyphs in a narrow panel. */
+  tight?: boolean;
   /** Controls parked at the end of the strip, outside the tablist. */
   trailing?: JSX.Element;
   /** A filling strip's side inset; `md` matches a region whose rows sit at 12px. */
@@ -73,7 +75,10 @@ export function Tabs(props: TabsProps): JSX.Element {
     >
       <div
         ref={list}
-        class="scrollbar-thin flex min-w-0 flex-1 items-stretch gap-1 overflow-x-auto"
+        class={cx(
+          "scrollbar-thin flex min-w-0 flex-1 items-stretch overflow-x-auto",
+          !props.tight && "gap-1",
+        )}
         role="tablist"
         aria-label={props["aria-label"]}
         onKeyDown={onKeyDown}
@@ -99,7 +104,7 @@ export function Tabs(props: TabsProps): JSX.Element {
                 class={cx(
                   "py-2 text-label font-mono whitespace-nowrap",
                   "outline-none focus-visible:shadow-focus",
-                  props.dense ? "px-2" : "px-3",
+                  props.tight ? "px-1.5" : props.dense ? "px-2" : "px-3",
                   props.fill && "min-w-0 flex-1",
                   active()
                     ? "heph-selected-edge-b bg-raised text-bright font-medium"

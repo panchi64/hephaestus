@@ -1,17 +1,9 @@
 import { For, Show, createMemo, createSignal, refresh } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import {
-  Button,
-  Collapse,
-  DiffView,
-  Icon,
-  Resource,
-  Text,
-  confirm,
-  type TextTone,
-} from "~/ui";
+import { Button, DiffView, Resource, Text, confirm } from "~/ui";
 import { plural } from "~/lib/format";
 import { couldnt } from "../couldnt";
+import { changeWord, emptyDiffNote } from "../fileChanges";
 import { putBackDetail } from "../putBack";
 import {
   fetchChangeDiff,
@@ -21,16 +13,9 @@ import {
   type RevertReport,
 } from "../data";
 import { threadToast, whileShown } from "../whileShown";
-
-/** Unlike a worktree's branch, these edits are already in the operator's working copy, so
- *  there is nothing to merge: they are kept or put back. */
-
-const STATUS: Record<ChangedFile["status"], { word: string; tone: TextTone }> =
-  {
-    added: { word: "ADD", tone: "nominal" },
-    modified: { word: "MOD", tone: "default" },
-    deleted: { word: "DEL", tone: "alert" },
-  };
+import { ChangeFileRow, type OpenFiles } from "./ChangeFileRow";
+import { ChangesSection } from "./ChangesSection";
+import { FolderLabel } from "./surfaceChrome";
 
 const NOT_READ = { path: "", patch: null };
 
@@ -44,108 +29,94 @@ function toastReport(thread: string, report: RevertReport): void {
   }
 }
 
-function ChangeRow(props: {
+function ProjectFile(props: {
   conversationId: string;
   file: ChangedFile;
   busy: boolean;
+  open: boolean;
+  onToggle: () => void;
   onRevert: () => void;
   fontStep?: number;
   softWrap?: boolean;
 }): JSX.Element {
-  const [open, setOpen] = createSignal(false);
   const diff = createMemo(() =>
-    open() ? fetchChangeDiff(props.conversationId, props.file.id) : NOT_READ,
+    props.open
+      ? fetchChangeDiff(props.conversationId, props.file.id)
+      : NOT_READ,
   );
-  const status = () => STATUS[props.file.status];
-  const done = () => props.file.reverted;
   return (
-    <div class="border-b border-line">
-      <div class="flex min-w-0 items-center gap-2 px-3 py-2">
-        <button
-          type="button"
-          onClick={() => setOpen(!open())}
-          aria-expanded={open() ? "true" : "false"}
-          class="flex min-w-0 flex-1 items-baseline gap-2 text-left hover:text-bright"
-        >
-          <Text
-            variant="meta"
-            tone={done() ? "dim" : status().tone}
-            class="w-10 shrink-0"
-          >
-            {done() ? "BACK" : status().word}
+    <ChangeFileRow
+      path={props.file.path}
+      status={
+        props.file.reverted
+          ? { word: "Put back", tone: "dim" }
+          : changeWord(props.file.status)
+      }
+      past={props.file.reverted}
+      gone={props.file.status === "deleted" && !props.file.reverted}
+      detail={
+        props.file.revertible ? undefined : (
+          <Text variant="caption" tone="dim">
+            Can't put back: it was too large to keep a copy
           </Text>
-          <Text
-            variant="body"
-            tone={done() ? "dim" : "bright"}
-            class="min-w-0 flex-1 truncate"
+        )
+      }
+      aside={
+        props.file.revertible && !props.file.reverted ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={props.busy}
+            onClick={() => props.onRevert()}
+            aria-label={`Put back ${props.file.path}`}
           >
-            {props.file.path}
-          </Text>
-          <Icon
-            name={open() ? "chevron-down" : "chevron-right"}
-            size={12}
-            class="shrink-0 text-dim"
-          />
-        </button>
-        <Show
-          when={props.file.revertible}
-          fallback={
-            <Text variant="meta" tone="dim" class="shrink-0">
-              NO COPY
-            </Text>
-          }
-        >
-          <Show when={!done()}>
-            <Button
-              variant="ghost"
-              disabled={props.busy}
-              onClick={() => props.onRevert()}
-              aria-label={`Put back ${props.file.path}`}
-            >
-              Put back
-            </Button>
-          </Show>
-        </Show>
-      </div>
-      <Collapse open={open()}>
-        <div class="border-t border-line">
-          <Resource
-            data={diff}
-            loadingLabel="Reading…"
-            errorMessage="Couldn't read this change"
-            onRetry={() => void refresh(diff)}
+            Put back
+          </Button>
+        ) : undefined
+      }
+      open={props.open}
+      onToggle={props.onToggle}
+    >
+      <Resource
+        data={diff}
+        loadingLabel="Reading…"
+        errorMessage="Couldn't read this change"
+        onRetry={() => void refresh(diff)}
+      >
+        {(read) => (
+          <Show
+            when={read().patch}
+            fallback={
+              <Text as="p" variant="caption" tone="dim" class="px-3 py-2">
+                {read().patch === ""
+                  ? emptyDiffNote(props.file)
+                  : "Not a text file, so there is nothing to compare."}
+              </Text>
+            }
           >
-            {(read) => (
-              <Show
-                when={read().patch}
-                fallback={
-                  <Text variant="caption" tone="dim" class="block px-3 py-2">
-                    Not a text file.
-                  </Text>
-                }
-              >
-                {(patch) => (
-                  <DiffView
-                    diff={patch()}
-                    file={props.file.path}
-                    layout="hunks"
-                    fontStep={props.fontStep}
-                    softWrap={props.softWrap}
-                    class="max-h-80"
-                  />
-                )}
-              </Show>
+            {(patch) => (
+              <DiffView
+                flow
+                diff={patch()}
+                file={props.file.path}
+                fontStep={props.fontStep}
+                softWrap={props.softWrap}
+              />
             )}
-          </Resource>
-        </div>
-      </Collapse>
-    </div>
+          </Show>
+        )}
+      </Resource>
+    </ChangeFileRow>
   );
 }
 
+/** What the thread changed in the operator's own folders. Unlike a branch, there is nothing
+ *  to merge: each edit is already in their copy, to be kept or put back. */
 export function ProjectChangesList(props: {
   conversationId: string;
   projects: ProjectChanges[];
+  /** Keyed by the change's id. */
+  open: OpenFiles;
   onChanged: () => void;
   fontStep?: number;
   softWrap?: boolean;
@@ -199,45 +170,51 @@ export function ProjectChangesList(props: {
   };
 
   return (
-    <div class="flex min-h-0 flex-col">
-      <div class="flex shrink-0 flex-wrap items-center gap-2 px-3 py-2">
-        <Text variant="caption" tone="dim" class="min-w-0 flex-1">
-          Changed in your own project folders. These edits are already in your
-          working copy.
+    <ChangesSection
+      title="In your folders"
+      summary={
+        <Text variant="caption" tone="dim">
+          These edits are already in your working copy.
         </Text>
+      }
+      action={
         <Button
           variant="danger"
+          size="sm"
           disabled={busy() || pending().length === 0}
           onClick={() => void revertAll()}
         >
           Put all back
         </Button>
-      </div>
+      }
+    >
       {/* Keyed by id: a re-read must not close the diffs that are open. */}
       <For each={props.projects} keyed={(project) => project.projectId}>
         {(project) => (
-          <>
-            <div class="flex items-baseline gap-2 border-y border-line bg-raised px-3 py-1">
-              <Text variant="plate">{project().name}</Text>
-              <Text variant="micro" tone="dim" class="min-w-0 truncate">
-                {project().homePath}
+          <div>
+            <div class="flex items-baseline gap-2 border-b border-line px-3 pt-3 pb-1">
+              <Text as="h4" variant="plate" tone="dim" class="shrink-0">
+                {project().name}
               </Text>
+              <FolderLabel path={project().homePath} />
             </div>
             <For each={project().files} keyed={(file) => file.id}>
               {(file) => (
-                <ChangeRow
+                <ProjectFile
                   conversationId={props.conversationId}
                   file={file()}
                   busy={busy()}
+                  open={props.open.has(file().id)}
+                  onToggle={() => props.open.toggle(file().id)}
                   onRevert={() => void revertOne(file())}
                   fontStep={props.fontStep}
                   softWrap={props.softWrap}
                 />
               )}
             </For>
-          </>
+          </div>
         )}
       </For>
-    </div>
+    </ChangesSection>
   );
 }

@@ -15,8 +15,9 @@ import {
   type ReportSource,
   type Subagent,
 } from "../data";
-import { FileList } from "./DiffSurface";
-import { SurfaceSection } from "./surfaceChrome";
+import { ChangedFiles } from "./ChangedFiles";
+import { createOpenFiles } from "./ChangeFileRow";
+import { SurfaceBody, SurfaceSection } from "./surfaceChrome";
 
 const CONFIDENCE: Record<string, TextTone> = {
   high: "nominal",
@@ -190,6 +191,7 @@ export function SubagentChanges(props: {
   fontStep: number;
   softWrap: boolean;
 }): JSX.Element {
+  const openFiles = createOpenFiles();
   const [retries, setRetries] = createSignal(0);
   const conversationId = createMemo(() => props.agent.conversationId);
   const open = createMemo(() => props.agent.branchState === "open");
@@ -236,12 +238,17 @@ export function SubagentChanges(props: {
                 }
               >
                 <div class="min-h-0 flex-1">
-                  <FileList
-                    files={diff().files}
-                    patch={diff().patch}
-                    fontStep={props.fontStep}
-                    softWrap={props.softWrap}
-                  />
+                  <SurfaceBody flush>
+                    <div>
+                      <ChangedFiles
+                        files={diff().files}
+                        patch={diff().patch}
+                        open={openFiles}
+                        fontStep={props.fontStep}
+                        softWrap={props.softWrap}
+                      />
+                    </div>
+                  </SurfaceBody>
                 </div>
               </Show>
             )}

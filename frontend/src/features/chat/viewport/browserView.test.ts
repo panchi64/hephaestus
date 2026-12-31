@@ -33,23 +33,22 @@ describe("mapPointer", () => {
     });
   });
 
-  test("a tall box letterboxes top and bottom", () => {
-    // 640 wide shows the 16:9 page 360 tall, centred in 640 of height.
+  test("a tall box sets the page at its top, with the bar below", () => {
+    // 640 wide shows the 16:9 page 360 tall, in 640 of height.
     const box = { left: 10, top: 20, width: 640, height: 640 };
-    const top = 20 + (640 - 360) / 2;
-    expect(mapPointer(box, frame, 10, top)).toEqual({
+    expect(mapPointer(box, frame, 10, 20)).toEqual({
       x: 0,
       y: 0,
       inside: true,
     });
-    expect(mapPointer(box, frame, 10 + 640, top + 360)).toEqual({
+    expect(mapPointer(box, frame, 10 + 640, 20 + 360)).toEqual({
       x: 1280,
       y: 720,
       inside: true,
     });
-    const bar = mapPointer(box, frame, 330, 25);
+    const bar = mapPointer(box, frame, 330, 500);
     expect(bar?.inside).toBe(false);
-    expect(bar?.y).toBe(0);
+    expect(bar?.y).toBe(720);
   });
 
   test("a wide box letterboxes left and right", () => {

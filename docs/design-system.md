@@ -574,9 +574,21 @@ The atomic unit. A `label` (`text-dim`) above or beside its value (`text-bright`
 
 ### 10.2a The side panel
 
-**Labelled tabs, one view at a time** (`ViewportTabs`). A tab is glyph, name and figure, always in the same order. Where the names don't fit, the unselected tabs keep glyph and figure and name themselves in a tip; the strip never wraps or drops a tab. A square on a tab means only two things: amber, something in that view needs the operator; red, something failed.
+**Labelled tabs, one view at a time** (`ViewportTabs`). A tab is glyph, name and figure, always in the same order. Every tab is on screen at every width: the strip never wraps, scrolls or drops one, and says less instead (`viewport/tabLayout.ts`). The unselected tabs lose their names first and name themselves in a tip, then the figures there is no room for. At the narrowest the selected tab is a glyph too, and the bar below names the view. A square on a tab means amber, something in that view needs the operator; red, something failed and its figure has no room; white, something new.
 
-**Only the operator changes the width.** One stored width, 480px to start and 420px at least, changed by dragging the edge and reset by double-clicking it. A window too narrow for both squeezes it, down to 320px, without changing the stored width. No view has a width of its own, so nothing moves when a tab is switched.
+**One bar per view** (`PaneFrame`). Its status or figures are at the left and its controls at the right, wrapping to a second line only when they have to. A view draws no header row of its own.
+
+**One scroller per view** (`SurfaceBody`). The scroller and the column inside it are two elements: a column with a fixed height squeezes its rows and cuts their text before it scrolls. Nothing inside a list scrolls on its own; long content shows its last lines and a "Show all" button. *Check: `panelCrush.smoke.test.ts`.*
+
+**Rows** (`SurfaceCard`, `ChangeFileRow`) open from an arrow at the left. The headline is the thing itself, a command or a page's name, and its state and time drop under it in a narrow pane. A path shows its file name first, and its folder is cut from the start (`PathLabel`).
+
+**Three widths**, by container query: a row fits on one line from `@md` (448px), two columns from `@xl` (576px), and a wide layout from `@4xl` (896px).
+
+**A plan is read as one document** (`PlanSurface`): title, body and numbered steps, all at the reading size in a column of at most 640px. A wide pane adds a list of its sections. It is answered in one place: in the composer's slot, or under the plan where the panel covers the chat.
+
+**A diff keeps the code's own colours** (`DiffView`). A changed line has a tinted row, an edge and a sign, and only the changed words of an edited line are marked. Lines too different to be an edit get the tint alone. A line shows one number. Its old one stands beside it only where the two differ, and not in a narrow pane. It is side by side from 896px. A file's status is a whole word (Added, Renamed), and an ordinary edit goes unnamed in a narrow pane.
+
+**Only the operator changes the width.** One stored width, 480px to start and 420px at least, changed by dragging the edge and reset by double-clicking it or pressing Enter on it. A window too narrow for both squeezes it, down to 320px, without changing the stored width. No view has a width of its own, so nothing moves when a tab is switched.
 
 **A second view only on request.** "Show below" in a tab's menu puts one view under another, with a named header and its own close. The panel never splits itself. When it is too short for two, it draws the one last worked in, the other's tab brings that one up, and the pin returns with the room.
 
@@ -912,7 +924,7 @@ Small graphics that stand in for a number or a phrase. Three rules hold for all 
 - **Its exact value is one step away:** on hover, and always in its accessible name.
 - **Colour means what it means everywhere (§5).** A mark is grey unless something is live or wrong.
 
-**Diff bar** (`DiffBar`). Lines added against removed, as a green and a red run. Under the pointer the numbers take the bar's place, with no tip. They also show while the control around it has keyboard focus, and always where nothing can hover. The bar is exactly as wide as its numbers, so the swap moves nothing. A side with no lines is left out.
+**Diff bar** (`DiffBar`). Lines added against removed, as a green and a red run. Under the pointer the numbers take the bar's place, with no tip. They also show while the control around it has keyboard focus, and always where nothing can hover. The bar is exactly as wide as its numbers, so the swap moves nothing. In a list of files the numbers stay beside the bar (`figures`), since they are compared row by row. A side with no lines is left out.
 
 **Tick strip** (`TickStrip`). One mark per item, oldest first: bars for the steps of a run, squares for a list of tasks or a routine's last runs. Done is grey, live blinks in `info`, still to do is an outline, and failed is red. A failure that later work got past is hollow, because it no longer needs anyone. Past 24 marks the earlier ones become `+17`, and past 8 tasks the figure `3/12` says it better. Context the chassis put into a run is not a step and has no mark. Pointing at a mark names it.
 

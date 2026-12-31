@@ -25,13 +25,8 @@ import { SubagentCard } from "./SubagentCard";
 import { SubagentDetail } from "./SubagentDetail";
 import { SurfaceBody } from "./surfaceChrome";
 
-/**
- * The sub-agents a thread has launched, and the view of the one that is open.
- *
- * Rows keep launch order, and only the stopped ones fold away: a finish or a failure is
- * what the operator comes here to read. The open view takes the list's place, since a live
- * transcript unfolding under its row would push the next row from under the cursor.
- */
+/** The thread's sub-agents in launch order, and the open one. It takes the list's place: a
+ *  transcript unfolding under its row would push the next row from under the cursor. */
 export function SubagentsSurface(props: {
   viewport: ChatViewport;
 }): JSX.Element {

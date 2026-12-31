@@ -32,6 +32,44 @@ export function highlightCode(code: string, lang: string): string | null {
   }
 }
 
+/** `code` as HTML that shows it verbatim, for a line with no highlighting. */
+export const plainCode = (code: string): string =>
+  code
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+
+/** Wraps stretches of one line's HTML in `<mark>`, given as offsets into its text. A mark
+ *  closes and reopens around the tags it meets, so the markup stays balanced. */
+export function markRanges(
+  html: string,
+  ranges: readonly { from: number; to: number }[],
+): string {
+  if (ranges.length === 0) return html;
+  let out = "";
+  let at = 0;
+  let next = 0;
+  let marking = false;
+  const mark = (on: boolean): void => {
+    if (on !== marking) out += on ? "<mark>" : "</mark>";
+    marking = on;
+  };
+  for (const [part] of html.matchAll(/<[^>]*>|&[^;]+;|[^<&]/gu)) {
+    if (part.startsWith("<")) {
+      mark(false);
+      out += part;
+      continue;
+    }
+    while (next < ranges.length && at >= ranges[next].to) next++;
+    mark(next < ranges.length && at >= ranges[next].from);
+    out += part;
+    at += part.startsWith("&") && part.length > 1 ? 1 : part.length;
+  }
+  mark(false);
+  return out;
+}
+
 const SPAN_TAG = /<span[^>]*>|<\/span>/g;
 
 /** Splits `highlightCode` output into one balanced HTML string per source line. A span

@@ -1,4 +1,4 @@
-import { createMemo, createSignal, Show } from "solid-js";
+import { createMemo, createSignal, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
   ActionButtons,
@@ -45,7 +45,9 @@ export function ParkDock(props: {
   /** Listed here: the dock holds its usual slot, and it lands on the same resume. */
   inbox?: InboxState;
   inboxActions?: InboxActions;
-  /** Unset where there is no viewport (a compare pane). */
+  /** What the submitted plan is called, once its record is read. */
+  planTitle?: string;
+  /** Unset where there is no viewport (a compare pane), or the plan is on screen. */
   onReadPlan?: () => void;
   /** The sub-agent asking, when it isn't the thread's own. */
   who?: string;
@@ -62,7 +64,7 @@ export function ParkDock(props: {
     return at?.kind === "question" ? at : undefined;
   };
   const isLast = () => index() >= pages().length - 1;
-  const [submitting, setSubmitting] = createSignal(false);
+  const submitting = (): boolean => props.park.answering;
 
   const setReply = (callId: string, at: number, reply: QuestionReply) => {
     const current = props.draft.replies[callId] ?? [];
@@ -109,22 +111,17 @@ export function ParkDock(props: {
     settled?: ApprovalDecision[],
   ): Promise<boolean> {
     if ((!settled && !ready()) || submitting()) return false;
-    setSubmitting(true);
-    try {
-      return await props.onSubmit({
-        decisions:
-          props.park.approvals.length > 0
-            ? (settled ?? props.draft.decisions).map((d) =>
-                !d.approved && d.intent === "revise" && note
-                  ? { ...d, message: note }
-                  : d,
-              )
-            : [],
-        answers: answersFor(props.park, props.draft.replies),
-      });
-    } finally {
-      setSubmitting(false);
-    }
+    return props.onSubmit({
+      decisions:
+        props.park.approvals.length > 0
+          ? (settled ?? props.draft.decisions).map((d) =>
+              !d.approved && d.intent === "revise" && note
+                ? { ...d, message: note }
+                : d,
+            )
+          : [],
+      answers: answersFor(props.park, props.draft.replies),
+    });
   }
 
   const title = (): string => (props.who ? `${props.who} · ${ask()}` : ask());
@@ -197,12 +194,14 @@ export function ParkDock(props: {
             )}
           </Show>
 
-          {/* Hidden, never unmounted, off its page: the cards hold their verdicts locally, so
-              a remount would show nothing chosen and the next click would drop the rest. */}
+          {/* Hidden rather than unmounted off its page, so an open call stays open. */}
           <Show when={props.park.approvals.length > 0}>
             <div class={{ hidden: page()?.kind !== "approvals" }}>
               <ApprovalPanel
                 approvals={props.park.approvals}
+                given={props.draft.decisions}
+                planTitle={props.planTitle}
+                answering={submitting()}
                 named={props.park.approvals.length === 1}
                 /* The keys work from anywhere on the page, and sub-agents' asks replace
                    each other unprompted: a press meant for one would settle the next. */
@@ -218,15 +217,13 @@ export function ParkDock(props: {
             </div>
           </Show>
 
-          {/* Only a revision needs words now, as it resumes the same turn. No `storageKey`:
-              the note is not a draft of the next message. */}
+          {/* Only a revision needs words now, as it resumes the same turn. */}
           <Show when={revising() && isLast()}>
             <div class="border-t border-line px-3 py-3">
-              <Composer
-                bare
-                autofocus
-                sendLabel="Revise"
-                placeholder="What should change about this plan?"
+              <RevisionNote
+                note={props.draft.note}
+                onNote={(note) => props.onDraft({ note })}
+                sending={submitting()}
                 sendBlocked={sendBlocked()}
                 onSend={(text) => submit(text)}
               />
@@ -257,5 +254,37 @@ export function ParkDock(props: {
         </Show>
       </ActionFrame>
     </div>
+  );
+}
+
+/** What should change about the plan. The dock's draft holds the words, since this unmounts
+ *  with every page and every move of the dock. No `storageKey`: they are not a draft of the
+ *  next message. */
+function RevisionNote(props: {
+  note: string;
+  onNote: (note: string) => void;
+  sending: boolean;
+  sendBlocked: string | null;
+  onSend: (text: string) => Promise<boolean>;
+}): JSX.Element {
+  const [held, setHeld] = createSignal<string | null>(
+    untrack(() => props.note) || null,
+  );
+  return (
+    <Composer
+      bare
+      autofocus
+      sendLabel="Revise"
+      placeholder="What should change about this plan?"
+      sendBlocked={props.sendBlocked}
+      prefill={held()}
+      onPrefillConsumed={() => setHeld(null)}
+      onText={(note) => {
+        // Empty until the held words are in the field, and again once they are sent, when
+        // the draft keeps them in case the send fails.
+        if (held() === null && (note || !props.sending)) props.onNote(note);
+      }}
+      onSend={props.onSend}
+    />
   );
 }

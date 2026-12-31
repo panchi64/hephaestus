@@ -44,6 +44,30 @@ export function markdownBlocks(source: string): string[] {
   return marked.lexer(source ?? "").map((t) => t.raw);
 }
 
+export interface MarkdownHeading {
+  depth: number;
+  /** Its words, without the markup around them. */
+  text: string;
+}
+
+const wordsOf = (token: Token): string =>
+  "tokens" in token && token.tokens?.length
+    ? token.tokens.map(wordsOf).join("")
+    : "text" in token && typeof token.text === "string"
+      ? token.text
+      : token.raw;
+
+/** The headings `Markdown` renders as direct children of its root, in document order. */
+export function markdownOutline(source: string): MarkdownHeading[] {
+  return marked
+    .lexer(source ?? "")
+    .flatMap((token) =>
+      token.type === "heading"
+        ? [{ depth: token.depth as number, text: wordsOf(token) }]
+        : [],
+    );
+}
+
 /** Block raw source → parsed HTML, shared by every `streamStable` instance. Evicts
  *  oldest-first (Map insertion order) past the cap. */
 const BLOCK_PARSE_CACHE_CAP = 500;

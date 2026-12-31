@@ -6,6 +6,8 @@ import { plural } from "~/lib/format";
 export interface DiffBarProps {
   added: number;
   removed: number;
+  /** Keeps the numbers beside the bar, for a list where they are compared row by row. */
+  figures?: boolean;
   class?: string;
 }
 
@@ -25,9 +27,19 @@ export function DiffBar(props: DiffBarProps): JSX.Element {
         role="img"
         aria-label={diffBarLabel(props.added, props.removed)}
         data-diff-bar=""
-        class={cx("group/diff inline-grid shrink-0 items-center", props.class)}
+        class={cx(
+          "shrink-0 items-center",
+          props.figures ? "inline-flex gap-2" : "group/diff inline-grid",
+          props.class,
+        )}
       >
-        <span class="invisible col-start-1 row-start-1 flex gap-[1ch] font-mono text-micro whitespace-nowrap tabular-nums in-focus-visible:visible group-hover/diff:visible no-hover:visible">
+        <span
+          class={cx(
+            "flex gap-[1ch] font-mono text-micro whitespace-nowrap tabular-nums",
+            !props.figures &&
+              "invisible col-start-1 row-start-1 in-focus-visible:visible group-hover/diff:visible no-hover:visible",
+          )}
+        >
           <Show when={props.added > 0}>
             <span class="text-nominal">+{props.added}</span>
           </Show>
@@ -35,7 +47,14 @@ export function DiffBar(props: DiffBarProps): JSX.Element {
             <span class="text-alert">−{props.removed}</span>
           </Show>
         </span>
-        <span class="col-start-1 row-start-1 flex h-2 gap-px in-focus-visible:invisible group-hover/diff:invisible no-hover:invisible">
+        <span
+          class={cx(
+            "h-2 gap-px",
+            props.figures
+              ? "hidden w-10 @md:flex"
+              : "col-start-1 row-start-1 flex in-focus-visible:invisible group-hover/diff:invisible no-hover:invisible",
+          )}
+        >
           <Show when={props.added > 0}>
             <span
               class="min-w-0.5 basis-0 bg-nominal"

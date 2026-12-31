@@ -3,7 +3,7 @@ import type { JSX } from "@solidjs/web";
 import { Button, ConstructionReveal, ResizeHandle, Reveal, cx } from "~/ui";
 import type { ChatViewport } from "../useChatViewport";
 import { surfaceSpec } from "../viewport/surfaces";
-import { resetPanelWidth } from "../viewport/viewportWidth";
+import { resetPanelWidth, widthLimits } from "../viewport/viewportWidth";
 import { ViewportHost } from "./ViewportHost";
 
 /**
@@ -16,6 +16,8 @@ import { ViewportHost } from "./ViewportHost";
  */
 export function ChatViewportMounts(props: {
   viewport: ChatViewport;
+  /** Under the views: an ask the panel would otherwise cover. */
+  foot?: JSX.Element;
 }): JSX.Element {
   const sheet = () => props.viewport.sheetOpen();
   const sheetTitle = (): string => {
@@ -30,6 +32,9 @@ export function ChatViewportMounts(props: {
         <ResizeHandle
           aria-label="Resize side panel"
           divider="hover"
+          value={Math.round(props.viewport.liveWidth())}
+          min={widthLimits().min}
+          max={widthLimits().max}
           onResize={props.viewport.onResize}
           onResizeEnd={props.viewport.onResizeEnd}
           onReset={resetPanelWidth}
@@ -53,8 +58,10 @@ export function ChatViewportMounts(props: {
             style={
               sheet() ? undefined : { width: `${props.viewport.liveWidth()}px` }
             }
+            // Reduced motion gives every element a brief transition, and a width passing
+            // through several values in one frame sets the size observers in here looping.
             class={cx(
-              "flex h-full min-w-0 flex-col",
+              "flex h-full min-w-0 flex-col transition-none",
               sheet() ? "w-full" : "shrink-0",
             )}
           >
@@ -80,6 +87,9 @@ export function ChatViewportMounts(props: {
               class="min-h-0 flex-1 outline-none focus-visible:outline-1 focus-visible:outline-bright"
             >
               <ViewportHost viewport={props.viewport} />
+            </div>
+            <div class="scrollbar-thin max-h-1/2 shrink-0 overflow-y-auto">
+              {props.foot}
             </div>
           </div>
         </ConstructionReveal>

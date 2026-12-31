@@ -198,6 +198,8 @@ export {
 export {
   Markdown,
   markdownBlocks,
+  markdownOutline,
+  type MarkdownHeading,
   type MarkdownProps,
 } from "./components/Markdown";
 export { CodeBlock, type CodeBlockProps } from "./components/CodeBlock";

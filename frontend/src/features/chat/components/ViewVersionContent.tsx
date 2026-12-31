@@ -27,22 +27,14 @@ import { RawTextViewer } from "./renderers/RawTextViewer";
 import { SandboxedFrame } from "./SandboxedFrame";
 import { SvgContent } from "./renderers/SvgContent";
 
-/** Text and code under this size render inline; at or over it, the bytes go to
- *  `RawTextViewer`'s virtualized rendering. */
+/** At or over this size, text goes to `RawTextViewer`'s virtualized rendering. */
 const INLINE_TEXT_THRESHOLD = 200_000;
-/** Markdown parses and renders synchronously on the main thread, so it falls back to
- *  raw text at a smaller size. */
+/** Lower, since markdown renders synchronously on the main thread. */
 const INLINE_MARKDOWN_THRESHOLD = 50_000;
 
 /**
- * Renders a version's static **preview** — the captured file a `show(file=…)` stamped on
- * it — routed by detected content kind (CODE is the version's workspace tree, shown by
- * `ViewSnapshotCode`, so this component only ever renders the preview). HTML and image
- * bytes are auth-gated and resolve through the shared blob-URL hook (an `<img>` / iframe
- * `src` can't carry a bearer); every other kind fetches the raw bytes once and hands them
- * to the matching `chat/components/renderers/*` component. Whenever an artifact is on
- * stage, the panel-level download button is armed with its already-fetched bytes. HTML
- * renders in an opaque-origin sandboxed iframe — no `allow-same-origin`, so model-generated
+ * A version's static preview, routed by content kind, which also arms the panel's download.
+ * HTML stays in an opaque-origin sandbox, without `allow-same-origin`, so model-generated
  * markup can't act as the operator.
  */
 export function ViewVersionContent(props: {
@@ -70,8 +62,7 @@ export function ViewVersionContent(props: {
     isUrlKind() ? contentPath() : undefined,
   );
 
-  // Every other kind — plus the panel-level download button, for every kind — wants
-  // the raw bytes, fetched once per artifact independent of the url-kind path above.
+  // The other kinds, and the download button for every kind, need the raw bytes.
   const blob = createMemo(() => api.getBlob(contentPath()));
   const fetched = createSettled(blob);
 
@@ -96,6 +87,11 @@ export function ViewVersionContent(props: {
 
   const codeLang = (): string | undefined =>
     extensionOf(props.title) ?? undefined;
+
+  const fileKind = (): string => {
+    const ext = extensionOf(props.title);
+    return ext ? `${ext.toUpperCase()} file` : "File";
+  };
 
   const urlArm = (
     render: (url: Accessor<string>) => JSX.Element,
@@ -265,11 +261,11 @@ export function ViewVersionContent(props: {
       <Match when={kind() === "other"}>
         {blobArm((b) => (
           <div class="flex h-full flex-col items-center justify-center gap-2 p-4">
-            <Text variant="micro" tone="dim">
+            <Text variant="name" class="max-w-full break-all">
               {props.title}
             </Text>
             <Text variant="micro" tone="dim">
-              {bytes(b().size)} · {kind().toUpperCase()}
+              {fileKind()} · {bytes(b().size)}
             </Text>
             <Button
               variant="ghost"

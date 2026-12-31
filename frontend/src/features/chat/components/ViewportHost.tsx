@@ -6,7 +6,7 @@ import { clampRatio } from "../viewport/panel";
 import { SURFACE_META, SURFACE_RENDERERS } from "../viewport/surfaceRenderers";
 import type { SurfaceId } from "../viewport/surfaces";
 import { PaneFrame } from "./PaneFrame";
-import { surfacePanelId, ViewportTabs } from "./ViewportTabs";
+import { createTabDetail, surfacePanelId, ViewportTabs } from "./ViewportTabs";
 
 /**
  * The side panel's contents: the tabs, the selected view, and the one pinned below it.
@@ -28,6 +28,7 @@ export function ViewportHost(props: { viewport: ChatViewport }): JSX.Element {
     return () => observer.disconnect();
   });
 
+  const tabs = createTabDetail(vp);
   const tab = () => vp().visible()?.tab;
   const below = () => vp().visible()?.below ?? null;
 
@@ -55,7 +56,12 @@ export function ViewportHost(props: { viewport: ChatViewport }): JSX.Element {
 
   return (
     <div class="flex h-full min-h-0 flex-col">
-      <ViewportTabs viewport={props.viewport} />
+      <ViewportTabs
+        viewport={props.viewport}
+        detail={tabs.detail()}
+        figured={tabs.figured()}
+        stripRef={tabs.stripRef}
+      />
       <div ref={body} class="relative min-h-0 flex-1">
         <For each={mounted().ids}>
           {(id) => {
@@ -81,11 +87,15 @@ export function ViewportHost(props: { viewport: ChatViewport }): JSX.Element {
               >
                 <PaneFrame
                   id={id}
-                  named={isBelow()}
-                  onClose={() => {
-                    vp().closeBelow();
-                    vp().focusPanel();
-                  }}
+                  named={isBelow() || tabs.detail() === "glyphs"}
+                  onClose={
+                    isBelow()
+                      ? () => {
+                          vp().closeBelow();
+                          vp().focusPanel();
+                        }
+                      : undefined
+                  }
                   meta={SURFACE_META[id]?.(vp())}
                 >
                   {SURFACE_RENDERERS[id](vp())}
@@ -100,6 +110,9 @@ export function ViewportHost(props: { viewport: ChatViewport }): JSX.Element {
               aria-label="Resize the two views"
               orientation="horizontal"
               divider="hover"
+              value={Math.round(ratio() * 100)}
+              min={20}
+              max={80}
               onResize={(dy) => {
                 if (!body) return;
                 live = clampRatio((live ?? ratio()) - dy / body.clientHeight);

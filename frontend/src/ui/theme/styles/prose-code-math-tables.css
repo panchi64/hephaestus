@@ -1,6 +1,7 @@
 /* Code is machine output: mono, and it snaps rather than eases. */
 .heph-prose code {
   font-family: var(--font-mono);
+  font-variant-ligatures: none;
   font-size: var(--prose-code-size);
   line-height: var(--prose-code-lh);
   background: var(--surface-raised);
@@ -89,4 +90,12 @@
 }
 .heph-prose tbody td {
   color: var(--text);
+}
+/* In a narrow pane, a path in a cell breaks rather than pushing the next column out of
+   sight. */
+@container (width < 28rem) {
+  .heph-prose-dense td code {
+    overflow-wrap: anywhere;
+    box-decoration-break: clone;
+  }
 }

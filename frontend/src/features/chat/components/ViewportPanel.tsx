@@ -15,8 +15,8 @@ import {
 } from "../viewport/viewItems";
 import { PaneToolbar } from "./PaneFrame";
 import { ViewActionRow } from "./ViewActionRow";
+import { viewItemTimeLabel } from "./ViewChip";
 import { ViewStage } from "./ViewStage";
-import { ViewTimelineRail } from "./ViewTimelineRail";
 
 type Mode = "preview" | "code";
 
@@ -53,7 +53,14 @@ export function ViewportPanel(props: {
   const [reloadKey, setReloadKey] = createSignal(0);
 
   const versionOptions = createMemo<SelectOption[]>(() =>
-    [...props.items].reverse().map((i) => ({ value: i.key, label: i.label })),
+    [...props.items].reverse().map((i) => ({
+      value: i.key,
+      label: i.label,
+      description:
+        [viewItemTimeLabel(i), i.keeper && "Keeper"]
+          .filter(Boolean)
+          .join(" · ") || undefined,
+    })),
   );
 
   const priorVersions = createMemo<PriorVersion[]>(() => {
@@ -70,46 +77,25 @@ export function ViewportPanel(props: {
     // Not focusable: the focus container is the whole panel (`ChatViewportMounts`).
     <div class="flex h-full min-h-0 flex-col">
       <PaneToolbar>
-        <ViewActionRow
-          keeper={selected()?.keeper}
-          onKeeper={
-            props.onKeeper && keeperEligible()
-              ? () => props.onKeeper!(selected()!)
-              : undefined
-          }
-          fontStep={props.fontStep}
-          onFontStep={props.onFontStep}
-          softWrap={props.softWrap}
-          onToggleWrap={props.onToggleWrap}
-          onRefresh={
-            refreshVisible() ? () => setReloadKey((k) => k + 1) : undefined
-          }
-          fullscreen={props.fullscreen}
-          onToggleFullscreen={props.onToggleFullscreen}
-        />
-      </PaneToolbar>
-      <Show
-        when={props.items.length > 0}
-        fallback={
-          <EmptyState
-            icon="artifact"
-            message="Nothing to show yet"
-            hint="Pages, charts, files, and live servers from this thread appear here."
-          />
-        }
-      >
-        <div class="flex shrink-0 flex-wrap items-center gap-2 px-3 py-2">
+        <Show when={props.items.length > 0}>
           <Show
             when={props.items.length > 1}
             fallback={
-              <Text variant="micro" tone="dim" class="min-w-0 flex-1 truncate">
+              <Text
+                variant="name"
+                tone="dim"
+                truncate
+                class="order-last grow basis-full @sm/pane:order-none @sm/pane:basis-0"
+                title={selected()?.label}
+              >
                 {selected()?.label}
               </Text>
             }
           >
             <Select
               aria-label="Select version"
-              class="min-w-0 flex-1"
+              size="sm"
+              class="order-last min-w-0 grow basis-full @sm/pane:order-none @sm/pane:basis-0"
               options={versionOptions()}
               value={selected()?.key}
               onChange={props.onSelect}
@@ -122,15 +108,38 @@ export function ViewportPanel(props: {
             value={props.activeTab}
             onChange={props.onSelectTab}
           />
-        </div>
-
-        <ViewTimelineRail
-          items={props.items}
-          selectedKey={selected()?.key ?? null}
-          followingLatest={props.selectedKey === null}
-          onSelect={props.onSelect}
-        />
-
+        </Show>
+        {/* Full screen is left from here, so the actions outlive an emptied list. */}
+        <Show when={props.items.length > 0 || props.fullscreen}>
+          <ViewActionRow
+            keeper={selected()?.keeper}
+            onKeeper={
+              props.onKeeper && keeperEligible()
+                ? () => props.onKeeper!(selected()!)
+                : undefined
+            }
+            fontStep={props.fontStep}
+            onFontStep={props.onFontStep}
+            softWrap={props.softWrap}
+            onToggleWrap={props.onToggleWrap}
+            onRefresh={
+              refreshVisible() ? () => setReloadKey((k) => k + 1) : undefined
+            }
+            fullscreen={props.fullscreen}
+            onToggleFullscreen={props.onToggleFullscreen}
+          />
+        </Show>
+      </PaneToolbar>
+      <Show
+        when={props.items.length > 0}
+        fallback={
+          <EmptyState
+            icon="artifact"
+            message="Nothing to show yet"
+            hint="Pages, charts, files, and live servers from this thread appear here."
+          />
+        }
+      >
         <div class="min-h-0 flex-1">
           {/* Stays mounted across versions so the live iframe survives a relabel. */}
           <Show when={selected()}>

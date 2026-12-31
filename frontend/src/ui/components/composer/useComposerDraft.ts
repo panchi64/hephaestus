@@ -1,4 +1,4 @@
-import { createEffect, type Accessor, type Setter } from "solid-js";
+import { createEffect, untrack, type Accessor, type Setter } from "solid-js";
 import { focusUncovered } from "../../overlayStack";
 import { loadDraft, saveDraft } from "./composerDraft";
 import type { ComposerProps } from "./types";
@@ -18,9 +18,6 @@ export function createComposerDraft(
   // never writes the outgoing draft under the incoming key.
   let loadedKey: string | undefined;
 
-  // Load the draft for the active key — runs on mount and whenever the key
-  // changes (e.g. switching conversations). This effect is the sole owner of
-  // key transitions: it swaps `text` to the incoming key's draft.
   createEffect(
     () => props.storageKey,
     (key) => {
@@ -29,18 +26,15 @@ export function createComposerDraft(
     },
   );
 
-  // Persist edits back to the key they were loaded under.
   createEffect(
     () => text(),
     (value) => {
       if (loadedKey) saveDraft(loadedKey, value);
+      untrack(() => props.onText?.(value));
     },
   );
 
-  // Focus the field on mount and again whenever the active conversation changes
-  // (the key transition), so a freshly opened or newly started chat is ready to
-  // type into without a click. Only opted-in callers grab focus, and `autofocus`
-  // changing alone never does.
+  // On mount and on each new key; `autofocus` changing alone never takes focus.
   createEffect(
     () => ({ key: props.storageKey, autofocus: props.autofocus }),
     ({ key, autofocus }, prev) => {
@@ -49,10 +43,7 @@ export function createComposerDraft(
     },
   );
 
-  // Re-focus when the field re-enables after a run finishes (disabled true →
-  // false), so the conversation continues without a click. Gated on `autofocus`
-  // — same opt-in as the mount/switch focus above — and only on the enabling
-  // edge, so an idle field toggling for any other reason doesn't grab focus.
+  // A finished run re-enables the field, and only that edge takes focus back.
   createEffect(
     () => ({ disabled: props.disabled ?? false, autofocus: props.autofocus }),
     ({ disabled, autofocus }, was) => {

@@ -584,6 +584,48 @@ function ChatRoom(): JSX.Element {
   onCleanup(() => overlayObserver.disconnect());
   const measureOverlay = (el: HTMLElement) => overlayObserver.observe(el);
 
+  /** The panel covers the composer's slot with the plan being asked about, so the ask goes
+   *  under the plan. Drawn in one place at a time: two would each bind the keys. */
+  const askedInPanel = createMemo(
+    () =>
+      viewport.sheetOpen() &&
+      viewport.isOpen("plan") &&
+      Boolean(stream.park()?.planApproval),
+  );
+  /** The title of the plan being asked about, where the plan itself isn't right above. Only a
+   *  pending record is it: until the next is read, the last draft's still stands. */
+  const planAsked = (): string | undefined => {
+    const plan = viewport.plan();
+    return plan?.status === "pending" && !askedInPanel()
+      ? plan.title
+      : undefined;
+  };
+  const parkDock = (): JSX.Element => (
+    <Show when={stream.park()}>
+      {(park) => (
+        <ParkDock
+          park={park()}
+          draft={stream.parkDraft()}
+          onDraft={stream.patchParkDraft}
+          planTitle={planAsked()}
+          onReadPlan={
+            viewport.isOpen("plan")
+              ? undefined
+              : () => viewport.showSurface("plan")
+          }
+          onStop={() => void stopRun()}
+          onSubmit={(settlement) =>
+            stream.resolvePark(park().messageId, settlement)
+          }
+          // A park and a queued message reach the model on the same resume, so the
+          // dock must also make the queue answerable.
+          inbox={inbox()}
+          inboxActions={inboxActions}
+        />
+      )}
+    </Show>
+  );
+
   return (
     <RoomContexts
       allowHost={allowHost}
@@ -676,25 +718,7 @@ function ChatRoom(): JSX.Element {
             <div class={cx("relative pb-4", MEASURE)}>
               {status.taskRows()}
               {/* A parked run takes the composer's slot and offers only what it waits for. */}
-              <Show when={stream.park()}>
-                {(park) => (
-                  <ParkDock
-                    park={park()}
-                    draft={stream.parkDraft()}
-                    onDraft={stream.patchParkDraft}
-                    // A compare pane passes nothing and the read-plan button is not offered.
-                    onReadPlan={() => viewport.showSurface("plan")}
-                    onStop={() => void stopRun()}
-                    onSubmit={(settlement) =>
-                      stream.resolvePark(park().messageId, settlement)
-                    }
-                    // A park and a queued message reach the model on the same resume, so the
-                    // dock must also make the queue answerable.
-                    inbox={inbox()}
-                    inboxActions={inboxActions}
-                  />
-                )}
-              </Show>
+              <Show when={!askedInPanel()}>{parkDock()}</Show>
               <Show when={!stream.park()}>
                 <AgentAskDock
                   asking={agentAsks()}
@@ -860,7 +884,10 @@ function ChatRoom(): JSX.Element {
           </div>
         </section>
 
-        <ChatViewportMounts viewport={viewport} />
+        <ChatViewportMounts
+          viewport={viewport}
+          foot={<Show when={askedInPanel()}>{parkDock()}</Show>}
+        />
 
         {rename.element}
       </div>

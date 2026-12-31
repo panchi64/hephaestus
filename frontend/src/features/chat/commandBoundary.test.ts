@@ -1,6 +1,28 @@
 import { describe, expect, test } from "bun:test";
-import { allowableHost, boundaryReadout } from "./commandBoundary";
+import {
+  allowableHost,
+  boundaryReadout,
+  boundaryWords,
+} from "./commandBoundary";
 import { commandBoundary } from "./data/hostCommands";
+
+describe("the boundary line's words", () => {
+  test("reach and fence, in sentence case", () => {
+    expect(
+      boundaryWords({
+        reach: "offline",
+        ranWithNetwork: false,
+        fence: "fenced",
+      }),
+    ).toEqual(["Offline", "Fenced"]);
+  });
+
+  test("an unfenced verdict is left to the warning", () => {
+    expect(boundaryWords({ ranWithNetwork: false, fence: "unfenced" })).toEqual(
+      [],
+    );
+  });
+});
 
 describe("the boundary line", () => {
   test("a VM command reports its reach and its fence", () => {
