@@ -31,8 +31,13 @@ const HTML = `<!doctype html>
 /** Writes the page shell. It is generated rather than checked in because its parts are
  *  computed: the backend address and the frame policy built from it come from this
  *  process's environment, and the pre-paint script is the constant `no-flash.test.ts`
- *  verifies. */
+ *  verifies.
+ *
+ *  Left alone when it is already right: a write reloads every page that another dev server
+ *  of this checkout has open. */
 export async function writeDocument(): Promise<void> {
+  const file = Bun.file(DOCUMENT);
+  if ((await file.exists()) && (await file.text()) === HTML) return;
   await mkdir(dirname(DOCUMENT), { recursive: true });
   await Bun.write(DOCUMENT, HTML);
 }
