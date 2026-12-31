@@ -252,6 +252,8 @@ class MessageView:
     attachment_ids: list[str] = field(default_factory=list)
     # Workspace-relative paths named with `@` on this user turn, read from request metadata.
     file_refs: list[str] = field(default_factory=list)
+    # The slash command this user turn was sent with, by the name it was typed as.
+    command: str | None = None
     # Human-readable reason when the run ended `outcome: "blocked"` (a usage, loop, context
     # or time bound); filled in by the store from the branch node, like `pinned`.
     blocked_reason: str | None = None
@@ -857,6 +859,7 @@ def project_tree(
                     if any(piece.kind != "text" for piece in split):
                         content = "\n\n".join(p.text for p in split if p.kind == "text")
                         parts = [p for p in split if p.kind != "text"]
+                invocation = stamped_command(message)
                 views.append(
                     MessageView(
                         role="subagent" if report is not None else "user",
@@ -866,6 +869,7 @@ def project_tree(
                         timestamp=part.timestamp,
                         id=node_id,
                         file_refs=stamped_file_refs(message),
+                        command=invocation.name if invocation is not None else None,
                     )
                 )
                 continue

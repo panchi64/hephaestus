@@ -78,6 +78,9 @@ export interface ComposerMenuApi {
    *    goes and the draft is untouched.
    *  `"complete"` (Tab) asks for the string form even from a row that would act. */
   onPick: (item: ComposerMenuItem, how: PickMode) => string | null | undefined;
+  /** The `/name` at the head of `text` when sending it would invoke a command: the field
+   *  sets that token in the accent. */
+  invoked?: (text: string) => string | undefined;
   /** Called after a pick that returned null, so the feature can clear the draft itself. */
   onClear?: () => void;
 }

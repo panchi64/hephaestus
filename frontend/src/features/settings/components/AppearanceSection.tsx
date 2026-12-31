@@ -97,6 +97,7 @@ export function AppearanceSection(): JSX.Element {
               label={spec.label}
               description={spec.description}
               mode={mode()}
+              text={spec.text}
               value={accentValue(mode(), spec.token)}
               // Dragging the OS picker fires `input` continuously: repaint every
               // frame, write to storage only when it settles.

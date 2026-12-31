@@ -58,6 +58,8 @@ export interface LibraryDirectoryProps<T extends LibraryEntry> {
   /** A row's label, when it is not the item's name. Search matches it instead of the
    *  name; a `sorts` entry by name should compare it too. */
   rowLabel?: (item: T) => string;
+  /** Puts each item's description on a line under its label. */
+  describeRows?: boolean;
   /** Everything on the right of a row except the `…` menu. */
   rowRight: (item: T) => JSX.Element;
   menuItems: (item: T) => MenuItem[];
@@ -191,6 +193,7 @@ export function LibraryDirectory<T extends LibraryEntry>(
       {(item) => (
         <ListRow
           label={label(item)}
+          description={props.describeRows ? item.description : undefined}
           leading={props.icon}
           onClick={() => props.onOpen(item)}
           right={

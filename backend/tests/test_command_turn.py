@@ -108,6 +108,17 @@ class TestWhatIsWrittenDown:
         # Exactly what they typed — not the expansion, and not the two concatenated.
         assert user_turns[0]["content"] == "/reviewer check the auth path"
         assert "agents_spawn" not in s(user_turns[0]["content"])
+        assert user_turns[0]["command"] == "reviewer"
+
+    async def test_a_message_that_opens_with_a_path_names_no_command(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        patch_model_resolution(monkeypatch)
+        async with client_app() as (client, _app):
+            _events, conversation_id = await _turn(client, "/etc/hosts looks wrong")
+            detail = await _detail(client, conversation_id)
+
+        assert _messages(detail, "user")[0]["command"] is None
 
 
 class TestRerunningTheTurn:

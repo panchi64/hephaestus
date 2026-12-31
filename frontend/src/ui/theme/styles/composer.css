@@ -142,41 +142,40 @@
 }
 
 /* `/command` and `@file` tokens paint behind a transparent textarea, so nothing here may
-   move a glyph: only fills and inset shadows, never padding, border or margin. */
+   move a glyph: a shadow spread and an outline, or padding its own margin takes back. */
 .heph-tok {
+  --tok-fill: var(--surface-raised);
   --tok-line: var(--line-strong);
-}
-.heph-tok[data-trigger="/"] {
-  --tok-line: var(--text-bright);
-}
-.heph-tok-sigil,
-.heph-tok-name {
+  color: var(--text-bright);
+  background: var(--tok-fill);
+  box-shadow: 0 0 0 2px var(--tok-fill);
+  outline: var(--line-w) solid var(--tok-line);
+  outline-offset: 2px;
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }
-.heph-tok-sigil {
-  box-shadow:
-    inset 0 var(--line-w) 0 var(--tok-line),
-    inset 0 calc(-1 * var(--line-w)) 0 var(--tok-line),
-    inset var(--line-w) 0 0 var(--tok-line);
-}
-.heph-tok-name {
-  color: var(--text-bright);
-  background: var(--surface-raised);
-  box-shadow:
-    inset 0 var(--line-w) 0 var(--tok-line),
-    inset 0 calc(-1 * var(--line-w)) 0 var(--tok-line),
-    inset calc(-1 * var(--line-w)) 0 0 var(--tok-line);
-}
-.heph-tok[data-trigger="/"] .heph-tok-sigil {
-  color: var(--bg);
-  background: var(--text-bright);
-}
-.heph-tok[data-trigger="@"] .heph-tok-sigil {
-  color: var(--text);
-}
+.heph-tok-sigil,
 .heph-tok-dir {
   color: var(--text-dim);
+}
+/* A command that will run, or did. One padded box, since a shadow beside a solid colour shows
+   a seam. The right side has only the space after the name to grow into. */
+.heph-tok[data-invoked] {
+  --tok-fill: var(--accent-command);
+  padding: 2px 3px 2px 5px;
+  margin-inline: -5px -3px;
+  box-shadow: none;
+  outline: none;
+  -webkit-box-decoration-break: slice;
+  box-decoration-break: slice;
+}
+.heph-tok[data-invoked] > span {
+  color: var(--on-command);
+}
+/* On a sent message nothing lies over the text, so the cell takes room of its own. */
+.heph-prose .heph-tok[data-invoked] {
+  padding: 2px 6px;
+  margin-inline: 0 3px;
 }
 
 /* A `StatusBar`'s start cells shrink through every wrapper a picker puts around its

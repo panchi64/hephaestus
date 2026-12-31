@@ -435,6 +435,8 @@ function ChatRoom(): JSX.Element {
    *  one is open at a time; merging here keeps the design system ignorant of `/` and `@`. */
   const composerMenu = {
     groups: () => [...commands.groups(), ...fileRefs.groups()],
+    loading: commands.loading,
+    invoked: commands.invoked,
     onQuery: (token: Parameters<typeof commands.onQuery>[0]) => {
       commands.onQuery(token);
       fileRefs.onQuery(token);

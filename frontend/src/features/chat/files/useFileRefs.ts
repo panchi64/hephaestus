@@ -1,14 +1,6 @@
-/**
- * Binding the `@` menu to the room.
- *
- * Simpler than its `/` counterpart, because there is only one kind of row: picking a file
- * completes the token, and a message that names a picked file carries a reference to it.
- * Nothing acts.
- *
- * **Only where there is a filesystem to browse.** A thread with no project works in a
- * container with nothing in it the operator has ever seen, so `@` means nothing there and
- * the menu stays shut rather than opening empty.
- */
+/** Binding the `@` menu to the room: picking a file completes the token, and a message that
+ *  names a picked file carries a reference to it. A thread with no project has no files the
+ *  operator knows, so the menu stays shut there. */
 
 import { createSignal } from "solid-js";
 import type {
@@ -88,22 +80,17 @@ export function createComposerFileRefs(
   ).value;
 
   const groups = (): ComposerMenuGroup[] => {
-    // `files` never waits: the menu opens on a keystroke and must not hold the room
-    // behind it, so it stays shut until the first rows arrive.
     const listing = files();
     if (query() === null || !listing || listing.entries.length === 0) return [];
     return [
       {
         id: "files",
-        // The label says which tree answered, because the two genuinely differ: a
-        // worktree is cut from the project's base ref, so the operator's uncommitted
-        // work is in one and not the other.
+        // Says which tree answered: a worktree lacks the operator's uncommitted work.
         label: listing.root === "worktree" ? "Files in this branch" : "Files",
         items: listing.entries.map((file): ComposerMenuItem => ({
           id: rowId(file.path),
+          icon: "file",
           label: file.name,
-          // The path under the name, not instead of it: the operator is looking for a
-          // file and then checking which one, in that order.
           detail: file.path,
         })),
       },
@@ -113,8 +100,7 @@ export function createComposerFileRefs(
   return {
     groups,
     onQuery: (token) => {
-      // `/` is the command menu's trigger, not this one's. Reporting null rather than
-      // ignoring keeps one menu open at a time.
+      // `/` belongs to the command menu; null keeps one menu open at a time.
       setQuery(token?.trigger === "@" ? token.query : null);
     },
     onPick: (item) => {

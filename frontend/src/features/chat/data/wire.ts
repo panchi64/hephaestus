@@ -155,6 +155,8 @@ export interface MessageDTO {
   attachment_ids?: string[];
   /** User turns: workspace-relative paths named with `@`. */
   file_refs?: string[];
+  /** User turns: the slash command the message was sent with, as it was typed. */
+  command?: string | null;
   /** The human-readable reason the run behind this assistant turn ended blocked (a
    *  usage/loop/context/time bound). */
   blocked_reason?: string | null;

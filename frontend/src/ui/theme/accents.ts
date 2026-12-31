@@ -1,28 +1,29 @@
 import type { ThemeMode } from "./theme-store";
 
-/** The six accent tokens, by their CSS custom-property name minus the `--`.
- *  This list is closed: an accent is a *meaning* (§5.2), and the set of meanings
- *  is a design decision, not a preference. What the operator chooses is the hue
- *  each meaning wears — see `accent-store`. */
+/** The accent tokens, by their CSS custom-property name minus the `--`. The list is closed:
+ *  each is a meaning (§5.2), and the operator chooses only the hue it wears. */
 export type AccentToken =
   | "accent"
   | "accent-nominal"
   | "accent-warn"
   | "accent-alert"
   | "accent-info"
-  | "accent-queue";
+  | "accent-queue"
+  | "accent-command";
 
 export interface AccentTokenSpec {
   token: AccentToken;
-  /** Sentence case — the interface naming the thing to the operator (§2). */
   label: string;
-  /** What this accent *means*. The meaning is fixed even though the hue is not,
-   *  so this doubles as the argument against setting `alert` to green. */
+  /** What this accent means, which stays fixed whatever its hue. */
   description: string;
+  /** The text set on it, for an accent that is a fill. The others are drawn on the page. */
+  text?: string;
 }
 
-/** Render order for the editor: the signature first, then the semantics in the
- *  order §5 lists them. */
+/** `--on-command` in tokens.css. */
+export const ON_COMMAND = "#ffffff";
+
+/** Render order for the editor: the signature first, then the semantics in §5's order. */
 export const ACCENT_TOKENS: readonly AccentTokenSpec[] = [
   {
     token: "accent",
@@ -56,25 +57,17 @@ export const ACCENT_TOKENS: readonly AccentTokenSpec[] = [
     description:
       "Waiting in line for capacity — work that has not started yet.",
   },
+  {
+    token: "accent-command",
+    label: "Command",
+    description: "The highlight on a slash command or skill, under white text.",
+    text: ON_COMMAND,
+  },
 ];
 
-/**
- * The shipped value of every accent, per mode — **the same hexes tokens.css
- * declares**, and the reason `accents.test.ts` parses that file and asserts
- * they still match.
- *
- * Duplicating them here is deliberate and the test is what makes it safe. The
- * store needs to know a token's default in order to answer two questions the
- * cascade cannot: *is this one overridden* (so the reset control appears), and
- * *what does the swatch show before anything is chosen*. It cannot read them
- * back out of `getComputedStyle`, because by the time any of this runs the
- * no-flash script has already applied the overrides on top — the cascade holds
- * the current value, which is exactly not the default.
- *
- * The mode-dependence is §5.2's, not an accident: phosphor green belongs on
- * black and turns acidic on white, so Ink and Paper carry different values for
- * four of the five and are overridden separately.
- */
+/** The shipped value of every accent, per mode: the hexes tokens.css declares, which
+ *  `accents.test.ts` holds them to. Repeated because the cascade can't be asked for a
+ *  default once the no-flash script has applied the overrides over it. */
 export const ACCENT_DEFAULTS: Record<ThemeMode, Record<AccentToken, string>> = {
   phosphor: {
     accent: "#34d67f",
@@ -83,6 +76,7 @@ export const ACCENT_DEFAULTS: Record<ThemeMode, Record<AccentToken, string>> = {
     "accent-alert": "#ff5c5c",
     "accent-info": "#5aa2ff",
     "accent-queue": "#b48cff",
+    "accent-command": "#2e68ff",
   },
   paper: {
     accent: "#0b3d91",
@@ -91,6 +85,7 @@ export const ACCENT_DEFAULTS: Record<ThemeMode, Record<AccentToken, string>> = {
     "accent-alert": "#c0342b",
     "accent-info": "#0f5fa8",
     "accent-queue": "#6a3fb5",
+    "accent-command": "#0b3d91",
   },
 };
 

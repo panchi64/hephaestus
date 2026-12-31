@@ -22,6 +22,8 @@ export interface ColorFieldProps {
   onChange: (hex: string) => void;
   /** Which mode's background the contrast warning measures against. */
   mode: ThemeMode;
+  /** The text set on this colour, when it is a fill: the warning measures against it. */
+  text?: string;
   /** Shows the reset control. Omit for a field with nothing to reset to. */
   onReset?: () => void;
 }
@@ -29,8 +31,8 @@ export interface ColorFieldProps {
 /** A setting row whose control is a swatch that opens the OS colour picker. A colour under
  *  the contrast floor is allowed, and the row says so (§12). */
 export function ColorField(props: ColorFieldProps): JSX.Element {
-  const ratio = () => accentContrast(props.value, props.mode);
-  const passes = () => meetsAccentFloor(props.value, props.mode);
+  const ratio = () => accentContrast(props.value, props.mode, props.text);
+  const passes = () => meetsAccentFloor(props.value, props.mode, props.text);
 
   return (
     <SettingRow
@@ -39,8 +41,11 @@ export function ColorField(props: ColorFieldProps): JSX.Element {
       below={
         <Show when={ratio() !== null && !passes()}>
           <Text variant="caption" tone="warn" as="p" class="mt-2">
-            {ratio()}:1 on the background — below the {ACCENT_CONTRAST_FLOOR}:1
-            floor. Text and icons in this colour will be hard to read.
+            {ratio()}:1 {props.text ? "under its text" : "on the background"} —
+            below the {ACCENT_CONTRAST_FLOOR}:1 floor.{" "}
+            {props.text
+              ? "Text on this colour will be hard to read."
+              : "Text and icons in this colour will be hard to read."}
           </Text>
         </Show>
       }

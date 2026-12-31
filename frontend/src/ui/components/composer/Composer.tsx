@@ -145,6 +145,7 @@ export function Composer(props: ComposerProps): JSX.Element {
       <ComposerField
         value={value()}
         tokens={Boolean(props.menu)}
+        invoked={props.menu?.invoked?.(value())}
         recalling={recalling()}
         lg={lg()}
         ariaLabel={

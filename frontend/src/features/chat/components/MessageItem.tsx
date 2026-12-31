@@ -30,6 +30,7 @@ import type {
   ContentPart,
 } from "../model";
 import { hasLayers as turnHasLayers } from "../blocks";
+import { sentToken } from "../commands/rank";
 import { passageName } from "../sources";
 import type { MessageEdit } from "../messageEdits";
 import { TURN_LOCK_HINT, useTurnLocked } from "../turnLock";
@@ -223,7 +224,11 @@ function PinMarker(props: { message: ChatMessage }): JSX.Element {
 const USER_TURN_CLAMP_LINES = 12;
 
 /** A long user turn clamps behind SHOW MORE; that state is deliberately not persisted. */
-function UserText(props: { text: string; parts?: ContentPart[] }): JSX.Element {
+function UserText(props: {
+  text: string;
+  parts?: ContentPart[];
+  command?: string;
+}): JSX.Element {
   const [expanded, setExpanded] = createSignal(false);
   const [clampable, setClampable] = createSignal(false);
   let ref: HTMLDivElement | undefined;
@@ -253,7 +258,10 @@ function UserText(props: { text: string; parts?: ContentPart[] }): JSX.Element {
             : `calc(${USER_TURN_CLAMP_LINES} * 1.5em)`,
         }}
       >
-        <Markdown class="text-left break-words text-bright!">
+        <Markdown
+          class="text-left break-words text-bright!"
+          leadToken={sentToken(props.text, props.command)}
+        >
           {props.text}
         </Markdown>
         <Show when={clampable() && !expanded()}>
@@ -370,7 +378,11 @@ function UserTurn(props: {
           when={editing()}
           fallback={
             <Show when={m().content || m().parts?.length}>
-              <UserText text={m().content} parts={m().parts} />
+              <UserText
+                text={m().content}
+                parts={m().parts}
+                command={m().command}
+              />
             </Show>
           }
         >
