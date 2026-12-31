@@ -178,6 +178,23 @@ test("a run that streams past the end of the view", async () => {
   run?.close();
 }, 60_000);
 
+test("a run whose lane folds its oldest rows", async () => {
+  running = true;
+  messages = [turn("u", "user", "Hello")];
+  await open(1920);
+  await waitFor("the run to be followed", async () => !!run, 15_000, 30);
+  for (let i = 0; i < 14; i++) {
+    const call = { tool_call_id: `r${i}`, name: "files_read_file" };
+    say("answer.delta", { text: `Checking file number ${i}.` });
+    say("tool.started", { ...call, args: { path: `src/r${i}.py` } });
+    say("tool.completed", { ...call, result: "12 lines" });
+    await Bun.sleep(80);
+  }
+  await until("the bars", `!!document.querySelector("main [data-tick]")`);
+  await Bun.sleep(400);
+  run?.close();
+}, 60_000);
+
 test("sending a message long enough to fold", async () => {
   messages = [turn("u", "user", "Hello"), turn("a", "assistant", "Hello")];
   await open(1300);

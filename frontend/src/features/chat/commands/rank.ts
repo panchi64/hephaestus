@@ -1,20 +1,9 @@
-/**
- * Matching a typed `/query` against the catalog — the one presentation rule left after
- * the backend has decided everything else.
- *
- * Ranked in **exclusive buckets**, the same discipline `app/nav/settings-search.ts`
- * keeps and for the same reason: a name-prefix match has to beat a description that
- * merely mentions the word, or typing a command's own name surfaces some other row
- * first. A command is counted once, by its strongest field.
- *
- * Takes its rows as an argument rather than reaching the seam, so the rule can be
- * exercised against a fixture instead of against whatever the backend happens to hold.
- */
+/** Matching what the operator typed against the command catalog. */
 
 import type { Command, CommandGroup } from "./model";
 
-/** Commands matching `query`, best first. An empty query is the whole catalog — the
- *  menu opens on the bare trigger and doubles as a directory of what exists. */
+/** Commands matching `query`, best first; an empty query is the whole catalog. Buckets are
+ *  exclusive, so a command counts once, by its strongest field. */
 export function rankCommands(query: string, commands: Command[]): Command[] {
   const q = query.trim().toLowerCase();
   if (!q) return commands;
@@ -26,17 +15,8 @@ export function rankCommands(query: string, commands: Command[]): Command[] {
   const byDescription: Command[] = [];
   for (const command of commands) {
     const name = command.name.toLowerCase();
-    // The qualified name is matched too, because it is a name the operator can
-    // legitimately type: the backend resolves it, `pick` writes it into the field for a
-    // shadowed row, and the whole point of it is to reach the command that *lost* the
-    // bare name. Matching only `name` meant typing `/agent:rev` found nothing at all —
-    // the menu closed on the one query that needs it.
-    //
-    // In its **own buckets**, below the bare ones, because a qualified name begins with a
-    // source label that many rows share: `skill` prefixes the qualified name of every
-    // skill, and sharing a bucket would let that crowd out the command actually *called*
-    // `skill`. A command's own name is the stronger field, exactly as the title is
-    // stronger than the description.
+    // In buckets of its own: every skill's qualified name starts with `skill`, which would
+    // otherwise crowd out a command actually called `skill`.
     const qualified = command.qualifiedName.toLowerCase();
     if (name.startsWith(q)) byPrefix.push(command);
     else if (qualified.startsWith(q)) byQualifiedPrefix.push(command);
@@ -62,13 +42,8 @@ export interface RankedGroup {
   commands: Command[];
 }
 
-/** The ranked commands, back under their headings.
- *
- *  Groups keep the backend's declared order rather than following the ranking, because
- *  a heading that jumps around as the operator types is harder to read than a stable
- *  one — the ranking's job is which *rows* survive and in what order within a section.
- *  A group with nothing left in it is dropped.
- */
+/** The ranked commands under their headings, without the empty ones. Headings keep the
+ *  backend's order, so they don't jump around while the operator types. */
 export function groupCommands(
   commands: Command[],
   groups: CommandGroup[],
@@ -83,33 +58,31 @@ export function groupCommands(
     .filter((group) => group.commands.length > 0);
 }
 
-/** The name this command is invoked by — in the field *and* on the wire.
- *
- *  The **qualified** name whenever another source outranks this one, so picking the
- *  shadowed `reviewer` reaches the one that was shown rather than the one that won the
- *  bare name. One string for both halves rather than a pretty name in the field and a
- *  precise one on the wire: the operator's literal text is the turn of record, and a
- *  transcript reading `/reviewer` when a different `reviewer` ran is a message that
- *  quietly misreports what happened. `/agent:reviewer` is a little more machinery in
- *  their words, and it is the accurate amount.
- */
+/** The name this command is invoked by, in the field and on the wire: the qualified one
+ *  when another source outranks it, so the transcript names the command that really ran. */
 export function invocationName(command: Command): string {
   return command.shadowedBy ? command.qualifiedName : command.name;
 }
 
-/** The command a message **typed** from scratch names, with the name it was typed as —
- *  or null when it names none.
- *
- *  Picking a row is not the only way to write `/reviewer the auth`; an operator who
- *  knows the name types it and presses send, and until this existed that went to the
- *  model as a literal token with nothing saying what it was. Only an **exact** name at
- *  the very head of the message counts, so the rule stays as narrow as the pick's: a
- *  prefix (`/rev`) is still being typed, a slash mid-sentence is prose, and an unknown
- *  `/foo` is sent as the operator wrote it.
- *
- *  Either name resolves: the one a pick would write (`invocationName`), and the
- *  qualified one, which the operator may type to reach a shadowed row on purpose. A bare
- *  name belongs to the row that won it, never to the one it shadows. */
+/** `text` begins with `token` as a whole word, so `/review` doesn't open `/reviewer`. The
+ *  backend asks the same of an edited message (`turn_stamps._opens_with`). */
+export const opensWith = (text: string, token: string): boolean =>
+  text.startsWith(token) &&
+  (text.length === token.length || /\s/.test(text[token.length]!));
+
+/** The `/name` a sent message opens with, when that is the command it was sent with. The
+ *  text may name it bare where the stamp is qualified. */
+export function sentToken(
+  text: string,
+  command: string | undefined,
+): string | undefined {
+  if (!command) return undefined;
+  const bare = command.slice(command.lastIndexOf(":") + 1);
+  return [`/${command}`, `/${bare}`].find((token) => opensWith(text, token));
+}
+
+/** The command a message names by typing it in full at its very head, bare or qualified, or
+ *  null. A bare name belongs to the row that won it, never to one it shadows. */
 export function resolveTyped(
   text: string,
   commands: Command[],

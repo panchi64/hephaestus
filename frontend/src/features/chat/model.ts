@@ -420,6 +420,8 @@ export interface ChatMessage {
   attachmentIds?: string[];
   /** Workspace-relative paths named with `@`. */
   fileRefs?: string[];
+  /** The slash command the message was sent with, as it was typed, without its `/`. */
+  command?: string;
   /** Compaction dividers: messages (not turns) and char-based estimates of the folded text
    *  and its summary. Always sent, so guard with `> 0`, not presence. */
   foldedMessages?: number;

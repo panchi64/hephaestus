@@ -281,6 +281,7 @@ The base is pure neutral. Both modes are built on true black and true white — 
 | `accent-alert` | `#FF5C5C` | Error, critical, destructive |
 | `accent-info` | `#5AA2FF` | Live data, secondary signal |
 | `accent-queue` | `#B48CFF` | Waiting in line for capacity — a run that has not started |
+| `accent-command` | `#2E68FF` | A slash command that will run, or did: a solid fill under white text (§10.12) |
 
 ### 5.2 Paper (light)
 
@@ -307,12 +308,13 @@ The base is pure neutral. Both modes are built on true black and true white — 
 | `accent-alert` | `#C0342B` | Error, critical, destructive |
 | `accent-info` | `#0F5FA8` | Live data, secondary signal |
 | `accent-queue` | `#6A3FB5` | Waiting in line for capacity — a run that has not started |
+| `accent-command` | `#0B3D91` | A slash command that will run, or did: a solid fill under white text (§10.12) |
 
 > **The signature accent is mode-dependent and that is intentional.** Phosphor green is the product's lineage and it belongs on black — it is also, literally, what a mission-control console displayed, which is why Ink keeps it. On white it turns acidic and illegible, so Paper carries the same idea executed for a light substrate: a deep instrument blue, cool and precise. `accent-nominal` stays green in both modes because green *means* "OK" independently of the theme.
 >
 > Paper's blue was `#0077B6` (cerulean, 4.9:1). It moved to `#0B3D91` — the darker, less saturated blue of a printed standards manual, which reads as ink on a plate rather than as a web link, and clears the §12 floor twice over at 10.0:1. **Only the signature moved.** `accent-alert` stays `#C0342B`: the brighter red of the same lineage (`#FC3D21`) measures 3.6:1 on white and fails §12 outright, and a semantic token is not worth re-pointing for a hue that cannot be read.
 
-> **These five hexes are defaults, not constants.** The operator can set any of them, per theme, from Settings → Appearance (`ui/theme/accent-overrides.ts`, which overrides the raw `--accent*` custom properties through one scoped stylesheet — so every utility and the action tier's band and tint follow without knowing the feature exists).
+> **These hexes are defaults, not constants.** The operator can set any of them, per theme, from Settings → Appearance (`ui/theme/accent-overrides.ts`, which overrides the raw `--accent*` custom properties through one scoped stylesheet — so every utility and the action tier's band and tint follow without knowing the feature exists).
 >
 > **What that does and does not relax.** The *set* of accents is closed and the meaning of each is fixed — rules 1–5 below are untouched, because they govern the token, not the hue. An operator choosing a different red for `accent-alert` has restyled "error"; they have not made `accent-alert` available for decoration.
 >
@@ -320,12 +322,11 @@ The base is pure neutral. Both modes are built on true black and true white — 
 
 ### Usage rules
 
-1. **A screen at rest is grayscale.** If nothing is running, failing, or awaiting the operator, no hue appears.
+1. **A screen at rest is grayscale.** If nothing is running, failing, or awaiting the operator, no hue appears. A slash command is the exception: its highlight (`accent-command`) stays on the sent message, as the record that it invoked something.
 2. **One meaning per accent, system-wide.** `accent-warn` is never a brand color, a chart series, or a highlight.
 3. **Brightness separates active from inactive**, not hue (`text-bright` vs `text` vs `text-dim`).
 4. **At most two accents visible in a region.** Three reads as decoration.
-5. **`accent` marks primary focus, and there is at most one per screen** — the primary action, the live run, the awaiting-approval card. It is never a glow (§6).
-6. **A count is never coloured unless it counts faults.** "6 published" and "4 embedded" are bright, not green; "2 alerts" is red only while it is above zero. An accent is not a palette either: a calendar tells its calendars apart by a mark's shape, not by borrowing `nominal` or `info`.
+5. **`accent` marks primary focus, and there is at most one per screen** — the primary action, the live run, the awaiting-approval card. It is never a glow (§6).6. **A count is never coloured unless it counts faults.** "6 published" and "4 embedded" are bright, not green; "2 alerts" is red only while it is above zero. An accent is not a palette either: a calendar tells its calendars apart by a mark's shape, not by borrowing `nominal` or `info`.
 
 ---
 
@@ -509,6 +510,7 @@ behind it — an overlay over the transcript, a dialog over a working page.
 
 - Eased (human): the reveal above, hover and focus transitions, height on disclosure, ambient state colour (240ms).
 - **The trace-in** (`.heph-trace-*`) — a row arriving on a trunk. The construction reveal's sentence at the size of one line: the elbow hanging the row off its parent draws itself down and then across (overlapping, so it reads as one L), and the row resolves out of the ordinary blur-fade as the stroke reaches it. The stroke arrives **charged**: the elbow, its length of trunk and the socket's outline around the row's glyph land in the info tone and cool to their own colour over 240ms, and one band of light crosses the row's text from the socket outward — every segment clips the same band, so it reads as one sweep across the row, not one per segment. No phase runs past 240ms, the whole gesture is over by ~420ms, and nothing waits on it. The row's label speaks `meta` at the dim tone, so it recedes under what the row is about. The socket and the label are the work log's voice (§10.12b): the log is drawn as a schematic — one trunk, an elbow into each row's socket, the model's remarks between the rows, a script's calls branching off the script's own socket, the chevron at the row's far end. The socket's **outline says what kind of thing the row is**: a square for a tool call (work, a building block), a diamond for context read into the model (an opened skill, a recalled memory, the plan read back), a circle for reasoning, and a square pointing right for a brief or message sent to a sub-agent — pointing left on the report that comes back. Every outline shares one centre and the glyph is 12px in all of them, so the glyphs stand in one column. A row the chassis put there rather than the model (injected context) hangs off a **dashed** elbow into a dashed outline, which is what tells the two apart now that no row has a card to refuse; and the running row's length of trunk and its elbow turn `info`. **It plays on arrival and nowhere else.** A row traces in when its id is new to the trunk: a work log's row that a streaming run just added, and an agent thread the latest read of the thread list put under its parent in the rail. A row that only moves is not an arrival and stays still, as does everything on a thread opening, a log opening, or a list re-read that added nothing. Lighting a row that had merely moved is what put the glow on the previous call instead of the new one.
+- **The fold** (`foldMotion.ts`) — rows of the work lane becoming bars in the stack beside them (§10.12b). A hairline draws itself around the rows, the box compacts and slides to its place while the rows below glide up, and it becomes the bars, which land bright and cool. The beats overlap and are over in 300ms, on the stage budget, since nothing waits on them. It changes paint only: the lane, the bars and the message are in their final places from the first frame. One box moves at a time, and a new fold cuts the last one short. It plays when a running turn folds rows and when that turn ends, and not when a thread opens, the operator opens or closes the lane, the pane is resized, the tab is hidden or motion is reduced. *Check: `workLane.smoke.test.ts`.*
 - Stepped (machine): caret blink, the work patterns (§10.21), the braille throbber (`⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`) as a "working now" indicator where one character fits, the loading ellipsis (no dots to three, 400ms a step, read off the page clock so every label ticks on one beat and a pending button's dots carry into the splash; still in a hidden tab, a static `…` under reduced motion), live-state pulse, the action tier's waiting square (`steps(2)`, 1.2s; static under reduced motion, §10.18), value tick-over, **the reasoning wall** (§10.10).
 
 The chat transcript is where the two registers are visible at once, and it is the reference implementation: the mono reasoning wall lands hard, the sans answer beneath it eases in token by token.
@@ -634,7 +636,7 @@ The exception is `warn` and `alert`, which keep the accent on the label too. Tho
 
 ### 10.7 List row
 
-Single line, square, label left (`label`, or `name` for what a person or a model wrote), mono meta right. Hover fills `surface-raised`. Disabled drops to `text-dim` with a lock glyph.
+Single line, square, label left (`label`, or `name` for what a person or a model wrote), mono meta right. Hover fills `surface-raised`. Disabled drops to `text-dim` with a lock glyph. Where the name alone doesn't say what a thing does (skills, workflows), its description is a second line in dim `caption`.
 
 **A row of several lines**, such as an email, alternates `bg` and `surface-stripe` so neighbours read apart without a rule between them. The open row is `surface-selected` with the selected edge, since `surface-raised` is too close to a stripe in Paper; hover is the same fill at 65%. An email's labels are tags (§10.5): Urgent and Spam beside the date, where they are read first, and at the end of the preview line the operator's own labels, then its categories. Unread is an 8px `text-bright` square in the leading gutter with the sender and subject in `text-bright`; once read, the square goes and both turn `text-dim`, and the gutter stays so nothing shifts.
 
@@ -721,7 +723,11 @@ Below the answer, the **Sources row** lists the pages the turn's tools actually 
 
 **One component, one layout, two sizes.** The docked input bar and the home page's hero field are the same unit: `size` changes padding (and the hero keeps its width), and nothing else.
 
-**One ruled unit, square.** A single `line-strong` frame on a `surface` fill, with no radius or shadow, holds top to bottom the **plate**, the **field**, the **attachment chips** (square, mono) and the **strip**. `bare` keeps the frame and drops the fill. `/` and `@` tokens are a sigil cell welded to a raised name cell: a command's sigil solid inverse in a bright border, a file's outlined with its folder dim.
+**One ruled unit, square.** A single `line-strong` frame on a `surface` fill, with no radius or shadow, holds top to bottom the **plate**, the **field**, the **attachment chips** (square, mono) and the **strip**. `bare` keeps the frame and drops the fill.
+
+**A `/` or `@` token is one cell**, 2px clear of its text inside a hairline: `surface-raised`, with the sigil and a file's folder dim. Once the name at the head of the message is a command's, its cell turns solid `accent-command` with white text, so the change of colour says that sending will invoke it. A partial or unknown name, and a name on a later line, stay grey. The highlight is padded so no letter touches its edge: 5px and 3px in the composer, inside the space around the word because the text can't move under the caret, and 6px with a 3px margin after it on a sent message. *Check: `commandAccent.smoke.test.ts`.*
+
+**The menu is one line a row**: the glyph its kind has in Settings, the name in a column as wide as the longest one, and what it does in dim `caption`. What to type after it shows on the highlighted row only; a note that another source outranks the name always shows.
 
 **The plate** is a 7px square and one line of mono uppercase, dim at rest: what the thread is doing on the left, one aside on the right. The caller fills both (`headerStart`/`headerEnd`), and `title` is the left's fallback (the hero's `Talos · ready`). In chat the left reads, first match wins:
 
@@ -782,7 +788,8 @@ The column's strip (§10.3). The thread's name as a `title`, and nothing else on
 | 64px and up | The ribbon, and the turn's status line | The ribbon | A panel over the chat |
 | Less | The strip, and the turn's status line | The strip | In place, above the answer |
 
-- **The lane** (`WorkLane`): 236px, a `line-strong` rule on its right. Remarks in `caption`, a stretch of steps as one `micro` row with its count and its reason, what is going on now in `info`. While the turn runs it draws the newest 8 rows. A stretch opens the panel at its steps.
+- **The lane** (`WorkLane`): 236px, with the ribbon's column on its right from the first row. Remarks in `caption`, a stretch of steps as one `micro` row with its count and its reason, what is going on now in `info`. A stretch opens the panel at its steps.
+- **The lane keeps to its message** (`workFold.ts`). It may stand 96px below the message beside it. Past that its oldest rows, each remark with the steps it led to, fold into bars in the ribbon; the newest settled ones and whatever is going on stay written. A step is written or a bar, never both, unless the operator clicks the bars to have every row written out. What has folded stays folded, so rows don't jump back in as an answer grows.
 - **The ribbon** (`WorkRibbon`): one 10×4px mark per step, stretches set apart, in the tones of every tick strip: hollow for a failure the turn got past, `alert` for one it ended on. Marks join up before they would stand taller than the text.
 - **The strip** (`WorkStrip`): the same marks in a row, with the count.
 
@@ -792,7 +799,7 @@ The column's strip (§10.3). The thread's name as a `title`, and nothing else on
 
 The operator's own message is **a square block anchored right, shrink-to-fit, capped at 78%** of the column.
 
-**The block.** `surface-raised` fill, square corners, no shadow. Its edge is one **1px `line-strong` border on all four sides** — the console's ordinary ruled cell. A heavier 3px `text-bright` edge on the right was tried and dropped in favour of the plain border: the block's side of the column and its fill already say whose it is. **It carries no speaker label.** A `YOU` tag was tried in the top-right corner and removed: the row it needed left an empty band over every message. A header row appears only when the turn has state to show (queued, held, pinned, a version cycler). The body is `text-bright` at the **same size as an answer** (the reading scale — a larger operator size was tried and rejected), left-aligned, padded 10px / 14px.
+**The block.** `surface-raised` fill, square corners, no shadow. Its edge is one **1px `line-strong` border on all four sides** — the console's ordinary ruled cell. A heavier 3px `text-bright` edge on the right was tried and dropped in favour of the plain border: the block's side of the column and its fill already say whose it is. **It carries no speaker label.** A `YOU` tag was tried in the top-right corner and removed: the row it needed left an empty band over every message. A header row appears only when the turn has state to show (queued, held, pinned, a version cycler). The body is `text-bright` at the **same size as an answer** (the reading scale — a larger operator size was tried and rejected), left-aligned, padded 10px / 14px. A message sent with a slash command keeps that token's highlight (§10.12); one that merely starts with a path doesn't.
 
 **Time is a hover reveal, on every turn.** No message prints a timestamp at rest. Hovering or focusing inside a turn shows its written-out time in dim mono: on the operator's block it appears in the margin to the block's left, level with its first line; on an answer, in the control row under it. It is taken out of flow on both, so showing it moves nothing. **An answer's control row (Copy, the turn menu, a pin, a version cycler, the stamp) hangs in the 24px gap below the answer**, half in the turn's own bottom padding and half over the next turn's top padding, which is why a hovered or focused turn is raised above its neighbours. It used to be a 24px row above the answer, which put a question 52px from its own answer and 24px from the one before. With no hover the row is always shown and takes its own line.
 
@@ -1110,7 +1117,7 @@ A run is Queued, Running, Waiting, Done, Failed, Stopped or Limit reached, and r
   --accent: #34d67f;
   --accent-nominal: #34d67f;  --accent-warn: #f2a93b;
   --accent-alert: #ff5c5c;    --accent-info: #5aa2ff;
-  --accent-queue: #b48cff;
+  --accent-queue: #b48cff;    --accent-command: #2e68ff;
   --dither-on: #1a1a1a;  --dither-tint: 4%;    /* the ambient field, §11.1 */
   /* Each carries a 1px hairline ring first — the surface's edge, folded into the
      shadow so it costs no layout (§6). Floating things only. */
@@ -1129,7 +1136,7 @@ A run is Queued, Running, Waiting, Done, Failed, Stopped or Limit reached, and r
   --accent: #0b3d91;
   --accent-nominal: #0e7a46;  --accent-warn: #9a6510;
   --accent-alert: #c0342b;    --accent-info: #0f5fa8;
-  --accent-queue: #6a3fb5;
+  --accent-queue: #6a3fb5;    --accent-command: #0b3d91;
   --dither-on: #e9e9e9;  --dither-tint: 3%;
   --shadow-1: 0 0 0 1px rgb(0 0 0 / 0.07), 0 1px 2px rgb(0 0 0 / 0.05),
     0 1px 1px rgb(0 0 0 / 0.04);

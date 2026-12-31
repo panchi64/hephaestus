@@ -375,6 +375,7 @@ export function createChatStream(
       content: text.trim(),
       createdAt: new Date().toISOString(),
       attachmentIds: attachmentIds.length ? attachmentIds : undefined,
+      command: command?.name,
     };
     // Only a per-instance override (compare panes) is sent; otherwise the backend
     // resolves the stored `main` binding. `selection` is just the display label.

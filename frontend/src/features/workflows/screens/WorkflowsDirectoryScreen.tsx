@@ -110,15 +110,11 @@ export function WorkflowsDirectoryScreen(props: {
       {(workflow, actions) => (
         <ListRow
           label={`/${workflow.name}`}
+          description={workflow.description}
           leading="terminal"
           onClick={() => props.onOpen(workflow.id)}
           right={
             <span class="flex shrink-0 items-center gap-3">
-              <Show when={workflow.description}>
-                <Text variant="caption" tone="dim">
-                  {workflow.description}
-                </Text>
-              </Show>
               <Show when={!workflow.enabled}>
                 <StatusFlag>Hidden</StatusFlag>
               </Show>

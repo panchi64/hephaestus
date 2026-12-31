@@ -1,29 +1,19 @@
 import { describe, expect, test } from "bun:test";
-import { ACCENT_DEFAULTS, ACCENT_TOKENS, isAccentToken } from "./accents";
+import {
+  ACCENT_DEFAULTS,
+  ACCENT_TOKENS,
+  isAccentToken,
+  ON_COMMAND,
+} from "./accents";
 
-/**
- * `ACCENT_DEFAULTS` restates hexes that tokens.css already declares, because the
- * store needs to know a token's shipped value in order to tell "overridden" from
- * "untouched" — and it cannot read that back out of the cascade, which by then
- * holds the override. Duplication is the price; this file is what makes it safe.
- *
- * It parses tokens.css rather than importing it, since a stylesheet has no
- * runtime export. That keeps the test pure (one file read, no DOM), which is
- * what `bun test` requires.
- */
+/** `ACCENT_DEFAULTS` restates hexes from tokens.css; this holds the two together. */
 
 const CSS = await Bun.file(
   new URL("./tokens.css", import.meta.url).pathname,
 ).text();
 
-/** tokens.css scopes Ink to `:root` and Paper to `[data-theme="paper"]`. Slice
- *  the file at the Paper selector: everything before it is Ink's block, and the
- *  accents are declared once in each.
- *
- *  Anchored to the start of a line, because the selector is also *named in a
- *  comment* at the top of the file — matching that instead put the whole Ink
- *  block on Paper's side of the cut and made every Paper token read Ink's
- *  value. */
+/** Everything before the Paper selector is Ink's block. Anchored to a line's start, because a
+ *  comment at the top of the file names the selector too. */
 function blockFor(mode: "phosphor" | "paper"): string {
   const paperAt = CSS.search(/^\[data-theme="paper"\]\s*\{/m);
   expect(paperAt).toBeGreaterThan(-1);
@@ -54,10 +44,13 @@ describe("ACCENT_DEFAULTS mirrors tokens.css", () => {
         expect(declaredValue(mode, token)).toBe(ACCENT_DEFAULTS[mode][token]);
       });
 
+  test("the text on a command's highlight is the one Settings measures against", () => {
+    expect(declaredValue("phosphor", "on-command")).toBe(ON_COMMAND);
+    expect(declaredValue("paper", "on-command")).toBeNull();
+  });
+
   test("the two modes genuinely differ", () => {
-    // Guards the slicing above: if `blockFor` returned the same text twice,
-    // every per-token assertion would still pass. §5.2 says the signature
-    // accent is mode-dependent, so these must not be equal.
+    // Were `blockFor` to return the same text twice, every test above would still pass.
     expect(ACCENT_DEFAULTS.phosphor.accent).not.toBe(
       ACCENT_DEFAULTS.paper.accent,
     );

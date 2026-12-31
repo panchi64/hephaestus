@@ -9,9 +9,15 @@ import {
   splitTurn,
 } from "../blocks";
 import type { ViewItem } from "../viewport/viewItems";
-import { LANE_PX, MARGIN_GAP_PX, useWorkPlacement } from "../workPlacement";
+import {
+  LANE_PX,
+  MARGIN_GAP_PX,
+  STACK_PX,
+  useWorkPlacement,
+} from "../workPlacement";
 import { workTicks, type Progress } from "../workShape";
 import { BlockRow, type ChipLookupEntry, type RowHandlers } from "./BlockRow";
+import { createWorkFold } from "./createWorkFold";
 import { SchematicContext, createAdoptedOpen } from "./ProcessRow";
 import { WorkLane } from "./WorkLane";
 import { WorkPanel, type WorkPanelTarget } from "./WorkPanel";
@@ -96,12 +102,20 @@ export function TurnBlocks(
   const opens = createMemo(() => opensOntoSomething(split().trail));
   const inLane = () =>
     hasWork() && placement() === "lane" && (props.streaming || open());
-  const inRibbon = () => hasWork() && placement() !== "strip" && !inLane();
+  const inMargin = () => hasWork() && placement() !== "strip";
   const inStrip = () => hasWork() && placement() === "strip";
   const written = () =>
     hasWork() &&
     opens() &&
     (inStrip() ? strip.open() : props.forceOpen === true);
+  const fold = createWorkFold({
+    trail: () => split().trail,
+    ticks,
+    progress,
+    roomy: () => placement() === "lane",
+    shown: inLane,
+    open,
+  });
 
   // Whether rows materialize as they arrive, which a turn read from history must not (§8).
   // Latched: following `streaming`, the wrapper would change as the run ended and flash it all.
@@ -137,69 +151,73 @@ export function TurnBlocks(
       {/* The margin is drawn left of the turn's own box, so the text beside it has one place
           and one width whatever stands there. The lane is in the flow: it may be the taller
           of the two, and the next turn has to clear it. */}
-      <div class="relative flex min-h-6">
+      <div ref={fold.hostRef} class="relative flex min-h-6">
         <Show when={inLane()}>
           <div
-            class="shrink-0 border-r border-line-strong pr-4"
+            class="shrink-0"
             style={{
               width: `${LANE_PX}px`,
+              "padding-right": `${STACK_PX}px`,
               "margin-left": `${-(LANE_PX + MARGIN_GAP_PX)}px`,
               "margin-right": `${MARGIN_GAP_PX}px`,
             }}
           >
             <WorkLane
-              trail={split().trail}
+              units={fold.written()}
               ticks={ticks()}
               progress={progress()}
-              open={open()}
+              rowsRef={fold.rowsRef}
+              unitRef={fold.unitRef}
               onToggle={toggle}
               onOpenStretch={(stretch, from) => setPanel({ from, stretch })}
               onTrace={props.onTrace}
             />
           </div>
         </Show>
-        <Show when={inRibbon()}>
+        <Show when={inMargin()}>
           <div
             class="absolute inset-y-0 right-full"
             style={{ "margin-right": `${MARGIN_GAP_PX}px` }}
           >
             <WorkRibbon
-              ticks={ticks()}
-              opens={opens()}
-              open={panel() !== null}
+              ticks={fold.stack()}
+              opens={opens() && fold.stack().length > 0}
+              open={placement() === "lane" ? open() : panel() !== null}
               onOpen={(from) => {
-                if (placement() === "lane") setOpen(true);
+                if (placement() === "lane") toggle();
                 else setPanel({ from });
               }}
             />
           </div>
         </Show>
         <div class="min-w-0 flex-1">
-          <For each={split().main} keyed={({ id }) => id}>
-            {(group, index) => {
-              // Read once: a group keeps its kind for as long as it keeps its id.
-              const isWork = untrack(() =>
-                ["tool", "host_command"].includes(group().kind),
-              );
-              const row = (
-                <SchematicContext value={isWork}>
-                  <BlockRow
-                    group={group()}
-                    active={activeIds().has(group().id)}
-                    dim={split().dimId === group().id}
-                    streaming={props.streaming}
-                    top={index() === 0 ? "none" : "gap"}
-                    forceOpen={props.forceOpen}
-                    onResolveHostCommands={props.onResolveHostCommands}
-                    onOpenInView={props.onOpenInView}
-                    chipLookup={chipLookup()}
-                    seenIndex={seenIndex()}
-                  />
-                </SchematicContext>
-              );
-              return <>{revealRows() ? <Reveal>{row}</Reveal> : row}</>;
-            }}
-          </For>
+          <div ref={fold.messageRef}>
+            <For each={split().main} keyed={({ id }) => id}>
+              {(group, index) => {
+                // Read once: a group keeps its kind for as long as it keeps its id.
+                const isWork = untrack(() =>
+                  ["tool", "host_command"].includes(group().kind),
+                );
+                const row = (
+                  <SchematicContext value={isWork}>
+                    <BlockRow
+                      group={group()}
+                      active={activeIds().has(group().id)}
+                      dim={split().dimId === group().id}
+                      streaming={props.streaming}
+                      top={index() === 0 ? "none" : "gap"}
+                      forceOpen={props.forceOpen}
+                      onResolveHostCommands={props.onResolveHostCommands}
+                      onOpenInView={props.onOpenInView}
+                      chipLookup={chipLookup()}
+                      seenIndex={seenIndex()}
+                    />
+                  </SchematicContext>
+                );
+                return <>{revealRows() ? <Reveal>{row}</Reveal> : row}</>;
+              }}
+            </For>
+          </div>
         </div>
       </div>
       <WorkPanel

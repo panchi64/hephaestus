@@ -242,6 +242,120 @@ describe("a run played through", () => {
   );
 });
 
+describe("a lane taller than its message", () => {
+  const remark = (i: number): string => `Checking file number ${i}.`;
+  const bars = (): Promise<number> =>
+    js(`document.querySelectorAll("main [data-tick]").length`);
+  const folds = (): Promise<number> => js(`globalThis.folds`);
+  const start = async (): Promise<void> => {
+    messages = [question];
+    agents = [];
+    running = true;
+    run = undefined;
+    await open(1920);
+    await waitFor("the run to be followed", async () => !!run, 15_000, 30);
+    await js(`(() => {
+      globalThis.folds = 0;
+      globalThis.arrivals = 0;
+      new MutationObserver((all) => {
+        for (const { addedNodes } of all)
+          for (const node of addedNodes)
+            if (node.classList?.contains("heph-fold")) {
+              globalThis.folds += 1;
+              globalThis.arrivals += node.getAnimations({ subtree: true })
+                .filter((a) => a.animationName === "heph-reveal-fade" || a.effect.target.classList.contains("heph-fade-in")).length;
+            }
+      }).observe(document.querySelector("main"), { childList: true, subtree: true });
+    })()`);
+  };
+  const work = (from: number, to: number): void => {
+    for (let i = from; i < to; i++) {
+      say("answer.delta", { text: remark(i) });
+      read(`f${i}`);
+      done(`f${i}`);
+    }
+  };
+  /** How far the lane stands below the message beside it. */
+  const overhang = (text: string): Promise<number> =>
+    js(`(() => {
+      const el = [...document.querySelectorAll("main .heph-prose")].find((e) => e.textContent.includes(${JSON.stringify(text)}));
+      return ${LANE}.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom;
+    })()`);
+  const end = (count: number): void => {
+    running = false;
+    const calls = Array.from({ length: count }, (_, i) =>
+      call(`f${i}`, "files_read_file"),
+    );
+    messages = [question, settled(calls)];
+    say("answer.delta", { text: ANSWER });
+    say("run.ended", { outcome: "done", detail: null });
+    hangUp();
+  };
+
+  test("writes every row while they fit, and folds the oldest into bars past that", async () => {
+    await start();
+    work(0, 2);
+    await until("the second remark", `(${inChatSource(remark(1))})`);
+    await settle();
+    expect(await bars()).toBe(0);
+    const reading = await boxOf(remark(1));
+
+    work(2, 9);
+    await until("the last remark", `(${inChatSource(remark(8))})`);
+    expect(await boxOf(remark(8))).toEqual(reading);
+    await settle();
+    expect(await boxOf(remark(8))).toEqual(reading);
+    expect(await overhang(remark(8))).toBeLessThanOrEqual(100);
+    const stacked = await bars();
+    expect(stacked).toBeGreaterThan(0);
+    expect(await folds()).toBeGreaterThan(0);
+    expect(await js<boolean>(`!!document.querySelector(".heph-fold")`)).toBe(
+      false,
+    );
+
+    // The bars write every row out and fold them again.
+    const rows = `${LANE}.querySelectorAll("button[title]").length`;
+    const few = await js<number>(rows);
+    await js(`${WORK}.click()`);
+    await until("every row", `${rows} === 9`);
+    await js(`${WORK}.click()`);
+    await until("the rows to fold", `${rows} === ${few}`);
+    expect(await bars()).toBe(stacked);
+
+    const before = await folds();
+    end(9);
+    await until("the lane to give way", `!${LANE} && !!${WORK}`);
+    expect(await folds()).toBe(before + 1);
+    // The rows stay readable as they fold, rather than fading in a second time.
+    expect(await js<number>("globalThis.arrivals")).toBe(0);
+    await settle();
+    expect(await js<string>(`${WORK}.ariaLabel`)).toBe("Work, 9 steps");
+    expect(await js<boolean>(`!!document.querySelector(".heph-fold")`)).toBe(
+      false,
+    );
+  }, 60_000);
+
+  test("folds without moving anything as a thread opens, or under reduced motion", async () => {
+    await start();
+    work(0, 9);
+    await until("the last remark", `(${inChatSource(remark(8))})`);
+    await settle();
+    expect(await bars()).toBeGreaterThan(0);
+    expect(await folds()).toBe(0);
+
+    await js(`(() => {
+      const real = globalThis.matchMedia.bind(globalThis);
+      globalThis.matchMedia = (query) =>
+        query.includes("reduced-motion") ? { matches: query.includes("reduce)") } : real(query);
+    })()`);
+    work(9, 12);
+    await until("the last remark", `(${inChatSource(remark(11))})`);
+    end(12);
+    await until("the lane to give way", `!${LANE} && !!${WORK}`);
+    expect(await folds()).toBe(0);
+  }, 60_000);
+});
+
 describe("the log of a finished turn", () => {
   const OPEN = `document.querySelector(".fixed.z-50 [data-stretch]")`;
   beforeAll(() => {

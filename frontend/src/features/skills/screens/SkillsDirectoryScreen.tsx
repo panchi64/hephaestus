@@ -66,6 +66,7 @@ export function SkillsDirectoryScreen(props: {
       nouns="skills"
       icon="note"
       items={skills()}
+      describeRows
       onRetry={refreshSkills}
       sorts={{
         recent: { label: "Newest", compare: compareByUpdated },

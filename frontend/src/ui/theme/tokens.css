@@ -136,6 +136,8 @@
   --accent-alert: #ff5c5c;
   --accent-info: #5aa2ff;
   --accent-queue: #b48cff;
+  --accent-command: #2e68ff; /* 4.5:1 on bg, 4.6:1 under on-command */
+  --on-command: #ffffff; /* in both modes */
 
   /* ---- glass (§10): a panel over the page ---- */
   /* Blur does nothing on a flat ground, so on Ink `brightness` is what lifts the panel. */
@@ -180,6 +182,7 @@
   --accent-alert: #c0342b;
   --accent-info: #0f5fa8;
   --accent-queue: #6a3fb5;
+  --accent-command: #0b3d91;
 
   /* Glass dims here, and only barely: anything stronger turns the panel grey. */
   --glass-bg: color-mix(in oklab, var(--surface) 78%, transparent);

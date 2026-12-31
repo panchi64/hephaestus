@@ -6,6 +6,7 @@ import { cx } from "../cx";
 import { copyToClipboard } from "../clipboard";
 import { openHostPath } from "~/lib/hostOpen";
 import { markedCode } from "./markdownCode";
+import { markLeadToken } from "./markdownLeadToken";
 import { markedLinks } from "./markdownLinks";
 import { markedMath } from "./markdownMath";
 import { markedMermaid } from "./markdownMermaid";
@@ -29,6 +30,8 @@ export interface MarkdownProps {
   dense?: boolean;
   /** Resolves `![…](screenshot:<id>)`. Without it such an image shows its caption. */
   resolveLocalImage?: LocalImageResolver;
+  /** A `/command` the source opens with, set in the composer's accent. */
+  leadToken?: string;
 }
 
 marked.setOptions({ gfm: true, breaks: true });
@@ -160,6 +163,7 @@ export function Markdown(props: MarkdownProps): JSX.Element {
   // in a scroll host.
   const enhance = (): void => {
     if (!ref) return;
+    markLeadToken(ref, props.leadToken);
     // Ahead of the `copyCode` gate because this is content: a remote image has no
     // `src` until it runs (markdownLinks defers the load), and a diagram is drawn
     // only here (`markdownMermaid` emits a placeholder to keep the parse synchronous).
@@ -192,6 +196,7 @@ export function Markdown(props: MarkdownProps): JSX.Element {
       // Re-runs when `copyCode` is toggled, so blocks rendered while it was off get
       // their buttons.
       void props.copyCode;
+      void props.leadToken;
       // Track re-parses (streaming deltas) so new blocks get enhanced.
       if (props.streamStable) blockRaws();
       else html();

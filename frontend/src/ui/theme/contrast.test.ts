@@ -52,9 +52,7 @@ describe("relativeLuminance", () => {
   });
 
   test("weights green above red above blue", () => {
-    // The 0.2126/0.7152/0.0722 coefficients are the whole point of the
-    // function; a fixture of one channel each is what would catch them being
-    // transposed.
+    // One channel each, to catch transposed coefficients.
     const r = relativeLuminance("#ff0000")!;
     const g = relativeLuminance("#00ff00")!;
     const b = relativeLuminance("#0000ff")!;
@@ -102,9 +100,6 @@ describe("contrastRatio", () => {
 
 describe("accentContrast", () => {
   test("measures against the mode's own background", () => {
-    // Pure white: 21:1 on Ink's black, 1:1 on Paper's white. Same input, and
-    // the answers must not resemble each other — that is what proves the mode
-    // is actually selecting a background rather than being ignored.
     expect(accentContrast("#ffffff", "phosphor")).toBeCloseTo(21, 1);
     expect(accentContrast("#ffffff", "paper")).toBeCloseTo(1, 1);
   });
@@ -117,38 +112,35 @@ describe("accentContrast", () => {
 
 describe("meetsAccentFloor", () => {
   test("separates a passing colour from a failing one", () => {
-    // #767676 on white is ~4.54:1; #808080 is ~3.95:1. Both sit clear of the
-    // rounding band, so this asserts the floor itself rather than where the
-    // rounding lands.
+    // ~4.54:1 and ~3.95:1 on white, both clear of the rounding band.
     expect(meetsAccentFloor("#767676", "paper")).toBe(true);
     expect(meetsAccentFloor("#808080", "paper")).toBe(false);
   });
 
   test("the verdict agrees with the figure the field displays", () => {
-    // #777777 on white is ~4.477:1, which displays as `4.5:1`. It passes, and
-    // it has to: showing "4.5:1 — below the 4.5:1 floor" reads as a broken
-    // interface. Checking the unrounded ratio here would produce exactly that,
-    // so this test pins the rounding decision, not an arithmetic detail.
+    // ~4.477:1 on white. Judged unrounded, the field would say "4.5:1 — below the 4.5:1 floor".
     expect(accentContrast("#777777", "paper")).toBe(4.5);
     expect(meetsAccentFloor("#777777", "paper")).toBe(true);
   });
 
   test("is exactly at the boundary for a ratio that rounds to the floor", () => {
-    // The comparison must be `>=`, not `>` — a colour displaying exactly the
-    // floor is the floor being met, not missed.
     expect(ACCENT_CONTRAST_FLOOR).toBe(4.5);
     expect(meetsAccentFloor("#757575", "paper")).toBe(true);
   });
 
+  test("a fill is judged against its text, whatever the page behind it", () => {
+    // Amber reads well on black and badly under white; navy the other way round.
+    expect(meetsAccentFloor("#f2a93b", "phosphor")).toBe(true);
+    expect(meetsAccentFloor("#f2a93b", "phosphor", "#ffffff")).toBe(false);
+    expect(meetsAccentFloor("#0b3d91", "phosphor")).toBe(false);
+    expect(meetsAccentFloor("#0b3d91", "phosphor", "#ffffff")).toBe(true);
+  });
+
   test("treats a non-colour as passing", () => {
-    // An empty or half-typed field is not a contrast problem, and warning about
-    // legibility there would point at the wrong thing.
     expect(meetsAccentFloor("", "phosphor")).toBe(true);
   });
 
   test("every shipped accent clears the floor in its own mode", () => {
-    // §12 says the tokens are tuned to pass and must be re-verified after any
-    // hue change. This is that verification, run on every commit.
     for (const mode of ["phosphor", "paper"] as const)
       for (const { token } of ACCENT_TOKENS) {
         const hex = ACCENT_DEFAULTS[mode][token];
@@ -317,6 +309,15 @@ describe("the open row of a striped list", () => {
         4.5,
       );
     });
+});
+
+test("a command's name is legible on its highlight in both themes", () => {
+  const label = token("phosphor", "on-command");
+  for (const mode of ["phosphor", "paper"] as const)
+    expect(
+      contrastRatio(label, token(mode, "accent-command"))!,
+      mode,
+    ).toBeGreaterThanOrEqual(ACCENT_CONTRAST_FLOOR);
 });
 
 describe("text selection", () => {

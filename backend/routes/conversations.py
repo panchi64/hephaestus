@@ -200,6 +200,8 @@ class MessageOut(BaseModel):
     attachment_ids: list[str] = []
     # Workspace-relative paths named with `@` on this (user) turn.
     file_refs: list[str] = []
+    # The slash command this (user) turn was sent with, by the name it was typed as.
+    command: str | None = None
     # The reason an assistant turn's run ended `outcome: "blocked"` (usage/loop/context/time
     # bound), rendered as a persistent stop marker. None otherwise.
     blocked_reason: str | None = None
@@ -456,6 +458,7 @@ def message_out(view: MessageView, by_id: dict[str, SnapshotView]) -> MessageOut
         pinned=view.pinned,
         attachment_ids=view.attachment_ids,
         file_refs=view.file_refs,
+        command=view.command,
         blocked_reason=view.blocked_reason,
         messages_compacted=view.messages_compacted,
         tokens_before=view.tokens_before,

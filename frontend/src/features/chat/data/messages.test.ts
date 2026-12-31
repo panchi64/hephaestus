@@ -15,10 +15,20 @@ function divider(overrides: Partial<MessageDTO> = {}): MessageDTO {
   };
 }
 
+test("toMessage carries the command a message was sent with, and none otherwise", () => {
+  const sent: MessageDTO = {
+    id: "u-1",
+    role: "user",
+    content: "/reviewer the auth path",
+    tools: [],
+    command: "reviewer",
+  };
+  expect(toMessage(sent).command).toBe("reviewer");
+  expect(toMessage({ ...sent, command: null }).command).toBeUndefined();
+});
+
 describe("toMessage decodes a compaction divider", () => {
-  // The cold read is the *second* producer of this row — the live `conversation.compacted`
-  // fold is the first — and the two have to agree, or a reload contradicts what the
-  // operator just watched happen.
+  // The live `conversation.compacted` fold also makes this row, and the two have to agree.
   test("the fold's cost and its reason both come across", () => {
     const m = toMessage(divider({ compaction_reason: "overflow" }));
     expect(m.foldedMessages).toBe(12);
@@ -28,8 +38,7 @@ describe("toMessage decodes a compaction divider", () => {
   });
 
   test("the backend's parsed sections come across as they are", () => {
-    // Parsed there, not here: the roster that decides where a section ends is a security
-    // boundary, so this side carries the result rather than re-deriving it.
+    // Not parsed again here: the roster that decides where a section ends is a security boundary.
     const m = toMessage(
       divider({
         sections: [
@@ -56,9 +65,7 @@ describe("toMessage decodes a compaction divider", () => {
   });
 
   test("a checkpoint with no parsed sections falls back rather than showing none", () => {
-    // An older backend sends no `sections` at all; the divider renders `content` then,
-    // so this must decode to absent rather than to an empty list it would render as
-    // "this checkpoint said nothing".
+    // The divider renders `content` when sections are absent, and nothing for an empty list.
     expect(toMessage(divider()).summarySections).toBeUndefined();
     expect(
       toMessage(divider({ sections: null })).summarySections,
@@ -66,10 +73,7 @@ describe("toMessage decodes a compaction divider", () => {
   });
 
   test("an empty section list decodes to absent, not to an empty list", () => {
-    // The case `?? undefined` alone would miss, and the one the backend actually sends:
-    // it defaults `sections` to `[]` on *every* row, and an empty array is not nullish.
-    // Passing it through would hang a list off every turn that the divider would render
-    // as "this checkpoint said nothing" — absent-not-empty is the rule here.
+    // The backend sends `[]` on every row, which `?? undefined` alone would let through.
     expect(
       toMessage(divider({ sections: [] })).summarySections,
     ).toBeUndefined();

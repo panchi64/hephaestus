@@ -4,6 +4,7 @@ import {
   invocationName,
   rankCommands,
   resolveTyped,
+  sentToken,
 } from "./rank";
 import type { Command, CommandGroup } from "./model";
 
@@ -59,7 +60,6 @@ describe("rankCommands", () => {
   });
 
   test("an empty query is the whole catalog, in declared order", () => {
-    // The menu opens on the bare trigger, so it doubles as a directory of what exists.
     expect(rankCommands("", ROWS)).toEqual(ROWS);
     expect(rankCommands("   ", ROWS)).toEqual(ROWS);
   });
@@ -86,8 +86,6 @@ describe("groupCommands", () => {
   ];
 
   test("headings follow the backend's declared order, not the ranking", () => {
-    // A heading that jumps around as the operator types is harder to read than a
-    // stable one; ranking decides the rows, not the sections.
     expect(groupCommands(ROWS_BY_GROUP, GROUPS).map((g) => g.id)).toEqual([
       "action",
       "agent",
@@ -107,9 +105,7 @@ describe("groupCommands", () => {
 
 describe("rankCommands and the qualified name", () => {
   test("a qualified name the operator types finds its row", () => {
-    // The whole point of the qualified form is reaching the command that *lost* the bare
-    // name. Matching only `name` meant the menu closed on the one query that needs it —
-    // and on the exact text `pick` writes into the field for a shadowed row.
+    // It is what `pick` writes for a shadowed row, and the only way to type one.
     const rows = [cmd({ name: "reviewer", shadowedBy: "skill:reviewer" })];
     expect(rankCommands("agent:rev", rows).map((c) => c.name)).toEqual([
       "reviewer",
@@ -120,9 +116,7 @@ describe("rankCommands and the qualified name", () => {
   });
 
   test("a command's own name outranks a source label many rows share", () => {
-    // `skill` prefixes the qualified name of *every* skill, so one bucket would let the
-    // source label crowd out the command actually called `skill`. Declared with the
-    // qualified match first, so input order gives the wrong answer.
+    // Declared with the qualified match first, so input order gives the wrong answer.
     const rows = [
       cmd({ name: "notes", qualifiedName: "skill:notes", group: "skill" }),
       cmd({
@@ -147,6 +141,22 @@ describe("invocationName", () => {
     // Otherwise picking the row that was *shown* would run the one that won the name.
     const shadowed = cmd({ name: "reviewer", shadowedBy: "skill:reviewer" });
     expect(invocationName(shadowed)).toBe("agent:reviewer");
+  });
+});
+
+describe("sentToken", () => {
+  test("the command a message was sent with, as the text names it", () => {
+    expect(sentToken("/reviewer the auth", "reviewer")).toBe("/reviewer");
+    expect(sentToken("/agent:reviewer x", "agent:reviewer")).toBe(
+      "/agent:reviewer",
+    );
+    expect(sentToken("/reviewer x", "agent:reviewer")).toBe("/reviewer");
+  });
+
+  test("nothing for a path, a longer name, or a message sent with no command", () => {
+    expect(sentToken("/etc/hosts is wrong", undefined)).toBeUndefined();
+    expect(sentToken("/reviewers x", "reviewer")).toBeUndefined();
+    expect(sentToken("ask /reviewer", "reviewer")).toBeUndefined();
   });
 });
 
