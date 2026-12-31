@@ -826,6 +826,12 @@ source = "tools.files._clear_write"
 kind = "fact"
 
 [[boundary]]
+id = "B-816"
+text = "This is the same list as before, so nothing moved."
+source = "tools.tasks.UNCHANGED_NOTE"
+kind = "fact"
+
+[[boundary]]
 id = "B-811"
 text = "the folders the operator added leave no room to mount {place.path}"
 source = "tools.files._clear_write"

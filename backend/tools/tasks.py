@@ -24,11 +24,12 @@ name in ``get_tools`` and back in ``call_tool``.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import cast, override
 
-from pydantic_ai import AbstractToolset, ModelRetry, RunContext, Tool, ToolsetTool
-from pydantic_ai_harness.planning import InMemoryPlanStore, Planning
+from pydantic_ai import AbstractToolset, ModelRetry, RunContext, Tool, ToolReturn, ToolsetTool
+from pydantic_ai_harness.planning import InMemoryPlanStore, PlanItem, Planning, TaskStatus
 from pydantic_ai_harness.planning import PlanStore as TaskStoreProtocol
 
 from core.bounded import BoundedDict
@@ -77,6 +78,24 @@ DESCRIPTIONS = {
         "Returns the list as stored, with a progress line."
     ),
 }
+
+
+UNCHANGED_NOTE = (
+    "This is the same list as before, so nothing moved. A task passed without a `status` is "
+    "stored as `pending`; set `status` on each one that has started or finished."
+)
+
+
+def _stated(items: Sequence[PlanItem]) -> list[tuple[str, TaskStatus]]:
+    """What the operator sees of a list; ids are left out, since a rewrite makes new ones."""
+    return [(item.content, item.status) for item in items]
+
+
+def _noted_unchanged(result: object) -> object:
+    if not isinstance(result, ToolReturn):
+        return result
+    written = cast(ToolReturn[object], result)
+    return replace(written, return_value=f"{written.return_value}\n\n{UNCHANGED_NOTE}")
 
 
 def _planning_toolset(store: TaskStoreProtocol) -> AbstractToolset[RunDeps]:
@@ -188,6 +207,7 @@ class ConversationTaskToolset(AbstractToolset[RunDeps]):
         upstream = UPSTREAM[name]
         # The planning tools' events carry `ctx.tool_name`, which must be the catalog's name.
         inward = attributable(ctx, f"{self.id}_{name}")
+        before = _stated(await binding.store.get_items())
         result = cast(
             object,
             await binding.toolset.call_tool(upstream, tool_args, inward, binding.tools[upstream]),
@@ -200,7 +220,8 @@ class ConversationTaskToolset(AbstractToolset[RunDeps]):
                     f"`{self.id}_{name}` changed nothing", cause=result.removeprefix(refused)
                 )
             )
-        return result
+        unchanged = before == _stated(await binding.store.get_items())
+        return _noted_unchanged(result) if unchanged else result
 
     def _for(self, ctx: RunContext[RunDeps]) -> _Binding:
         # Keyed by conversation where there is one, else by run: a conversation's tasks
