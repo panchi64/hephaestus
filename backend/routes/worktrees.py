@@ -16,6 +16,8 @@ looking at when they decide. camelCase out, matching the projects surface beside
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -26,6 +28,7 @@ from routes.camel import CamelModel
 from routes.deps import OPERATOR_ID
 from services.projects import ProjectView, WorktreeError, branch_for
 from services.projects.diffstat import FileChange
+from services.subagents import SubagentLauncher
 
 router = APIRouter(
     prefix="/worktrees", tags=["projects"], dependencies=[Depends(deps.private_gate)]
@@ -153,30 +156,48 @@ async def read_branch(request: Request, conversation_id: str) -> BranchOut:
     )
 
 
+@asynccontextmanager
+async def _at_rest(request: Request, conversation_id: str) -> AsyncGenerator[None]:
+    """Hold the thread while its branch ends, or a 409 while it or a sub-agent of its is
+    working: both ways take the checkout they write in away from them."""
+    deps.claim_conversation(request, conversation_id)
+    try:
+        launcher = deps.capabilities(request).get_optional(SubagentLauncher)
+        below = await launcher.below(OPERATOR_ID, conversation_id) if launcher is not None else []
+        if any(agent.ended_at is None for agent in below):
+            raise HTTPException(
+                status_code=409,
+                detail="A sub-agent is still working in this thread. Stop it or wait for it first.",
+            )
+        yield
+    finally:
+        deps.release_conversation(request, conversation_id)
+
+
 @router.post("/{conversation_id}/merge", response_model=MergedOut)
 async def merge_branch(request: Request, conversation_id: str) -> MergedOut:
     project, root = await _resolve(request, conversation_id)
-    try:
-        detail = await deps.worktrees(request).merge(
-            root,
-            base_ref=project.base_ref,
-            conversation_id=conversation_id,
-            project_id=project.id,
-        )
-    except WorktreeError as exc:
-        # A conflict, or a working tree standing on the wrong branch. Both are git's own
-        # message or ours about git, and both are the operator's to resolve — handing the
-        # text back verbatim beats paraphrasing it into something less actionable.
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    # Merged, the thread goes on working in the operator's own folder.
-    await deps.store(request).close_worktree(conversation_id)
+    async with _at_rest(request, conversation_id):
+        try:
+            detail = await deps.worktrees(request).merge(
+                root,
+                base_ref=project.base_ref,
+                conversation_id=conversation_id,
+                project_id=project.id,
+            )
+        except WorktreeError as exc:
+            # Verbatim: it names what the operator has to resolve.
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        # Merged, the thread goes on working in the operator's own folder.
+        await deps.store(request).close_worktree(conversation_id)
     return MergedOut(merged=True, detail=detail.strip())
 
 
 @router.post("/{conversation_id}/discard", status_code=204)
 async def discard_branch(request: Request, conversation_id: str) -> None:
     project, root = await _resolve(request, conversation_id)
-    await deps.worktrees(request).discard(
-        root, project_id=project.id, conversation_id=conversation_id
-    )
-    await deps.store(request).close_worktree(conversation_id)
+    async with _at_rest(request, conversation_id):
+        await deps.worktrees(request).discard(
+            root, project_id=project.id, conversation_id=conversation_id
+        )
+        await deps.store(request).close_worktree(conversation_id)

@@ -8,15 +8,18 @@ branch to report, and that a delete never silently destroys unmerged work.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx2
 import pytest
 from fastapi import FastAPI
 
-from routes.deps import app_state
+from routes.deps import OPERATOR_ID, app_state
 from runs.run import TERMINAL_STATUSES
 from services.conversations import ConversationStore
+from services.subagents import SubagentLauncher, SubagentView
 from tests._helpers import client_app, patch_model_resolution
 from tests._json import json_body, s
 
@@ -213,6 +216,48 @@ class TestDeletingAThread:
             )
             resp = await client.delete(f"/conversations/{conversation_id}?discardBranch=true")
             assert resp.status_code == 204
+
+    @pytest.mark.parametrize("action", ["merge", "discard"])
+    async def test_the_branch_cannot_end_while_the_thread_is_working(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, action: str
+    ):
+        async with client_app() as (client, app):
+            project, conversation_id = await self._with_work(client, app, tmp_path, monkeypatch)
+            registry = app_state(app).runs
+            registry.claim(conversation_id, OPERATOR_ID)
+            resp = await client.post(f"/worktrees/{conversation_id}/{action}")
+            assert resp.status_code == 409
+            assert (Path(project["rootPath"]) / "hello.txt").read_text() == "original\n"
+            assert (await client.get(f"/worktrees/{conversation_id}")).status_code == 200
+
+            registry.release(conversation_id, OPERATOR_ID)
+            resp = await client.post(f"/worktrees/{conversation_id}/{action}")
+            assert resp.is_success, resp.text
+            # The hold ends with the request, so the thread can go on.
+            registry.claim(conversation_id, OPERATOR_ID)
+
+    @pytest.mark.parametrize("action", ["merge", "discard"])
+    async def test_the_branch_cannot_end_while_a_sub_agent_is_working(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, action: str
+    ):
+        async with client_app() as (client, app):
+            _project_view, conversation_id = await self._with_work(
+                client, app, tmp_path, monkeypatch
+            )
+            launcher = app_state(app).capabilities.get(SubagentLauncher)
+            agent = SubagentView("s1", "child", "r1", "worker", "fixer", "fix it", "running")
+
+            async def below(_owner_id: str, _conversation_id: str) -> list[SubagentView]:
+                return [agent]
+
+            monkeypatch.setattr(launcher, "below", below)
+            resp = await client.post(f"/worktrees/{conversation_id}/{action}")
+            assert resp.status_code == 409
+            assert "sub-agent is still working" in resp.text
+
+            agent = replace(agent, status="done", ended_at=datetime.now(UTC))
+            resp = await client.post(f"/worktrees/{conversation_id}/{action}")
+            assert resp.is_success, resp.text
 
     async def test_merge_lands_it_on_the_operators_tree(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
