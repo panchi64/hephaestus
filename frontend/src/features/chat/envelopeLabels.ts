@@ -45,6 +45,8 @@ export function noticeLabel(
     return { label: "Files changed", detail: "since they were last read" };
   if (kind === "reply-check")
     return { label: "Reply check", detail: "sent back to be completed" };
+  if (kind === "output-limit")
+    return { label: "Response cut off", detail: "at the model's output limit" };
   if (kind === "report-due")
     return { label: "Report due", detail: "its parent still waits on it" };
   if (kind === "folder-added")

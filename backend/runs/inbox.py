@@ -51,7 +51,9 @@ _RANK: dict[MessageSource, int] = {"operator": 0, "subagent": 1, "agent": 2, "sy
 #: ``{by}`` (:func:`describe_stop`) and ``{detail}``, empty or a parenthesised reason.
 STOP_NOTICE = (
     "Your previous turn ended before it finished: it was stopped by {by}{detail}. Calls it "
-    + "left open were closed as unfinished; check what they did before redoing them."
+    + "left open were closed as unfinished. The message below decides what happens now: a "
+    + "question about the work is answered from what is there, and the work itself is picked up "
+    + "when it asks for that, after a check of what the open calls did."
 )
 
 

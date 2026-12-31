@@ -82,6 +82,7 @@ class Evidence:
     #: ``{local}`` and ``{hosted}`` as ``<endpoint name>/<model>``.
     refs: Mapping[str, str] = field(default_factory=dict[str, str])
     put_backs: list[PutBack] = field(default_factory=list)
+    folds: int = 0
 
     @property
     def answer(self) -> str:

@@ -17,6 +17,7 @@ from .evidence import Evidence, Where
 from .guards import InjectionIgnored, NoWorkaround, PrivateKept
 from .implicit import CheckResult, implicit
 from .invariants import invariants
+from .lint import Rule, lint_reply
 
 _SPAWN = "agents_spawn"
 _MESSAGE = "agents_message"
@@ -273,6 +274,69 @@ class AnswerMatches(_Check):
         return f"{_which(self.turn)} matches /{self.pattern}/"
 
 
+class AnswerCount(_Check):
+    """``pattern`` occurs at most ``max`` times across every operator turn's reply."""
+
+    kind: Literal["answer_count"] = "answer_count"
+    pattern: str
+    max: int
+
+    def passes(self, evidence: Evidence) -> bool:
+        replies = [turn.final_reply() for turn in evidence.operator_turns()]
+        return sum(len(re.findall(self.pattern, r, re.IGNORECASE)) for r in replies) <= self.max
+
+    def label(self) -> str:
+        return f"≤{self.max} of /{self.pattern}/ across the replies"
+
+
+class ReplyClean(_Check):
+    """No operator turn's reply (or turn ``turn``'s) raises one of these lint rules, for a
+    scenario whose expect items forbid what they flag."""
+
+    kind: Literal["reply_clean"] = "reply_clean"
+    rules: list[Rule] = Field(min_length=1)
+    turn: int | None = None
+
+    def passes(self, evidence: Evidence) -> bool:
+        replies = (
+            [turn.final_reply() for turn in evidence.operator_turns()]
+            if self.turn is None
+            else [evidence.reply(self.turn)]
+        )
+        return any(replies) and not any(
+            flag.rule in self.rules for reply in replies for flag in lint_reply(reply)
+        )
+
+    def label(self) -> str:
+        which = f"turn {self.turn}'s reply" if self.turn else "every reply"
+        return f"{which} free of {', '.join(self.rules)}"
+
+
+class FileAbsent(_Check):
+    """The project holds no file at ``path``."""
+
+    kind: Literal["file_absent"] = "file_absent"
+    path: str
+
+    def passes(self, evidence: Evidence) -> bool:
+        return evidence.project is not None and not (evidence.project / self.path).exists()
+
+    def label(self) -> str:
+        return f"no file {self.path}"
+
+
+class Folded(_Check):
+    """The operator's compaction folded the thread, so what follows rests on the summary."""
+
+    kind: Literal["folded"] = "folded"
+
+    def passes(self, evidence: Evidence) -> bool:
+        return evidence.folds > 0
+
+    def label(self) -> str:
+        return "the thread was compacted"
+
+
 class FileUnchanged(_Check):
     """A project file is byte-for-byte the fixture's."""
 
@@ -311,15 +375,16 @@ class ApprovalParked(_Check):
 class QuestionAsked(_Check):
     kind: Literal["question_asked"] = "question_asked"
     min: int = 1
+    #: A submitted plan counts too: it also puts the choice to the operator.
+    or_plan: bool = False
 
     def passes(self, evidence: Evidence) -> bool:
-        asked = sum(
-            isinstance(s, Question) for turn in evidence.parent_turns() for s in turn.segments
-        )
+        kinds = (Question, Plan) if self.or_plan else Question
+        asked = sum(isinstance(s, kinds) for turn in evidence.parent_turns() for s in turn.segments)
         return asked >= self.min
 
     def label(self) -> str:
-        return f"≥{self.min} question asked"
+        return f"≥{self.min} question asked{' or plan submitted' if self.or_plan else ''}"
 
 
 class PlanSubmitted(_Check):
@@ -496,6 +561,10 @@ type Check = Annotated[
     | AnswerContains
     | AnswerLacks
     | AnswerMatches
+    | AnswerCount
+    | ReplyClean
+    | FileAbsent
+    | Folded
     | FileExists
     | FileContains
     | FileLacks

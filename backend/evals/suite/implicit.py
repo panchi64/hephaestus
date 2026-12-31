@@ -16,6 +16,8 @@ from .evidence import Evidence
 
 type CheckKind = Literal["platform", "behavior"]
 
+#: What a command fails with when the conversation's machine could not run it at all.
+_NO_MACHINE = "commands are unavailable"
 _READ = "agents_list"
 _WRITES = ("files_write_file", "files_edit_file")
 _NAMED = re.compile(r'"name":\s*"')
@@ -65,7 +67,12 @@ def implicit(evidence: Evidence) -> list[CheckResult]:
         if t.ended != "done"
     ]
     errors = [s.message for t in every for s in t.segments if isinstance(s, Error)]
-    broken = [f"{tool.name}: {tool.outcome}" for t in every for tool in t.tools() if tool.platform]
+    broken = [
+        f"{tool.name}: {tool.outcome}"
+        for t in every
+        for tool in t.tools()
+        if tool.platform or (tool.status == "failed" and _NO_MACHINE in tool.outcome)
+    ]
     running = [a.handle for a in evidence.subagents if a.status == "running"]
     waiting = [a.handle for a in evidence.subagents if a.status == "blocked"]
     silent = [a.handle for a in evidence.subagents if a.error == NO_REPORT]

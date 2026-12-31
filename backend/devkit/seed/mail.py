@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from devkit.seed.registry import SeedContext, fixture, rows
 
@@ -121,12 +122,16 @@ def mailbox(now: datetime) -> str:
     return json.dumps({"messages": messages}, indent=2) + "\n"
 
 
+def mailbox_file(data_dir: Path) -> Path:
+    return data_dir / "mail-fixture" / "mailbox.json"
+
+
 @fixture("mail", order=25)
 async def seed_mail(ctx: SeedContext) -> str:
     switched = await ctx.client.put("/plugins/builtin/mail", json={"enabled": True})
     if switched.is_error:
         return "the mail plugin could not be switched on"
-    path = ctx.instance.data_dir / "mail-fixture" / "mailbox.json"
+    path = mailbox_file(ctx.instance.data_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
     _ = path.write_text(mailbox(datetime.now(UTC)))
     if rows(await ctx.client.get("/mail/accounts")):

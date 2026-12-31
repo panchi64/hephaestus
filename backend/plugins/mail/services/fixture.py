@@ -63,12 +63,16 @@ class Mailbox(BaseModel):
 
 class FixtureLabels(LabelStore):
     """Labels known by name, as in Outlook. A change to a message's labels outranks the file
-    from then on; the others keep following it."""
+    until the file is written again."""
 
     def __init__(self, messages: Callable[[], list[FixtureMessage]]) -> None:
         self._messages: Callable[[], list[FixtureMessage]] = messages
         self._created: set[str] = set()
         self._changed: dict[str, set[str]] = {}
+
+    def forget_changes(self) -> None:
+        self._created.clear()
+        self._changed.clear()
 
     def on(self, message: FixtureMessage) -> tuple[MailLabel, ...]:
         names = self._changed.get(message.uid, message.labels)
@@ -126,7 +130,8 @@ class FixtureTransport:
     """Implements :class:`~plugins.mail.services.transport.MailTransport` over one file.
 
     The file is read on every call, so a reseed shows up without a restart. Sends, flags,
-    labels and deletes are kept in memory, reach nothing, and are gone on restart."""
+    labels and deletes are kept in memory, reach nothing, and are gone on restart or once the
+    file is written again."""
 
     def __init__(self, spec: AccountSpec) -> None:
         self._path: Path = Path(str(spec.config.get(MAILBOX_KEY, "")))
@@ -136,12 +141,25 @@ class FixtureTransport:
         self._gone: set[str] = set()
         self._seen: dict[str, bool] = {}
         self._flagged: dict[str, bool] = {}
+        self._written_ns: int | None = None
 
     def _messages(self) -> list[FixtureMessage]:
         try:
-            return Mailbox.model_validate_json(self._path.read_text()).messages
+            written_ns = self._path.stat().st_mtime_ns
+            messages = Mailbox.model_validate_json(self._path.read_text()).messages
         except (OSError, ValueError) as exc:
             raise MailUnavailableError(f"the fixture mailbox can't be read: {exc}") from exc
+        if self._written_ns not in (None, written_ns):
+            self._forget_changes()
+        self._written_ns = written_ns
+        return messages
+
+    def _forget_changes(self) -> None:
+        self._labels.forget_changes()
+        self._sent.clear()
+        self._gone.clear()
+        self._seen.clear()
+        self._flagged.clear()
 
     def _inbox(self) -> list[MailBody]:
         return [

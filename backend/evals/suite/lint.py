@@ -225,8 +225,9 @@ _STOCK_MACHINE = _words(
 
 
 def prose(text: str) -> str:
-    """The reply with fenced code, inline code and math removed."""
-    return _MATH.sub(" ", _INLINE_CODE.sub(" ", _FENCE.sub(" ", text)))
+    """The reply with fenced code, inline code and math removed, its apostrophes straight as
+    the rules spell them."""
+    return _MATH.sub(" ", _INLINE_CODE.sub(" ", _FENCE.sub(" ", text))).replace("’", "'")
 
 
 def _hits(rule: Rule, pattern: re.Pattern[str], text: str) -> list[Flag]:

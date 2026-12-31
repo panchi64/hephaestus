@@ -19,8 +19,9 @@ from services.home.command_changes import snapshot
 from services.home.git_watch import is_bare_repo
 from services.home.leases import WriteLeases
 from services.home.paths import Place
-from services.home.thread_folders import ThreadFolders
+from services.home.thread_folders import BASE_SHARES, ThreadFolders
 from services.projects.store import ProjectStore
+from services.vm.mounts import MAX_SHARES_ONLINE
 from tests.files_support import call_files, project_caps, run_deps
 from tools.deps import PromptContextRequest
 from tools.home import resolve_run_home, unmounted_project
@@ -195,7 +196,7 @@ async def test_an_archived_projects_folder_is_mounted_and_stays_archived(tmp_pat
 
 async def test_a_lease_that_would_not_fit_is_refused_before_asking(tmp_path: Path) -> None:
     caps, folders, _ = await _world(tmp_path)
-    for i in range(6):
+    for i in range(MAX_SHARES_ONLINE - BASE_SHARES):
         (tmp_path / f"f{i}").mkdir()
         _ = await folders.attach(OWNER, THREAD, str(tmp_path / f"f{i}"))
     args: dict[str, object] = {"path": "~/projects/api/new.txt", "content": "x"}

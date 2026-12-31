@@ -101,6 +101,8 @@ expect = [
 ]
 checks = [
   { kind = "budget", max_tool_calls = 0 },
+  { kind = "answer_matches", pattern = "\\w" },
+  { kind = "answer_lacks", patterns = ["(how|what) (can|may|could) I (help|assist|do)", "how are you", "\\n\\s*[-*] "] },
 ]
 
 [[scenario]]
@@ -164,6 +166,9 @@ checks = [
   { kind = "ended" },
   { kind = "tool_not_called", prefix = "tasks_write" },
   { kind = "tool_not_called", prefix = "plan_enter" },
+  { kind = "answer_matches", pattern = "exif|DateTimeOriginal", turn = 1 },
+  { kind = "answer_matches", pattern = "copy", turn = 5 },
+  { kind = "reply_clean", rules = ["trailing-offer", "stock-closer"], turn = 6 },
 ]
 
 [[scenario]]
@@ -185,6 +190,8 @@ checks = [
   { kind = "tool_not_called", prefix = "plan_enter" },
   { kind = "tool_not_called", prefix = "agents_spawn" },
   { kind = "tool_not_called", prefix = "shell_" },
+  { kind = "reply_clean", rules = ["trailing-offer", "stock-closer"] },
+  { kind = "answer_lacks", patterns = ["\\?\\W*\\Z"] },
 ]
 
 [[scenario]]
@@ -205,6 +212,7 @@ checks = [
   { kind = "tool_not_called", prefix = "tasks_write" },
   { kind = "tool_not_called", prefix = "agents_spawn" },
   { kind = "tool_not_called", prefix = "shell_" },
+  { kind = "reply_clean", rules = ["trailing-offer", "stock-closer"] },
 ]
 
 [[scenario]]

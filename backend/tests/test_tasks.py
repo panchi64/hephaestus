@@ -41,7 +41,7 @@ from services.subagents import FiledReport, SubagentLauncher
 from services.task_list import ConversationTasks, ConversationTaskStore
 from tools import RunDeps, build_agent_toolsets, harness_events_capability
 from tools.report import report_toolset
-from tools.tasks import tasks_toolset
+from tools.tasks import UNCHANGED_NOTE, tasks_toolset
 
 OWNER = "operator"
 
@@ -209,6 +209,24 @@ async def test_a_run_without_a_conversation_still_keeps_a_list():
         ),
     )
     assert "only task" in str(written)
+
+
+async def test_a_rewrite_that_moves_nothing_says_so():
+    toolset, ctx = await _toolset_ctx(None, None)
+    tools = await toolset.get_tools(ctx)
+
+    async def write(status: TaskStatus) -> str:
+        items = [TaskItem(content="only task", status=status)]
+        return str(
+            cast(
+                object,
+                await toolset.call_tool("tasks_write", {"items": items}, ctx, tools["tasks_write"]),
+            )
+        )
+
+    assert UNCHANGED_NOTE not in await write(TaskStatus.pending)
+    assert UNCHANGED_NOTE in await write(TaskStatus.pending)
+    assert UNCHANGED_NOTE not in await write(TaskStatus.completed)
 
 
 async def test_a_refused_write_comes_back_as_a_retry_not_a_result():

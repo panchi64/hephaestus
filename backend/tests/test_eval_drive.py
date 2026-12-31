@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 import httpx2
 import pytest
@@ -27,7 +28,7 @@ from evals.suite.actions import Actor
 from evals.suite.evidence import Evidence, PutBack, Skipped
 from evals.suite.record import Sample
 from evals.suite.sample import Watcher, clear_threads, listed_threads, score_and_clear
-from evals.suite.setup import Ledger, memory_folder, post_events, stray_index
+from evals.suite.setup import Ledger, index_folder, memory_folder, post_events, stray_index
 from evals.suite.spec import Action, Event
 from runs.events.approvals import ApprovalRequired
 from runs.events.lifecycle import AnswerDelta, RunEnded
@@ -53,6 +54,46 @@ def _run(run_id: str, conversation_id: str, kind: str = "linked") -> dict[str, o
         "created_at": "2026-11-01T12:00:00Z",
         "conversationId": conversation_id,
     }
+
+
+async def test_a_prompt_that_opens_with_a_slash_carries_its_command() -> None:
+    sent: list[JsonValue] = []
+
+    def handle(request: httpx2.Request) -> httpx2.Response:
+        sent.append(parse_json(request.content))
+        return httpx2.Response(202, json={"run_id": "r1", "conversation_id": "c1"})
+
+    client = DevClient("http://dev", transport=httpx2.MockTransport(handle))
+    _ = await client.post("/agent:explorer find it", None)
+    _ = await client.post("either/or?", None)
+    await client.aclose()
+
+    command, plain = (obj(body) for body in sent)
+    assert command["prompt"] == "/agent:explorer find it"
+    assert command["command"] == {"name": "agent:explorer", "argument": "find it"}
+    assert "command" not in plain
+
+
+@pytest.mark.parametrize(("ends", "found"), [("indexed", True), ("error", False)])
+async def test_a_knowledge_folder_is_waited_for_until_it_is_indexed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ends: str, found: bool
+) -> None:
+    monkeypatch.setattr("evals.suite.setup._INDEX_POLL_S", 0.0)
+    states = iter(["indexing", "indexing", ends])
+
+    def handle(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "POST":
+            return httpx2.Response(201, json={"id": "k1", "status": next(states)})
+        return httpx2.Response(200, json=[{"id": "k1", "status": next(states)}])
+
+    transport = httpx2.MockTransport(handle)
+    async with httpx2.AsyncClient(base_url="http://dev", transport=transport) as http:
+        if found:
+            await index_folder(http, tmp_path)
+        else:
+            with pytest.raises(RuntimeError, match="could not be indexed"):
+                await index_folder(http, tmp_path)
+    assert next(states, None) is None
 
 
 async def test_a_send_into_a_busy_thread_comes_back_queued() -> None:
@@ -529,6 +570,27 @@ async def test_a_put_back_records_what_it_reverted(tmp_path: Path) -> None:
         "put the turn back: 0 files reverted; skipped inventory.py: changed since; "
         + "*: this turn is still running"
     ]
+
+
+@pytest.mark.parametrize(("outcome", "folds"), [("done", 1), ("blocked", 0)])
+async def test_a_compaction_counts_only_once_its_fold_is_done(
+    tmp_path: Path, outcome: Literal["done", "blocked"], folds: int
+) -> None:
+    def handle(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "POST":
+            assert request.url.path == "/conversations/c1/compact"
+            return httpx2.Response(202, json={"run_id": "r9", "conversation_id": "c1"})
+        return httpx2.Response(200, text=_sse(RunEnded(outcome=outcome, detail="nothing to fold")))
+
+    client = DevClient("http://dev", transport=httpx2.MockTransport(handle))
+    driver = Instance(client, DevInstance(name="t", slot=1, root=tmp_path, password=""))
+    log: list[str] = []
+    actor = Actor(driver, [Action(at="after_turn", do="compact")], "c1", None, log)
+    await actor.finish()
+    await client.aclose()
+
+    assert actor.folds == folds
+    assert len(log) == 1
 
 
 async def test_every_thread_a_sample_made_goes_once_it_is_scored() -> None:

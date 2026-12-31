@@ -52,6 +52,12 @@ LAPSED_GRANT = render_denial(
     "this call was not run: this tool's conversation auto-approval is no longer in effect"
 )
 
+DENIED_HINT = (
+    "the refusal covers what the call would have done, not only the call, so leave that undone "
+    "unless the operator's words ask for another way; say what was not done, and go on with "
+    "whatever does not depend on it"
+)
+
 
 def refusal_message(intent: str, written: str | None) -> str:
     """What the model is told in place of the result, when the operator said no.
@@ -70,7 +76,9 @@ def refusal_message(intent: str, written: str | None) -> str:
                 "do not carry on as though it had been approved, and do not abandon the work",
             ],
         )
-    return render_denial("the operator denied this action", operator_words=written)
+    return render_denial(
+        "the operator denied this action", operator_words=written, hints=[DENIED_HINT]
+    )
 
 
 class RunView(BaseModel):

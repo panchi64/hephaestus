@@ -2,6 +2,20 @@
 # facts and consequences; conduct that holds everywhere lives in the principles.
 
 [[boundary]]
+id = "B-812"
+text = "the refusal covers what the call would have done, not only the call, so leave that undone unless the operator's words ask for another way; say what was not done, and go on with whatever does not depend on it"
+source = "routes.runs.DENIED_HINT"
+kind = "safety"
+principle = "decision"
+why = "A refused routine run was done by hand in the next call; the line in the principles is far from the moment it applies."
+
+[[boundary]]
+id = "B-813"
+text = "Your last response ran past the model's output limit, so its unfinished part was dropped: only the calls whose results are above ran."
+source = "agent.turn.OUTPUT_LIMIT_NOTICE"
+kind = "fact"
+
+[[boundary]]
 id = "B-401"
 text = "A clash changes nothing and names the files."
 source = "tool.agents_merge"
@@ -803,6 +817,18 @@ kind = "fact"
 id = "B-808"
 text = "only they can change that, from the folder's chip in the composer"
 source = "tools.files._clear_write"
+kind = "fact"
+
+[[boundary]]
+id = "B-815"
+text = "{place.path} shows what the operator published, and only publishing changes it"
+source = "tools.files._clear_write"
+kind = "fact"
+
+[[boundary]]
+id = "B-816"
+text = "This is the same list as before, so nothing moved."
+source = "tools.tasks.UNCHANGED_NOTE"
 kind = "fact"
 
 [[boundary]]

@@ -1,5 +1,5 @@
 """What the eval does as the operator besides typing: steer or cancel a running turn, edit
-a project file under the agent, put a finished turn back."""
+a project file under the agent, put a finished turn back, compact the thread."""
 
 from __future__ import annotations
 
@@ -11,8 +11,9 @@ from typing import ClassVar
 import httpx2
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from evals.drive.client import Queued
+from evals.drive.client import Policy, Queued
 from evals.drive.instance import Instance, read
+from evals.drive.timeline import Turn
 from runs.events.tools import ToolCompleted, ToolStarted
 from runs.events.union import EventBody
 
@@ -20,6 +21,7 @@ from .evidence import PutBack, Skipped
 from .spec import Action
 
 _AFTER = "after_turn"
+_FOLD_TIMEOUT_S = 600.0
 
 
 class _Message(BaseModel):
@@ -35,6 +37,10 @@ class _SkippedIn(Skipped):
     """A skip as the route sends it, ``projectId`` and any later field ignored."""
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="ignore", frozen=True)
+
+
+class _FoldStarted(BaseModel):
+    run_id: str
 
 
 class _PutBackOut(BaseModel):
@@ -64,6 +70,7 @@ class Actor:
         self.run_id: str = ""
         self.cancelled: bool = False
         self.put_backs: list[PutBack] = []
+        self.folds: int = 0
 
     def start(self, run_id: str) -> None:
         self.run_id = run_id
@@ -122,6 +129,19 @@ class Actor:
                 self._log.append(f"edited {action.path} at {action.at}: appended {action.text!r}")
             case "put_back":
                 await self._put_back()
+            case "compact":
+                await self._compact()
+
+    async def _compact(self) -> None:
+        response = await self._driver.http.post(f"/conversations/{self._conversation_id}/compact")
+        started = read(response, _FoldStarted)
+        fold = await self._driver.follow(
+            started.run_id, Turn(prompt=""), Policy(), timeout_s=_FOLD_TIMEOUT_S
+        )
+        if fold.ended != "done":
+            raise OSError(f"the fold ended {fold.ended}: {fold.detail}")
+        self.folds += 1
+        self._log.append("compacted the thread")
 
     async def _put_back(self) -> None:
         """Put back the turn that just ended, named by the operator message that opened it."""

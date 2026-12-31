@@ -72,6 +72,7 @@ schema changes:
   re-seed leaves a populated calendar alone, so they age into the past)
 - three memories, one of them the operator's timezone
 - one scheduled task, disabled
+- a password vault with two made-up entries (passphrase `fixture-vault`)
 
 The instance runs in `Europe/Madrid` whatever the host's zone (`DEV_TIMEZONE` in
 `devkit/instance.py`), the zone its timezone memory names.
@@ -130,6 +131,7 @@ export HEPH_DEV_CHAT_BASE_URL=http://127.0.0.1:1234/v1
 export HEPH_DEV_CHAT_MODEL=your-model
 export HEPH_DEV_CHAT_KEY=…          # optional; a local engine usually needs none
 export HEPH_DEV_EMBED_MODEL=…       # optional; an embedding model on the same server
+export HEPH_DEV_EMBED_BASE_URL=…    # optional; its own server, when it has one
 ```
 
 An instance already seeded against the stub keeps its bindings until `up --reseed`.
@@ -161,15 +163,16 @@ uv run python -m evals.suite.run --tier core --models claude-sonnet-5-5 \
   written to. Mail goes to the seed's file mailbox (`devkit/seed/mail.py`), which reaches
   no server.
 - **Between samples.** What a sample added (memories, calendar events, uploads, drafts,
-  routines) is deleted after it, and the memory folder is put back byte for byte, the
-  agent's `MEMORY.md` included. A run refuses to start while a `MEMORY.md` an earlier run
-  left is on the instance. Every thread a sample made is deleted once it is scored. The
-  mailbox's sent, read and deleted state does carry over.
+  routines, workflows, Knowledge Base folders) is deleted after it, and the memory folder is
+  put back byte for byte, the agent's `MEMORY.md` included. A run refuses to start while a
+  `MEMORY.md` an earlier run left is on the instance. Every thread a sample made is deleted
+  once it is scored. The mailbox forgets what was sent, read, flagged or deleted before each
+  scenario that needs it.
 - **Keys.** `--provider anthropic` adds a temporary endpoint keyed from the environment or
   `backend/evals/.env`. Start the instance with `HEPHAESTUS_ANTHROPIC_CACHE_TTL=5m` first;
   each run writes its cost to `cost.md`.
 - **Skipped scenarios** are listed in the transcript header with what they needed: the VM,
-  an embedding model (`HEPH_DEV_EMBED_MODEL`), the mailbox (`--reseed`).
+  an embedding model (`HEPH_DEV_EMBED_MODEL`), the mailbox or the vault (`--reseed`).
 
 Runs go to `evals/suite/runs/<label>/<letter>/`. Grade a group with
 `.claude/workflows/eval-grade.js` (args `{backend, group, runs, date}`): a Sonnet first

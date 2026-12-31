@@ -3,6 +3,7 @@ that only an installation that opted in can have one."""
 
 from __future__ import annotations
 
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -90,6 +91,23 @@ async def test_a_delete_hides_the_message_without_touching_the_file(tmp_path: Pa
     assert (tmp_path / "mailbox.json").read_text() == before
     with pytest.raises(MailError):
         _ = await transport.fetch("INBOX", "2")
+
+
+async def test_writing_the_file_again_forgets_every_change(tmp_path: Path) -> None:
+    transport = _transport(tmp_path)
+    untouched = await transport.list_messages("INBOX")
+    await transport.flag("INBOX", "6", seen=True, flagged=True)
+    await transport.delete("INBOX", "2")
+    label = await transport.labels().create("To file")
+    await transport.labels().apply("INBOX", "5", add=[label], remove=[])
+    assert await transport.list_messages("INBOX") != untouched
+
+    path = tmp_path / "mailbox.json"
+    written = path.stat().st_mtime_ns
+    os.utime(path, ns=(written + 1_000_000, written + 1_000_000))
+
+    assert await transport.list_messages("INBOX") == untouched
+    assert label not in await transport.labels().all()
 
 
 async def test_a_mailbox_file_that_is_gone_reads_as_unavailable(tmp_path: Path) -> None:

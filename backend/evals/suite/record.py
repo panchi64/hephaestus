@@ -44,6 +44,8 @@ class Sample(_Model):
     #: The actions that fired during or between turns, in order, as one line each.
     actions: list[str] = Field(default_factory=list)
     put_backs: list[PutBack] = Field(default_factory=list)
+    #: How many times the operator's compaction folded the first thread.
+    folds: int = 0
     requests: list[ProxiedRequest] = Field(default_factory=list)
     checks: list[CheckResult] = Field(default_factory=list)
     #: Why the sample is incomplete, when it is.

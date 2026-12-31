@@ -1,8 +1,7 @@
 """The memory catalog (`MEM-4`), surfaced as a dynamic instruction.
 
-The agent's ``~/memory/MEMORY.md`` rides first, capped; then the pinned memories as
-``- <file>: <description>`` lines, sorted by file so the block keeps its bytes until the
-pinned set changes; then a count of the rest.
+The agent's ``~/memory/MEMORY.md`` rides first, capped; then the pinned memories, sorted by
+file so the block keeps its bytes until one changes; then a count of the rest.
 """
 
 from __future__ import annotations
@@ -23,13 +22,19 @@ MEMORY_INDEX = """
 Your index, `~/memory/MEMORY.md`, as you last wrote it:
 {text}"""
 
-# ``{entries}`` is the pinned lines.
+MEMORY_NO_INDEX = " There is no index yet: the first memory you save starts it."
+
+# ``{entries}`` is ``- <file>: <description>`` lines, each followed by its content or
+# ``MEMORY_PINNED_LONG``.
 MEMORY_PINNED = """
 
 Pinned memories are notes you kept for every conversation: facts and preferences to keep \
 in mind from your first reply. They record what you learned, and the operator's requests \
-in this conversation outrank them. Read the file when a task depends on its details:
+in this conversation outrank them. Each is here in full, except where it says to read the \
+file:
 {entries}"""
+
+MEMORY_PINNED_LONG = "(long: read the file when a task depends on it)"
 
 # ``{files}`` names pinned memory files the agent changed outside an approved edit
 # (`tools/standing_files.py`), which the pinned list leaves out.
@@ -63,6 +68,9 @@ MEMORY_RECALLED_SIMILARITY = 0.6
 
 # How many pinned memories the catalog lists; the oldest pins past it are counted instead.
 MEMORY_PINNED_LIMIT = 20
+
+# The longest pinned memory the catalog carries in full.
+MEMORY_PINNED_CHARS = 300
 
 # How much of `MEMORY.md` the catalog carries; past it the index is cut at a line.
 MEMORY_INDEX_CHARS = 6_000

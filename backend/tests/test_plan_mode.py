@@ -537,7 +537,7 @@ def test_a_plan_file_reads_into_title_body_and_steps():
 def test_the_two_refusals_say_different_things():
     """A denial that read as "try again" produces a second attempt at something already
     refused; a revision request that read as a flat no produces an apology and a stop."""
-    from routes.runs import refusal_message
+    from routes.runs import DENIED_HINT, refusal_message
 
     revise = refusal_message("revise", "use the existing helper")
     assert "use the existing helper" in revise
@@ -551,6 +551,8 @@ def test_the_two_refusals_say_different_things():
     assert deny.startswith("error[denied]:")
     assert "  operator said: not now" in deny.splitlines()
     assert "propose again" not in deny
+    assert f"  help: {DENIED_HINT}" in deny.splitlines()
+    assert DENIED_HINT not in revise
     # Both work with nothing written: the operator need not explain themselves.
     assert refusal_message("revise", None)
     assert refusal_message("deny", None)

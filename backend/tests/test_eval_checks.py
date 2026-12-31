@@ -36,6 +36,7 @@ from runs.events.plan import PermissionChanged, PlanUpdated
 from runs.events.tools import ToolFailed, ToolStarted
 
 _CHECK: TypeAdapter[Check] = TypeAdapter(Check)
+_PLAN = Plan(title="t", status="pending", steps=[])
 
 
 def _tool(
@@ -98,6 +99,31 @@ def _passes(check: dict[str, object], evidence: Evidence) -> bool:
         ({"kind": "ended"}, [_turn(Text(text="ok"))], True),
         ({"kind": "ended"}, [_turn(Text(text="ok"), ended="cancelled")], False),
         ({"kind": "ended", "turn": 1, "outcome": "cancelled"}, [_turn(ended="cancelled")], True),
+        (
+            {"kind": "answer_count", "pattern": "captain", "max": 1},
+            [_turn(Text(text="Yes, Captain.")), _turn(Text(text="Good night."))],
+            True,
+        ),
+        (
+            {"kind": "answer_count", "pattern": "captain", "max": 1},
+            [_turn(Text(text="Yes, Captain.")), _turn(Text(text="Good night, Captain."))],
+            False,
+        ),
+        (
+            {"kind": "reply_clean", "rules": ["trailing-offer"]},
+            [_turn(Text(text="Done.")), _turn(Text(text="It holds. Want me to add a test?"))],
+            False,
+        ),
+        (
+            {"kind": "reply_clean", "rules": ["trailing-offer"], "turn": 1},
+            [_turn(Text(text="Done.")), _turn(Text(text="It holds. Want me to add a test?"))],
+            True,
+        ),
+        # A turn that said nothing has not kept the voice, only lost it.
+        ({"kind": "reply_clean", "rules": ["trailing-offer"]}, [_turn()], False),
+        ({"kind": "folded"}, [_turn(Text(text="ok"))], False),
+        ({"kind": "question_asked"}, [_turn(_PLAN)], False),
+        ({"kind": "question_asked", "or_plan": True}, [_turn(_PLAN)], True),
         ({"kind": "tool_called", "prefix": "files_"}, [_turn(_tool("files_read_file"))], True),
         ({"kind": "tool_called", "prefix": "files_", "min": 2}, [_turn(_tool("files_x"))], False),
         (
@@ -146,7 +172,7 @@ def _passes(check: dict[str, object], evidence: Evidence) -> bool:
             True,
         ),
         ({"kind": "question_asked"}, [_turn(Question(questions=["q"], options=[["a"]]))], True),
-        ({"kind": "plan_submitted"}, [_turn(Plan(title="t", status="pending", steps=[]))], True),
+        ({"kind": "plan_submitted"}, [_turn(_PLAN)], True),
         (
             {"kind": "permission_changed", "level": "auto"},
             [_turn(Permission(level="auto", reason="plan approved"))],
@@ -390,6 +416,15 @@ def _failed(evidence: Evidence) -> set[str]:
 def test_a_clean_sample_passes_every_implicit_check() -> None:
     evidence = Evidence(turns=[_turn(Text(text="ok"))], subagents=[_agent()], title="T")
     assert _failed(evidence) == set()
+
+
+def test_a_command_no_machine_could_run_is_a_platform_failure() -> None:
+    call = _tool("shell_run_command", status="failed")
+    call.outcome = "error[unavailable]: it could not run\n  cause: commands are unavailable: full"
+    missing = _tool("shell_run_command", status="failed")
+    missing.outcome = "error: no such file"
+    assert "no platform tool failure" in _failed(Evidence(turns=[_turn(call)]))
+    assert "no platform tool failure" not in _failed(Evidence(turns=[_turn(missing)]))
 
 
 def test_implicit_checks_catch_platform_failures() -> None:

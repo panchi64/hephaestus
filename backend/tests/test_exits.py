@@ -46,9 +46,8 @@ class TestEveryToolIsClassified:
         assert _catalog_names() <= _classified()
 
     def test_the_chassis_tools_are_classified_outside_the_catalog(self):
-        assert CHASSIS_TOOLS == {"run_code": Reach.READ, "load_capability": Reach.READ}
-        assert reach_of("run_code") is Reach.READ
-        assert reach_of("load_capability") is Reach.READ
+        assert set(CHASSIS_TOOLS) == {"run_code", "load_capability", "search_tools"}
+        assert all(reach_of(name) is Reach.READ for name in CHASSIS_TOOLS)
         assert not set(CHASSIS_TOOLS) & _catalog_names()
 
     def test_no_tool_has_two_reaches(self):

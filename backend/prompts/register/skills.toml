@@ -61,7 +61,7 @@ kind = "fact"
 
 [[boundary]]
 id = "B-309"
-text = "```yaml name: weather description: Forecasts from Open-Meteo. requirements: [httpx] # pip lines egress: [api.open-meteo.com] # the only hosts its code can reach secrets: # the operator sets the values OPEN_METEO_KEY: api.open-meteo.com tools:"
+text = "```yaml name: weather # lowercase letters, digits and underscores description: Forecasts from Open-Meteo. requirements: [httpx] # pip lines egress: [api.open-meteo.com] # the only hosts its code can reach secrets: # the operator sets the values OPEN_METEO_KEY: api.open-meteo.com tools:"
 source = "skill.build-a-plugin/SKILL.md"
 kind = "fact"
 

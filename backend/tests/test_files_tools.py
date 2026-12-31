@@ -28,6 +28,7 @@ from services.home.leases import WriteLeases
 from services.home.paths import Place
 from services.home.reads import FileReads
 from services.home.scratch import ScratchDirs
+from services.library import LibraryFolders
 from services.permissions import PermissionLevel
 from services.projects.store import ProjectStore
 from services.settings_store import SettingsStore
@@ -189,6 +190,28 @@ async def test_an_approved_write_leases_the_project_to_the_thread(tmp_path: Path
     again: dict[str, object] = {"path": "~/projects/api/more.md", "content": "more"}
     _ = await _call("write_file", again, manager=manager, caps=caps)
     assert (root / "more.md").read_text() == "more"
+
+
+@pytest.mark.parametrize("kind", ["skills", "agents", "plugins", "routines"])
+async def test_a_published_file_is_changed_through_a_draft_never_in_place(
+    tmp_path: Path, kind: str
+):
+    folders = LibraryFolders(tmp_path / "library", tmp_path / "drafts")
+    published = folders.library / kind / "tidy.md"
+    published.parent.mkdir(parents=True)
+    _ = published.write_text("as published")
+    caps = ServiceContainer()
+    caps.add(folders)
+    args: dict[str, object] = {"path": f"~/{kind}/tidy.md", "content": "changed"}
+
+    # Not even with an approval: the file is a copy of the sealed store.
+    for approved in (False, True):
+        with pytest.raises(ToolFailed, match=rf"only publishing changes it[\s\S]*drafts/{kind}"):
+            _ = await _call(
+                "write_file", args, manager=ScratchDirs(tmp_path), caps=caps, approved=approved
+            )
+
+    assert published.read_text() == "as published"
 
 
 async def test_putting_back_a_write_removes_the_folders_it_created(tmp_path: Path):

@@ -24,12 +24,13 @@ import pytest
 import uvicorn
 from pydantic import JsonValue
 
-from devkit import ports
+from devkit import live, ports
 from devkit.instance import DEV_TIMEZONE, DevInstance
 from devkit.seed import registry, seed_version
-from devkit.seed.base import ENDPOINT_NAME, ROLES, seed_model
+from devkit.seed.base import EMBED_ENDPOINT_NAME, ENDPOINT_NAME, ROLES, seed_model
 from devkit.seed.surfaces import seed_calendar, seed_memory, seed_tasks
 from devkit.stub import create_stub
+from devkit.stub.app import MODEL_ID
 from evals.suite.spec import load_scenarios
 
 from ._helpers import client_app
@@ -107,6 +108,39 @@ async def test_seeding_twice_updates_rather_than_duplicates(seeding: registry.Se
     _ = await seed_model(seeding)
     endpoints = json_list(await seeding.client.get("/models/endpoints"))
     assert len(endpoints) == 1
+
+
+async def test_a_live_model_without_an_embedding_model_clears_the_embedding_role(
+    seeding: registry.SeedContext, monkeypatch: pytest.MonkeyPatch
+):
+    _ = await seed_model(seeding)
+    monkeypatch.setenv(live.BASE_URL, seeding.instance.stub_url)
+    monkeypatch.setenv(live.MODEL, "chat-only")
+    monkeypatch.delenv(live.EMBED_MODEL, raising=False)
+
+    summary = await seed_model(seeding)
+
+    assert summary.endswith("bound to main, utility")
+    roles = json_body(await seeding.client.get("/models/roles"))
+    assert obj(roles["main"])["model"] == "chat-only"
+    assert not obj(roles.get("embedding") or {}).get("endpoint_ids")
+
+
+async def test_an_embedding_model_on_its_own_server_gets_its_own_endpoint(
+    seeding: registry.SeedContext, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv(live.BASE_URL, "http://127.0.0.1:9/v1")
+    monkeypatch.setenv(live.MODEL, "chat-only")
+    monkeypatch.setenv(live.EMBED_MODEL, MODEL_ID)
+    monkeypatch.setenv(live.EMBED_BASE_URL, seeding.instance.stub_url)
+
+    _ = await seed_model(seeding)
+
+    endpoints = [obj(e) for e in json_list(await seeding.client.get("/models/endpoints"))]
+    by_name = {e["name"]: e["id"] for e in endpoints}
+    roles = json_body(await seeding.client.get("/models/roles"))
+    assert obj(roles["embedding"])["endpoint_ids"] == [by_name[EMBED_ENDPOINT_NAME]]
+    assert obj(roles["main"])["endpoint_ids"] == [by_name[ENDPOINT_NAME]]
 
 
 async def test_every_surface_fixture_populates_and_then_leaves_itself_alone(

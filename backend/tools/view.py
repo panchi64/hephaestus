@@ -214,8 +214,9 @@ def view_toolset() -> FunctionToolset[RunDeps]:
         - `file`: a file you made, as a path relative to `~/session` (`chart.png`,
           `site/index.html`). It renders by kind: an HTML page, an image, a code
           snippet. Only that one file is captured, so a page that loads scripts or
-          styles from neighboring files needs them inlined, or `serve` instead. A
-          project file has to be copied into `~/session` first.
+          styles from neighboring files needs them inlined, or `serve` instead. The
+          page is sandboxed without browser storage, so what the operator enters in it
+          is gone when it reloads. A project file has to be copied into `~/session` first.
         - `serve` with `port`: the argv of a server to run from `~/session`
           (`["python", "-m", "http.server", "8000"]`) and the port it listens on. It
           becomes the View's live, interactive head, replacing any server already shown

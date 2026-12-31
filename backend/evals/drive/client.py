@@ -146,8 +146,12 @@ class DevClient:
         attachment_ids: Sequence[str] = (),
         private: bool = False,
     ) -> Started | Queued:
-        """Send a message: a new turn, or a queued one when the thread's turn is running."""
+        """Send a message: a new turn, or a queued one when the thread's turn is running. One
+        that opens with ``/<name>`` carries the command, as the composer sends it."""
         body: dict[str, object] = {"prompt": prompt}
+        if prompt.startswith("/"):
+            name, _, argument = prompt[1:].partition(" ")
+            body["command"] = {"name": name, "argument": argument}
         if attachment_ids:
             body["attachment_ids"] = list(attachment_ids)
         if private:

@@ -93,3 +93,4 @@ _scratch/
 # LLM files
 CLAUDE.md
 AGENTS.md
+!backend/evals/suite/fixtures/**/AGENTS.md

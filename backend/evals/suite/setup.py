@@ -1,9 +1,11 @@
 """What a sample puts around its turns and takes away again: the rows it or the agent
-created, the memory folder as it was, the calendar events it needs, and the Private area
-held open for a private scenario."""
+created, the memory folder as it was, the calendar events, workflows, Knowledge Base folder
+and untouched mailbox it needs, and the Private area held open for a private scenario."""
 
 from __future__ import annotations
 
+import asyncio
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -13,11 +15,12 @@ import httpx2
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from devkit.instance import DEV_TIMEZONE
+from devkit.seed.mail import mailbox_file
 from services.home.within import exists_within
 from services.memory_files import INDEX
 
 from .folder import Saved, is_real_dir, restore, snapshot
-from .spec import Event
+from .spec import Event, Workflow
 
 #: The dev instance's Private-area PIN for eval runs. The instance is disposable and local.
 EVAL_PIN = "271828"
@@ -51,8 +54,9 @@ _ROWS: TypeAdapter[list[_Row] | _Items] = TypeAdapter(list[_Row] | _Items)
 @dataclass(frozen=True, slots=True)
 class _Kind:
     label: str
-    #: Lists the rows and, with a key appended, deletes one.
+    #: Lists the rows and, with a key appended, deletes one unless ``remove`` says where.
     path: str
+    remove: str | None = None
 
 
 #: Everything a turn can leave behind that a later sample would see.
@@ -65,7 +69,12 @@ _KINDS = (
     _Kind("routines", "/tasks"),
     _Kind("plugin drafts", "/plugins/drafts"),
     _Kind("agent drafts", "/agents/drafts"),
+    _Kind("workflows", "/commands/workflows"),
+    _Kind("knowledge folders", "/corpus/sources", remove="/corpus/folders"),
 )
+
+_INDEX_WAIT_S = 120.0
+_INDEX_POLL_S = 0.5
 
 
 async def _keys(http: httpx2.AsyncClient, kind: _Kind) -> set[str] | None:
@@ -110,7 +119,7 @@ class Ledger:
             try:
                 added = (await _keys(http, kind) or set()) - self.before[kind.path]
                 for key in added:
-                    response = await http.delete(f"{kind.path}/{key}")
+                    response = await http.delete(f"{kind.remove or kind.path}/{key}")
                     if response.is_error and response.status_code != _NOT_FOUND:
                         failed.append(f"{kind.label} {key}: {response.status_code}")
             except (httpx2.HTTPError, ValidationError) as exc:
@@ -167,6 +176,57 @@ async def post_events(
             "timezone": DEV_TIMEZONE,
         }
         _ = (await http.post("/calendar/events", json=body)).raise_for_status()
+
+
+async def post_workflows(http: httpx2.AsyncClient, workflows: list[Workflow]) -> None:
+    for workflow in workflows:
+        response = await http.post("/commands/workflows", json=workflow.model_dump())
+        _ = response.raise_for_status()
+
+
+class _Account(BaseModel):
+    id: str
+
+
+_ACCOUNTS: TypeAdapter[list[_Account]] = TypeAdapter(list[_Account])
+
+
+async def reset_mailbox(http: httpx2.AsyncClient, data_dir: Path) -> None:
+    """Undo what earlier samples did to the fixture mailbox: it forgets its changes once its
+    file is written again, and the refresh brings the platform's cached copy in line."""
+    mailbox_file(data_dir).touch()
+    response = await http.get("/mail/accounts")
+    _ = response.raise_for_status()
+    for account in _ACCOUNTS.validate_json(response.content):
+        params = {"account_id": account.id, "folder": "INBOX", "refresh": True}
+        _ = (await http.get("/mail/messages", params=params)).raise_for_status()
+
+
+class _Source(BaseModel):
+    id: str
+    status: str
+
+
+_SOURCES: TypeAdapter[list[_Source]] = TypeAdapter(list[_Source])
+
+
+async def index_folder(http: httpx2.AsyncClient, folder: Path) -> None:
+    """Add ``folder`` to the Knowledge Base and wait until its files can be found."""
+    response = await http.post("/corpus/folders", json={"path": str(folder)})
+    _ = response.raise_for_status()
+    added = _Source.model_validate_json(response.content)
+    deadline = time.monotonic() + _INDEX_WAIT_S
+    status = added.status
+    while status == "indexing":
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"{folder.name} was still being indexed after {_INDEX_WAIT_S:.0f}s")
+        await asyncio.sleep(_INDEX_POLL_S)
+        response = await http.get("/corpus/sources")
+        _ = response.raise_for_status()
+        sources = _SOURCES.validate_json(response.content)
+        status = next((s.status for s in sources if s.id == added.id), "gone")
+    if status in ("error", "gone"):
+        raise RuntimeError(f"{folder.name} could not be indexed: {status}")
 
 
 class _Conversation(BaseModel):

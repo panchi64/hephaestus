@@ -16,7 +16,7 @@ Search first (`platform_search`, sources `plugins`). The published plugins are f
 The folder is the plugin. To change a published plugin, copy its folder from `~/plugins` and edit the copy. At the root, `plugin.yaml`:
 
 ```yaml
-name: weather
+name: weather                   # lowercase letters, digits and underscores
 description: Forecasts from Open-Meteo.
 requirements: [httpx]           # pip lines
 egress: [api.open-meteo.com]    # the only hosts its code can reach

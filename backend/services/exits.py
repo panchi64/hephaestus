@@ -119,9 +119,13 @@ _CORE: Mapping[Reach, frozenset[str]] = {
     ),
 }
 
-#: Tools the agent factory adds outside the catalog. A script's nested calls keep their own
-#: reach, and a loaded skill adds instructions only.
-CHASSIS_TOOLS: Mapping[str, Reach] = {"run_code": Reach.READ, "load_capability": Reach.READ}
+#: Tools the agent factory adds outside the catalog. A script's nested calls and the tools a
+#: search loads keep their own reach, and a loaded skill adds instructions only.
+CHASSIS_TOOLS: Mapping[str, Reach] = {
+    "run_code": Reach.READ,
+    "load_capability": Reach.READ,
+    "search_tools": Reach.READ,
+}
 
 _BY_NAME: DeclaredTable[str, Reach] = DeclaredTable(
     "tool reach",
