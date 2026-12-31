@@ -2,6 +2,14 @@
 # facts and consequences; conduct that holds everywhere lives in the principles.
 
 [[boundary]]
+id = "B-812"
+text = "the refusal covers what the call would have done, not only the call, so leave that undone unless the operator's words ask for another way; say what was not done, and go on with whatever does not depend on it"
+source = "routes.runs.DENIED_HINT"
+kind = "safety"
+principle = "decision"
+why = "A refused routine run was done by hand in the next call; the line in the principles is far from the moment it applies."
+
+[[boundary]]
 id = "B-401"
 text = "A clash changes nothing and names the files."
 source = "tool.agents_merge"

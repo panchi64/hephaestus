@@ -101,6 +101,7 @@ _EXTRA_STRINGS: Mapping[str, tuple[str, ...]] = {
     "agent.history": ("UNFINISHED_CALL",),
     "agent.code_mode": ("UNCAUGHT_NOTE",),
     "agent.file_refs": ("_GUIDANCE",),
+    "routes.runs": ("DENIED_HINT",),
     "core.parts": (
         "TURN_CONTEXT_NOTE",
         "TURN_ORIGIN_NOTE",
