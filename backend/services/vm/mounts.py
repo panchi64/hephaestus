@@ -10,6 +10,7 @@ sit under a root-only staging folder, so the agent reaches a folder only through
 from __future__ import annotations
 
 import os
+import platform
 import shlex
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -26,10 +27,11 @@ STAGING = "/srv/hm"
 #: What a covered file says in the machine.
 COVER_NOTE = "The shell doesn't reach this file; read it with files_read_file."
 
-#: Shares a machine boots with, measured on smolmachines 1.36.1: smol's own variables take
-#: the rest of the guest kernel's 32 init environment slots, eight more with a network.
-MAX_SHARES_OFFLINE = 18
-MAX_SHARES_ONLINE = 10
+#: Shares a machine boots with, without and with a network, measured on each architecture. On
+#: aarch64 (smolmachines 1.36.1) smol's own variables take the rest of the guest kernel's 32
+#: init environment slots; on x86_64 (1.45.16) libkrun runs out of interrupt lines first.
+_MAX_SHARES = {"x86_64": (8, 7)}
+MAX_SHARES_OFFLINE, MAX_SHARES_ONLINE = _MAX_SHARES.get(platform.machine(), (18, 10))
 #: libkrun's kernel command-line buffer on aarch64, its closing NUL included (measured).
 CMDLINE_MAX = 2048
 #: The command line without its shares and the machine's name, measured on 1.36.1 and

@@ -41,6 +41,7 @@ from services.vm import (
     Platform,
 )
 from services.vm import machines as machines_module
+from services.vm import mounts as mounts_module
 from services.vm.egress import EgressGate, UploadGrants
 from services.vm.guest import AgentBackend, GuestOwner, account_setup, as_agent
 from services.vm.mounts import (
@@ -62,6 +63,12 @@ SPEC_A = MachineSpec(binds=(Bind("/host/a", "/home/agent/session", False),), all
 SPEC_B = MachineSpec(
     binds=(Bind("/host/a", "/home/agent/session", False),), allow_hosts=("pypi.org",)
 )
+
+
+@pytest.fixture
+def on_aarch64(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mounts_module, "MAX_SHARES_OFFLINE", 18)
+    monkeypatch.setattr(mounts_module, "MAX_SHARES_ONLINE", 10)
 
 
 def test_every_share_is_live_never_a_staged_copy():
@@ -150,13 +157,23 @@ class TestTheShareLayout:
             f"bind {STAGING}/1 /home/agent/projects/p/.git ro",
         ]
 
+    @pytest.mark.usefixtures("on_aarch64")
     def test_a_worktree_thread_fits_a_networked_machine_whatever_its_sub_agents(
         self, tmp_path: Path
     ):
         for children in (0, 1, 2, 5):
             home = _thread_home(tmp_path / str(children), children)
             layout = plan(machine_spec(home, None).binds)
-            assert len(layout.shares) == MAX_SHARES_ONLINE == 10
+            assert len(layout.shares) == 10
+            layout.check(online=True, name="n" * 63)
+
+    def test_a_worktree_thread_is_refused_where_the_host_has_too_few_interrupt_lines(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        # x86_64: a boot past the cap fails after the thread's running machine has been ended.
+        monkeypatch.setattr(mounts_module, "MAX_SHARES_ONLINE", 7)
+        layout = plan(machine_spec(_thread_home(tmp_path, 0), None).binds)
+        with pytest.raises(MachineUnavailableError, match="holds at most 7"):
             layout.check(online=True, name="n" * 63)
 
     def test_a_project_costs_one_share_and_one_for_the_operators_git(self, tmp_path: Path):
@@ -267,6 +284,7 @@ class TestThePreflight:
 
         assert fake.machines == []
 
+    @pytest.mark.usefixtures("on_aarch64")
     async def test_the_same_home_boots_offline(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
@@ -275,7 +293,7 @@ class TestThePreflight:
 
         await _touch_use(pool, "conv-1", spec)
 
-        assert len(fake.machines[0].config.mounts or []) == MAX_SHARES_OFFLINE
+        assert len(fake.machines[0].config.mounts or []) == 18
 
     async def test_a_refused_restart_keeps_the_running_machine(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
