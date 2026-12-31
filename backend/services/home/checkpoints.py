@@ -323,6 +323,9 @@ class Checkpoints:
     async def _forget_in(self, store: Path, conversation_id: str) -> None:
         prefix = f"refs/turns/{_REF_UNSAFE.sub('_', conversation_id)}/"
         async with self._locks.holding(store.stem):
+            # A stop during `git init` leaves a folder that holds nothing yet.
+            if not (store / "HEAD").is_file():
+                return
             out = await self._git(store, None, "for-each-ref", "--format=%(refname)", prefix)
             refs = out.decode().split()
             for ref in refs:

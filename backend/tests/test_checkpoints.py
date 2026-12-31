@@ -289,6 +289,17 @@ async def test_forgetting_a_conversation_drops_its_turns(tmp_path: Path):
     assert await store.changes(TURN, PROJECT, root) == []
 
 
+async def test_a_store_a_stop_left_half_made_blocks_no_other_from_forgetting(tmp_path: Path):
+    root = _checkout(tmp_path)
+    store = Checkpoints(tmp_path / "checkpoints")
+    (tmp_path / "checkpoints" / "half-made.git" / "hooks").mkdir(parents=True)
+    await store.begin("run-1", TURN, PROJECT, root)
+    _ = (root / "main.py").write_text("print('two')\n")
+    await store.finish("run-1")
+    await store.forget("conv-1")
+    assert await store.changes(TURN, PROJECT, root) == []
+
+
 async def test_a_places_snapshots_go_once_its_folder_is_gone(tmp_path: Path):
     # A deleted chat's session folder, or one filed into the Private area: the trees its
     # commands left hold its files and no conversation's ref.
