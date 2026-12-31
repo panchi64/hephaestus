@@ -1,4 +1,4 @@
-import { createMemo, createSignal, onSettled } from "solid-js";
+import { createMemo, createSignal, onSettled, Show } from "solid-js";
 import { Dynamic, type JSX } from "@solidjs/web";
 import { TickStrip, cx } from "~/ui";
 import { fitTicks, workTicksLabel, type WorkTick } from "../workShape";
@@ -6,10 +6,12 @@ import { fitTicks, workTicksLabel, type WorkTick } from "../workShape";
 /** The space above the first mark, which sets it on the answer's first line. */
 const TOP_PX = 8;
 
-/** A turn's work as a column of marks in the margin, no taller than what it stands beside. */
+/** A turn's work as a stack of bars on the margin's rule, no taller than what it stands
+ *  beside. */
 export function WorkRibbon(props: {
+  /** None draws the rule alone. */
   ticks: WorkTick[];
-  /** False when the chat shows every step already. */
+  /** False when there is nothing more to show for it. */
   opens: boolean;
   open: boolean;
   onOpen: (from: HTMLElement) => void;
@@ -51,11 +53,13 @@ export function WorkRibbon(props: {
         )}
         style={{ "padding-top": `${TOP_PX}px` }}
       >
-        <TickStrip
-          vertical
-          ticks={marks()}
-          aria-label={workTicksLabel(props.ticks)}
-        />
+        <Show when={marks().length > 0} fallback={<span class="w-2.5" />}>
+          <TickStrip
+            vertical
+            ticks={marks()}
+            aria-label={workTicksLabel(props.ticks)}
+          />
+        </Show>
       </Dynamic>
     </div>
   );

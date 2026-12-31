@@ -1,0 +1,49 @@
+/* THE FOLD: rows of the work lane becoming bars in the stack beside them (§8). `foldMotion.ts`
+   times it; these are the parts at rest. */
+.heph-fold {
+  position: absolute;
+  z-index: 1;
+  display: block;
+  pointer-events: none;
+  transform-origin: 0 0;
+}
+.heph-fold-words {
+  display: block;
+  overflow: hidden;
+  height: 100%;
+}
+.heph-fold-fill {
+  position: absolute;
+  inset: 0;
+  background: var(--mark-dim);
+}
+.heph-fold-edge {
+  position: absolute;
+  background: var(--line-strong);
+}
+.heph-fold-top,
+.heph-fold-bottom {
+  left: 0;
+  right: 0;
+  height: var(--line-w);
+  transform-origin: left;
+}
+.heph-fold-left,
+.heph-fold-right {
+  top: 0;
+  bottom: 0;
+  width: var(--line-w);
+  transform-origin: top;
+}
+.heph-fold-top {
+  top: 0;
+}
+.heph-fold-bottom {
+  bottom: 0;
+}
+.heph-fold-left {
+  left: 0;
+}
+.heph-fold-right {
+  right: 0;
+}

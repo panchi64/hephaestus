@@ -12,8 +12,10 @@ import {
  *  answer. */
 export type WorkPlacement = "lane" | "ribbon" | "strip";
 
-/** The lane's width, and the space between the margin's rule and the text: `WorkMargin`'s. */
+/** The lane's width, what of it is kept for the stack of bars, and the space between the
+ *  margin's rule and the text. */
 export const LANE_PX = 236;
+export const STACK_PX = 36;
 export const MARGIN_GAP_PX = 22;
 
 /** Room for the lane, or for the ribbon and its rule, clear of the pane's edge. */
