@@ -27,8 +27,9 @@ def routines_toolset() -> AbstractToolset[RunDeps]:
         """Fires an approved, switched-on routine once now, in a new thread, and returns
         at once without waiting for it to finish. Its schedule is unchanged.
 
-        Use it when the operator wants to see a routine run, or to try one they just
-        published.
+        This is what running a routine means, whether the operator wants to see one run now
+        or to try one they just published: it runs as its own agent and leaves its own
+        record, which following its steps in this conversation does neither of.
 
         Args:
             routine_id: The `id` in the routine's file in `~/routines`.

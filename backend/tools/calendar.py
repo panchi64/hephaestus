@@ -137,8 +137,9 @@ def calendar_toolset() -> FunctionToolset[RunDeps]:
                 operator's own zone. It keeps a repeating event at the same local time
                 across daylight-saving changes.
             all_day: True for a new event with no time of day.
-            rrule: An RFC 5545 rule for a repeating event, such as
-                `FREQ=WEEKLY;BYDAY=MO`. On an update, it replaces the series' recurrence.
+            rrule: An RFC 5545 rule for an event that repeats, such as a weekly meeting
+                (`FREQ=WEEKLY;BYDAY=MO`); a repeating reminder is a routine. On an update,
+                it replaces the series' recurrence.
         """
         service = ctx.deps.caps.get_optional(CalendarService)
         if service is None:
