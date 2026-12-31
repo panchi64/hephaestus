@@ -170,7 +170,7 @@ REFUSAL_MESSAGE = "The model's provider declined the request{policy}, so nothing
 #: A provider's category is echoed only when it is a bare word, never its free text.
 _REFUSAL_CATEGORY = re.compile(r"[a-z][a-z_-]{0,31}")
 
-OUTPUT_LIMIT_DETAIL = "stopped: the model's response ran past its output limit twice"
+OUTPUT_LIMIT_DETAIL = "stopped: the model's response ran past its output limit twice in a row"
 OUTPUT_LIMIT_NOTICE = (
     "Your last response ran past the model's output limit, so its unfinished part was dropped: "
     "only the calls whose results are above ran. Carry on in smaller steps: write a long file in "
@@ -457,7 +457,9 @@ async def drive_turn(
     # thread's memory for nothing.
     compacted = False
     transient_retries = 0
-    output_cut = False
+    # The request whose response was last cut at the output limit. Two in a row stop the turn;
+    # a whole response between them shows the model can carry on.
+    cut_at: int | None = None
 
     while True:
         # Redundant cancel check at the segment boundary (see `report_progress`).
@@ -544,7 +546,7 @@ async def drive_turn(
                         error=OUTPUT_LIMIT_UNRUN,
                     )
                 )
-            if output_cut:
+            if cut_at is not None and usage.requests <= cut_at + 1:
                 return _stop(
                     LimitNotice(limit="retries", message=OUTPUT_LIMIT_DETAIL),
                     OUTPUT_LIMIT_DETAIL,
@@ -552,7 +554,7 @@ async def drive_turn(
                     StopCause.error,
                     cut.settled,
                 )
-            output_cut = True
+            cut_at = usage.requests
             notice = framed(OUTPUT_LIMIT_NOTICE, "system", notice="output-limit")
             resending = message_history = [*cut.settled, ModelRequest(parts=[notice])]
             _ = run.emit(

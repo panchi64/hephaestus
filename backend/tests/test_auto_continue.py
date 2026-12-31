@@ -192,18 +192,20 @@ async def test_an_empty_response_is_asked_again(monkeypatch: pytest.MonkeyPatch)
 
 class _CutOff(FunctionModel):
     """Works once, then runs past its output limit in a call to ``cut_tool`` ``cuts`` times,
-    then answers."""
+    then answers. ``pattern`` spells out other orders: a letter per request, ``w`` for work
+    and ``c`` for a cut."""
 
-    def __init__(self, cuts: int, cut_tool: str = "work_step") -> None:
+    def __init__(self, cuts: int = 0, cut_tool: str = "work_step", pattern: str = "") -> None:
         self.seen: list[list[ModelMessage]] = []
-        self.cuts: int = cuts
+        self.pattern: str = pattern or "w" + "c" * cuts
 
         async def stream_fn(
             messages: list[ModelMessage], _info: AgentInfo
         ) -> AsyncIterator[str | DeltaToolCalls]:
             self.seen.append(messages)
-            if len(self.seen) == 1:
-                yield {0: DeltaToolCall(name="work_step", json_args='{"n": 1}')}
+            if self._now == "w":
+                n = len(self.seen)
+                yield {0: DeltaToolCall(name="work_step", json_args=f'{{"n": {n}}}')}
             elif self._cutting:
                 yield "half a beat"
                 yield {
@@ -216,8 +218,12 @@ class _CutOff(FunctionModel):
         super().__init__(stream_function=stream_fn)
 
     @property
+    def _now(self) -> str:
+        return self.pattern[len(self.seen) - 1 : len(self.seen)]
+
+    @property
     def _cutting(self) -> bool:
-        return 1 < len(self.seen) <= 1 + self.cuts
+        return self._now == "c"
 
     @asynccontextmanager
     async def request_stream(
@@ -289,6 +295,30 @@ async def test_a_second_cut_response_stops_the_turn_with_a_reason(
     assert run.detail == turn.OUTPUT_LIMIT_DETAIL
     assert run.end_code == "retries"
     assert len(model.seen) == 3
+
+
+@pytest.mark.parametrize("pattern", ["wcwc", "wcwcwwc"])
+async def test_a_cut_after_a_whole_response_does_not_stop_the_turn(
+    monkeypatch: pytest.MonkeyPatch, pattern: str
+) -> None:
+    _settings(monkeypatch, Settings())
+    model = _CutOff(pattern=pattern)
+    run = await _run(model, _work_toolset())
+
+    assert run.status is RunStatus.done
+    assert len(model.seen) == len(pattern) + 1
+
+
+async def test_two_cuts_in_a_row_stop_the_turn_even_after_an_earlier_recovery(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _settings(monkeypatch, Settings())
+    model = _CutOff(pattern="wcwcc")
+    run = await _run(model, _work_toolset())
+
+    assert run.status is RunStatus.blocked
+    assert run.detail == turn.OUTPUT_LIMIT_DETAIL
+    assert len(model.seen) == 5
 
 
 async def test_an_unreadable_response_is_not_sent_again(monkeypatch: pytest.MonkeyPatch) -> None:
