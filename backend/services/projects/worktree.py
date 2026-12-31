@@ -464,15 +464,26 @@ class WorktreeManager:
         tree, which is why they press it themselves.
 
         **Refuses when their checkout is not on the base ref.** `git merge` lands on HEAD,
-        but the reviewed diff was computed against `base_ref`.
+        but the reviewed diff was computed against `base_ref`. A merge that fails is undone,
+        so their tree is as it was.
 
         Snapshots first, as `diff` does, then releases the project for the next worktree
         conversation.
         """
         _ = await self.snapshot(root, project_id, conversation_id=conversation_id)
         await self._require_base_checked_out(root, base_ref)
+        # Checked first, or a refusal over the operator's own merge would undo theirs.
+        if await _is_merging(root):
+            raise WorktreeError(
+                "Your copy of the project is in the middle of a merge of its own. Finish or "
+                + "abort that one first."
+            )
         branch = branch_for(conversation_id)
-        out = await run_git_ok(root, *AUTHOR, "merge", "--no-ff", branch, "-m", f"Merged {branch}")
+        code, out, err = await run_git(
+            root, *AUTHOR, "merge", "--no-ff", branch, "-m", f"Merged {branch}"
+        )
+        if code != 0:
+            raise await _undone(root, (err or out).strip() or "the merge failed")
         self.release(project_id, conversation_id)
         return out
 
@@ -528,6 +539,33 @@ class WorktreeManager:
                 project_id=project_id,
                 conversation_id=conversation_id,
             )
+
+
+async def _is_merging(root: Path) -> bool:
+    code, _, _ = await run_git(root, "rev-parse", "--quiet", "--verify", "MERGE_HEAD")
+    return code == 0
+
+
+async def _undone(root: Path, reason: str) -> WorktreeError:
+    """Undo the merge that just failed in ``root``, and what to tell the operator. Git keeps
+    uncommitted work in files the merge didn't touch, and refuses to start over any it did."""
+    if not await _is_merging(root):
+        return WorktreeError(reason)
+    # Before the abort, which clears them.
+    _, unmerged, _ = await run_git(root, "diff", "--name-only", "--diff-filter=U", "-z")
+    conflicts = [path for path in unmerged.split("\0") if path]
+    code, out, err = await run_git(root, "merge", "--abort")
+    if code != 0:
+        return WorktreeError(
+            f"{reason}\nThe merge couldn't be undone either: {(err or out).strip()}. Run "
+            + "`git merge --abort` in your copy of the project."
+        )
+    if not conflicts:
+        return WorktreeError(reason)
+    return WorktreeError(
+        "This branch conflicts with changes of yours, so nothing was merged. In both: "
+        + f"{', '.join(conflicts)}."
+    )
 
 
 def _stat_field(shortstat: str, word: str) -> int:

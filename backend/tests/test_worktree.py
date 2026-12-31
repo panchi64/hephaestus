@@ -229,6 +229,59 @@ class TestDiffAndMerge:
             _ = await manager.merge(root, base_ref="main", conversation_id="c1", project_id="p")
         assert (root / "hello.txt").read_text() == "original\n"
 
+    async def _commit(self, root: Path, text: str) -> None:
+        _ = (root / "hello.txt").write_text(text)
+        author = ("-c", "user.name=T", "-c", "user.email=t@e")
+        await _run(root, "git", *author, "commit", "-am", "the operator's own")
+
+    async def test_a_conflicting_merge_leaves_the_operators_tree_as_it_was(self, tmp_path: Path):
+        root, manager, _state = await self._edited(tmp_path)
+        _ = (root / "notes.txt").write_text("first\n")
+        await _run(root, "git", "add", "notes.txt")
+        await self._commit(root, "changed by the operator\n")
+        _ = (root / "notes.txt").write_text("not committed yet\n")
+        _, before, _ = await run_git(root, "rev-parse", "HEAD")
+
+        with pytest.raises(WorktreeError, match=r"nothing was merged\. In both: hello\.txt"):
+            _ = await manager.merge(root, base_ref="main", conversation_id="c1", project_id="p")
+
+        assert (root / "hello.txt").read_text() == "changed by the operator\n"
+        assert (root / "notes.txt").read_text() == "not committed yet\n"
+        assert not (root / "added.txt").exists()
+        assert not (root / ".git" / "MERGE_HEAD").exists()
+        assert (await run_git(root, "rev-parse", "HEAD"))[1] == before
+        assert (await run_git(root, "status", "--porcelain"))[1] == " M notes.txt\n"
+
+        # The branch is still there to merge once the operator has made room for it.
+        await self._commit(root, "original\n")
+        _ = await manager.merge(root, base_ref="main", conversation_id="c1", project_id="p")
+        assert (root / "hello.txt").read_text() == "changed by the agent\n"
+
+    async def test_a_merge_over_unsaved_work_is_refused_and_keeps_it(self, tmp_path: Path):
+        root, manager, _state = await self._edited(tmp_path)
+        _ = (root / "hello.txt").write_text("not committed yet\n")
+
+        with pytest.raises(WorktreeError, match=r"hello\.txt"):
+            _ = await manager.merge(root, base_ref="main", conversation_id="c1", project_id="p")
+
+        assert (root / "hello.txt").read_text() == "not committed yet\n"
+        assert not (root / "added.txt").exists()
+
+    async def test_a_merge_the_operator_has_under_way_is_not_undone(self, tmp_path: Path):
+        root, manager, _state = await self._edited(tmp_path)
+        await _run(root, "git", "checkout", "-b", "theirs")
+        await self._commit(root, "theirs\n")
+        await _run(root, "git", "checkout", "main")
+        await self._commit(root, "ours\n")
+        await _run(root, "git", "merge", "theirs")
+        _ = (root / "hello.txt").write_text("half resolved\n")
+
+        with pytest.raises(WorktreeError, match="middle of a merge"):
+            _ = await manager.merge(root, base_ref="main", conversation_id="c1", project_id="p")
+
+        assert (root / ".git" / "MERGE_HEAD").exists()
+        assert (root / "hello.txt").read_text() == "half resolved\n"
+
     async def test_merging_hands_the_project_back(self, tmp_path: Path):
         root, manager, _state = await self._edited(tmp_path)
         _ = await manager.merge(root, base_ref="main", conversation_id="c1", project_id="p")
