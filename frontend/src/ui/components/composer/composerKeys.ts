@@ -1,5 +1,6 @@
 import type { Accessor } from "solid-js";
 import { composing } from "../../composing";
+import { isOverlayOpen } from "../../overlayStack";
 import type { ComposerMenuController } from "./composerMenuController";
 import type { ComposerProps } from "./types";
 
@@ -99,13 +100,13 @@ export function createComposerKeys(deps: {
       return;
     }
     if (e.key === "Escape") {
-      // Innermost first: a held send, then the run. Stopped from propagating either
+      // Innermost first: a held send, a panel open over the page, then the run. Stopped from propagating either
       // way, because Escape here meant this and not the panel behind the composer.
       if (awaiting()) {
         e.preventDefault();
         e.stopPropagation();
         deps.cancelAwaiting();
-      } else if (props.streaming && props.onStop) {
+      } else if (props.streaming && props.onStop && !isOverlayOpen()) {
         e.preventDefault();
         e.stopPropagation();
         // A plain stop: whatever is in the field stays there. STOP & correct is the
