@@ -87,11 +87,7 @@ export function TurnBlocks(
     return ids;
   });
 
-  // Held here, so it outlives what shows it as the turn ends or the pane is resized.
-  const [open, setOpen] = createSignal(false);
-  const toggle = (): void => {
-    setOpen((v) => !v);
-  };
+  // Held here, so it outlives what opened it as the turn ends or the pane is resized.
   const [panel, setPanel] = createSignal<WorkPanelTarget | null>(null);
   const strip = createAdoptedOpen({
     get open() {
@@ -101,7 +97,7 @@ export function TurnBlocks(
   const hasWork = () => ticks().length > 0;
   const opens = createMemo(() => opensOntoSomething(split().trail));
   const inLane = () =>
-    hasWork() && placement() === "lane" && (props.streaming || open());
+    hasWork() && placement() === "lane" && props.streaming === true;
   const inMargin = () => hasWork() && placement() !== "strip";
   const inStrip = () => hasWork() && placement() === "strip";
   const written = () =>
@@ -114,7 +110,6 @@ export function TurnBlocks(
     progress,
     roomy: () => placement() === "lane",
     shown: inLane,
-    open,
   });
 
   // Whether rows materialize as they arrive, which a turn read from history must not (§8).
@@ -168,7 +163,6 @@ export function TurnBlocks(
               progress={progress()}
               rowsRef={fold.rowsRef}
               unitRef={fold.unitRef}
-              onToggle={toggle}
               onOpenStretch={(stretch, from) => setPanel({ from, stretch })}
               onTrace={props.onTrace}
             />
@@ -182,11 +176,8 @@ export function TurnBlocks(
             <WorkRibbon
               ticks={fold.stack()}
               opens={opens() && fold.stack().length > 0}
-              open={placement() === "lane" ? open() : panel() !== null}
-              onOpen={(from) => {
-                if (placement() === "lane") toggle();
-                else setPanel({ from });
-              }}
+              open={panel() !== null}
+              onOpen={(from) => setPanel({ from })}
             />
           </div>
         </Show>

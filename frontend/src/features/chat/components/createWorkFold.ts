@@ -33,8 +33,6 @@ interface WorkFoldDeps {
   roomy: Accessor<boolean>;
   /** The lane is drawn. */
   shown: Accessor<boolean>;
-  /** The operator has every row written out. */
-  open: Accessor<boolean>;
 }
 
 export interface WorkFold {
@@ -108,9 +106,7 @@ export function createWorkFold(deps: WorkFoldDeps): WorkFold {
     return units()[count - 1]?.id;
   });
   const count = () => units().findIndex(({ id }) => id === upTo()) + 1;
-  const written = createMemo(() =>
-    deps.open() ? units() : units().slice(count()),
-  );
+  const written = createMemo(() => units().slice(count()));
   const stack = createMemo(() => {
     if (!deps.progress().live || !deps.roomy()) return deps.ticks();
     const stretches = units()
@@ -128,7 +124,6 @@ export function createWorkFold(deps: WorkFoldDeps): WorkFold {
   createEffect(
     () => ({
       shown: deps.shown(),
-      open: deps.open(),
       roomy: deps.roomy(),
       bars: stack().length,
       width: message().width,
@@ -147,8 +142,6 @@ export function createWorkFold(deps: WorkFoldDeps): WorkFold {
       for (const id of gone) elements.delete(id);
       const byTheTurn =
         now.roomy &&
-        !before.open &&
-        !now.open &&
         now.width === before.width &&
         now.bars > before.bars &&
         performance.now() - upSince > OPENING_MS;

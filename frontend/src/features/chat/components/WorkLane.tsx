@@ -1,4 +1,4 @@
-import { For, Match, Show, Switch, createMemo, untrack } from "solid-js";
+import { For, Match, Switch, createMemo, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Icon, Text } from "~/ui";
 import { useAgentName } from "../agentDirectory";
@@ -34,7 +34,7 @@ type Row =
       opens: boolean;
     };
 
-/** A turn's work written out in the margin: what the model said, how many steps each remark
+/** A running turn's work written out in the margin: what the model said, how many steps each remark
  *  led to, and what is going on now. */
 export function WorkLane(props: {
   units: WorkUnit[];
@@ -43,7 +43,6 @@ export function WorkLane(props: {
   progress: Progress;
   rowsRef: (el: HTMLElement) => void;
   unitRef: (id: string, el: HTMLElement) => void;
-  onToggle: () => void;
   onOpenStretch: (stretch: string, from: HTMLElement) => void;
   onTrace?: () => void;
 }): JSX.Element {
@@ -57,24 +56,9 @@ export function WorkLane(props: {
   return (
     <section aria-label="Work">
       <div class="flex h-6 items-center gap-2">
-        <Show
-          when={!props.progress.live}
-          fallback={
-            <Text variant="micro" tone="bright">
-              Working
-            </Text>
-          }
-        >
-          <button
-            type="button"
-            aria-expanded="true"
-            onClick={() => props.onToggle()}
-            class="flex items-center gap-1 hover:bg-raised"
-          >
-            <Text variant="micro">Work</Text>
-            <Icon name="chevron-right" size={12} class="text-dim" />
-          </button>
-        </Show>
+        <Text variant="micro" tone="bright">
+          Working
+        </Text>
         <WorkCount ticks={props.ticks} />
         <TraceButton onTrace={props.onTrace} />
       </div>

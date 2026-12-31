@@ -313,13 +313,22 @@ describe("a lane taller than its message", () => {
       false,
     );
 
-    // The bars write every row out and fold them again.
+    // The bars open the panel on every step, and the lane stays as it is.
     const rows = `${LANE}.querySelectorAll("button[title]").length`;
     const few = await js<number>(rows);
     await js(`${WORK}.click()`);
-    await until("every row", `${rows} === 9`);
-    await js(`${WORK}.click()`);
-    await until("the rows to fold", `${rows} === ${few}`);
+    await until(
+      "every step",
+      `document.querySelectorAll(".fixed.z-50 [data-stretch]").length === 9`,
+    );
+    expect(await js<number>(rows)).toBe(few);
+    // With the caret still in the composer, where Escape would otherwise stop the run.
+    await js(`document.querySelector("main textarea").focus()`);
+    await view.press("Escape");
+    await until(
+      "the panel to close",
+      `!document.querySelector(".fixed.z-50 [data-stretch]")`,
+    );
     expect(await bars()).toBe(stacked);
 
     const before = await folds();
@@ -363,34 +372,25 @@ describe("the log of a finished turn", () => {
     messages = [question, settled([call("a", "files_read_file")])];
   });
 
-  test("in the ribbon, opens over the chat by keyboard and shuts with Escape", async () => {
-    await open(1300);
-    await until("the ribbon", `!!${WORK}`);
-    const before = await boxOf("third retry");
-    await js(`${WORK}.focus()`);
-    await view.press("Enter");
-    await until("the panel", `!!${OPEN}`);
-    expect(await boxOf("third retry")).toEqual(before);
-    await view.press("Escape");
-    await until("the panel to close", `!${OPEN}`);
-    expect(await js<boolean>(`document.activeElement === ${WORK}`)).toBe(true);
-  }, 60_000);
-
-  test("in a wide window, opens as the lane, and a stretch opens the panel", async () => {
-    await open(1920);
-    await until("the ribbon", `!!${WORK}`);
-    const before = await boxOf("third retry");
-    await js(`${WORK}.click()`);
-    await until("the lane", `!!${LANE}`);
-    await settle();
-    expect(await boxOf("third retry")).toEqual(before);
-    await js(
-      `[...${LANE}.querySelectorAll("button")].find((b) => b.textContent.includes("1 step")).click()`,
-    );
-    await until("the panel", `!!${OPEN}`);
-    await view.press("Escape");
-    await until("the panel to close", `!${OPEN}`);
-  }, 60_000);
+  test.each([1920, 1300])(
+    "in a window %d wide, opens over the chat by keyboard and shuts with Escape",
+    async (width) => {
+      await open(width);
+      await until("the ribbon", `!!${WORK}`);
+      const before = await boxOf("third retry");
+      await js(`${WORK}.focus()`);
+      await view.press("Enter");
+      await until("the panel", `!!${OPEN}`);
+      expect(await js<boolean>(`!!${LANE}`)).toBe(false);
+      expect(await boxOf("third retry")).toEqual(before);
+      await view.press("Escape");
+      await until("the panel to close", `!${OPEN}`);
+      expect(await js<boolean>(`document.activeElement === ${WORK}`)).toBe(
+        true,
+      );
+    },
+    60_000,
+  );
 
   test("opens in place where there is no margin", async () => {
     await open(900);
@@ -416,38 +416,6 @@ describe("the log of a finished turn", () => {
     await until("the rows again", rows);
     await js(`${WORK}.click()`);
     await until("the rows to go again", `!(${rows})`);
-  }, 60_000);
-
-  test("opened at a stretch, starts below its own header", async () => {
-    const ids = Array.from({ length: 40 }, (_, i) => `f${i}`);
-    const long = settled(ids.map((id) => call(id, "files_read_file")));
-    messages = [
-      question,
-      {
-        ...long,
-        segments: [
-          ...ids.slice(0, 20).map((id) => ({ kind: "tool", tool_call_id: id })),
-          { kind: "text", text: SECOND },
-          ...ids.slice(20).map((id) => ({ kind: "tool", tool_call_id: id })),
-          { kind: "text", text: ANSWER },
-        ],
-      },
-    ];
-    await open(1920);
-    await js(`${WORK}.click()`);
-    await until("the lane", `!!${LANE}`);
-    await js(
-      `[...${LANE}.querySelectorAll("button")].filter((b) => b.textContent.includes("20 steps")).at(-1).click()`,
-    );
-    await until("the panel", `!!${OPEN}`);
-    await settle();
-    const [header, first] = await js<[number, number]>(`(() => {
-      const panel = document.querySelector(".fixed.z-50:has([data-stretch])");
-      const edge = (el) => el.getBoundingClientRect();
-      return [edge(panel.querySelector(".sticky")).bottom, edge([...panel.querySelectorAll("[data-stretch]")].at(-1)).top].map(Math.round);
-    })()`);
-    expect(first).toBeGreaterThanOrEqual(header);
-    await view.press("Escape");
   }, 60_000);
 
   test("isn't offered when the chat shows every step already", async () => {
@@ -492,11 +460,57 @@ test("a platform failure and a running sub-agent stay in the chat", async () => 
   ).toBe(false);
   await shows("The disk went away");
   await shows("KALĒ-01 · finder");
+}, 60_000);
 
-  // The side panel takes the margin, and gives it back.
-  await view.resize(1920, 900);
+test("a stretch of the lane opens the panel at its steps, below the panel's header", async () => {
+  running = true;
+  agents = [];
+  run = undefined;
+  messages = [question];
+  await open(1920);
+  await waitFor("the run to be followed", async () => !!run, 15_000, 30);
+  for (const [remark, from] of [
+    [FIRST, 0],
+    [SECOND, 20],
+  ] as const) {
+    say("answer.delta", { text: remark });
+    for (let i = from; i < from + 20; i++) {
+      read(`f${i}`);
+      done(`f${i}`);
+    }
+  }
+  const stretch = `[...(${LANE}?.querySelectorAll("button") ?? [])].filter((b) => b.textContent.includes("20 steps")).at(-1)`;
+  await until(
+    "the second stretch",
+    `(${inChatSource(SECOND)}) && !!${stretch}`,
+  );
   await settle();
-  await js(`${WORK}.click()`);
+  await js(`${stretch}.click()`);
+  await until(
+    "the panel",
+    `document.querySelectorAll(".fixed.z-50 [data-stretch]").length === 2`,
+  );
+  await settle();
+  const [header, first, bottom] = await js<[number, number, number]>(`(() => {
+    const panel = document.querySelector(".fixed.z-50:has([data-stretch])");
+    const edge = (el) => el.getBoundingClientRect();
+    return [edge(panel.querySelector(".sticky")).bottom, edge([...panel.querySelectorAll("[data-stretch]")].at(-1)).top, edge(panel).bottom].map(Math.round);
+  })()`);
+  expect(first).toBeGreaterThanOrEqual(header);
+  expect(first).toBeLessThan(bottom);
+  await view.press("Escape");
+  hangUp();
+}, 60_000);
+
+test("the side panel takes the lane's margin, and gives it back", async () => {
+  running = true;
+  agents = [agent];
+  run = undefined;
+  messages = [question];
+  await open(1920);
+  await waitFor("the run to be followed", async () => !!run, 15_000, 30);
+  read("queue");
+  done("queue");
   await until("the lane", `!!${LANE}`);
   await js(
     `document.querySelector('button[aria-label="Open side panel"]').click()`,
@@ -506,6 +520,7 @@ test("a platform failure and a running sub-agent stay in the chat", async () => 
     `document.querySelector('button[aria-label="Close side panel"]').click()`,
   );
   await until("the lane again", `!!${LANE}`);
+  hangUp();
 }, 60_000);
 
 test("an approval is asked for in the composer's place while the work waits", async () => {
